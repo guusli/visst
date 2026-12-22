@@ -24,22 +24,6 @@ Rails.application.routes.draw do
   resources :sessions, only: %i[index new create destroy]
   post "/sessions/passkey_options", to: "passkey_sessions#options", as: :passkey_session_options
   post "/sessions/passkey", to: "passkey_sessions#create", as: :passkey_session
-  match "/auth/:provider/callback", to: "sessions#openid_connect", via: %i[get post]
-  match "/auth/failure", to: "sessions#failure", via: %i[get post]
-  get "/auth/logout/callback", to: "sessions#post_logout"
-  resource :oidc_account, only: [] do
-    get :link, on: :collection
-    post :create_link, on: :collection
-    get :new_user, on: :collection
-    post :create_user, on: :collection
-  end
-  resource :mfa, controller: "mfa", only: [ :new, :create ] do
-    get :verify
-    post :verify, to: "mfa#verify_code"
-    post :webauthn_options
-    post :verify_webauthn
-    delete :disable
-  end
   resource :password_reset, only: %i[new create edit update]
   resource :password, only: %i[edit update]
   resource :email_confirmation, only: :new
@@ -73,7 +57,6 @@ Rails.application.routes.draw do
     resources :webauthn_credentials, only: %i[create destroy] do
       post :options, on: :collection
     end
-    resources :sso_identities, only: :destroy
     resource :providers, only: :show
   end
 

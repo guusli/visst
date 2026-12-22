@@ -5,7 +5,7 @@ import {
 } from "utils/webauthn";
 
 export default class extends WebauthnController {
-  static targets = ["error", "nickname", "code"];
+  static targets = ["error", "nickname", "password"];
   static values = {
     optionsUrl: String,
     createUrl: String,
@@ -40,7 +40,7 @@ export default class extends WebauthnController {
       headers: this.headers,
       credentials: "same-origin",
       body: JSON.stringify({
-        webauthn_credential: { code: this.enteredCode },
+        webauthn_credential: { password: this.enteredPassword },
       }),
     });
 
@@ -49,8 +49,8 @@ export default class extends WebauthnController {
     return response.json();
   }
 
-  get enteredCode() {
-    return this.hasCodeTarget ? this.codeTarget.value : "";
+  get enteredPassword() {
+    return this.hasPasswordTarget ? this.passwordTarget.value : "";
   }
 
   async createCredential(credential) {
@@ -62,7 +62,7 @@ export default class extends WebauthnController {
         credential,
         webauthn_credential: {
           nickname: this.hasNicknameTarget ? this.nicknameTarget.value : "",
-          code: this.enteredCode,
+          password: this.enteredPassword,
         },
       }),
     });

@@ -1,13 +1,13 @@
 class User < ApplicationRecord
   include Encryptable
 
-  # Allow nil password for SSO-only users (JIT provisioning).
-  # Custom validation ensures password is present for non-SSO registration.
+  # The validations below replace the built-in ones, so that a blank password
+  # on update is ignored and the length and byte limits follow PasswordPolicy.
   has_secure_password validations: false
 
   # Encrypt sensitive fields if ActiveRecord encryption is configured
   if encryption_ready?
-    # MFA secrets
+    # Unused since two-factor codes were removed, but the column still exists
     encrypts :otp_secret, deterministic: true
 
     # PII - emails (deterministic for lookups, downcase for case-insensitive)
@@ -24,14 +24,10 @@ class User < ApplicationRecord
   has_many :sessions, dependent: :destroy
   has_many :webauthn_credentials, dependent: :destroy
   has_many :invitations, foreign_key: :inviter_id, dependent: :destroy
-  has_many :oidc_identities, dependent: :destroy
-  has_many :sso_audit_logs, dependent: :nullify
   has_many :owned_accounts, class_name: "Account", foreign_key: :owner_id
   has_many :account_shares, dependent: :destroy
   has_many :shared_accounts, through: :account_shares, source: :account
   accepts_nested_attributes_for :family, update_only: true
-
-  MFA_BACKUP_CODE_COUNT = 8
 
   validates :email, presence: true, uniqueness: true, format: { with: URI::MailTo::EMAIL_REGEXP }
   validate :ensure_valid_profile_image
@@ -39,9 +35,7 @@ class User < ApplicationRecord
   validates :default_account_order, inclusion: { in: AccountOrder::ORDERS.keys }
   validates :locale, inclusion: { in: I18n.available_locales.map(&:to_s) }, allow_nil: true
 
-  # Password is required on create unless the user is being created via SSO JIT.
-  # SSO JIT users have password_digest = nil and authenticate via OIDC only.
-  validates :password, presence: true, on: :create, unless: :skip_password_validation?
+  validates :password, presence: true, on: :create
   validates :password, length: { minimum: PasswordPolicy::MIN_LENGTH }, allow_nil: true
   # `validations: false` above also drops Rails' confirmation and current-password
   # (password_challenge) checks, so restore both here.
@@ -100,7 +94,7 @@ class User < ApplicationRecord
   # unknown emails. The legacy lookup runs first on every login (one indexed
   # query) so that legacy and encrypted rows cost the same single password
   # check. Nil and empty passwords are rejected up front, as authenticate_by does.
-  # A user without a local password (SSO only) still costs one hash, so
+  # A user without a password still costs one hash, so
   # response time does not reveal such accounts. A non-String password (a
   # JSON number) is checked as text instead of raising.
   def self.authenticate_by_email(email:, password:)
@@ -244,20 +238,6 @@ class User < ApplicationRecord
     ai_enabled && ai_available?
   end
 
-  # SSO-only users have OIDC identities but no local password.
-  # They cannot use password reset or local login.
-  def sso_only?
-    password_digest.nil? && oidc_identities.any?
-  end
-
-  # Check if user has a local password set (can authenticate locally)
-  def has_local_password?
-    password_digest.present?
-  end
-
-  # Attribute to skip password validation during SSO JIT provisioning
-  attr_accessor :skip_password_validation
-
   # Deactivation
   validate :can_deactivate, if: -> { active_changed? && !active }
 
@@ -305,39 +285,6 @@ class User < ApplicationRecord
     end
 
   public
-
-  # Permanent removal of another user, initiated by a super admin from the
-  # instance users page. Reuses the sanctioned deactivate -> UserPurgeJob path
-  # (which reassigns owned accounts, or destroys the family when this is its
-  # last member) for the heavy data cleanup, but additionally revokes every
-  # live authentication vector *synchronously* so there is no window in which
-  # the removed user can keep acting or re-authenticate before the async purge
-  # runs. Returns false (with errors populated) when the user cannot be
-  # deactivated, e.g. an admin who still has co-members in their family.
-  def permanently_remove!
-    was_active = active?
-    removed = transaction do
-      identity_label = email
-      raise ActiveRecord::Rollback unless deactivate
-
-      SsoIdentityBlock.block_all!(oidc_identities, identity_label: identity_label)
-      revoke_all_credentials!
-      true
-    end || false
-
-    purge_later if removed && !was_active
-    removed
-  end
-
-  # Destroys every credential/session that can authenticate as this user.
-  # Web sessions and the SSO identity re-auth path (OidcIdentity lookup by
-  # provider+uid) are not gated on #active?, so they must be torn down here for
-  # revocation to be immediate; the async purge would otherwise leave a window.
-  def revoke_all_credentials!
-    sessions.destroy_all
-    webauthn_credentials.destroy_all
-    oidc_identities.destroy_all
-  end
 
   # Raised by #with_active_lock! to reject session/token issuance for a
   # deactivated or concurrently-purged user. The one error contract every
@@ -464,93 +411,6 @@ class User < ApplicationRecord
     end
   end
 
-  # MFA
-  def setup_mfa!
-    update!(
-      otp_secret: ROTP::Base32.random(32),
-      otp_required: false,
-      otp_backup_codes: [],
-      otp_last_used_at: nil
-    )
-  end
-
-  def enable_mfa!
-    raise ArgumentError, "OTP secret must be set before enabling MFA" if otp_secret.blank?
-
-    backup_codes = generate_backup_codes
-
-    # Store bcrypt digests only; this Postgres array cannot use AR encryption.
-    update!(
-      otp_required: true,
-      otp_backup_codes: backup_codes.map { |code| digest_backup_code(code) }
-    )
-
-    backup_codes
-  end
-
-  def disable_mfa!
-    transaction do
-      update!(
-        otp_secret: nil,
-        otp_required: false,
-        otp_backup_codes: [],
-        otp_last_used_at: nil
-      )
-      webauthn_credentials.destroy_all
-    end
-  end
-
-  # Same answer as verify_otp, but spends nothing: lets a passkey registration
-  # refuse a bad code before the browser creates a credential the server would
-  # then throw away. The code is still consumed by verify_otp when it is saved.
-  def otp_code_status(code)
-    return :invalid if otp_secret.blank?
-
-    normalized_code = normalize_mfa_code(code)
-    return :invalid if normalized_code.blank?
-
-    return :accepted if totp.verify(normalized_code, drift_behind: 15, after: otp_last_used_at)
-
-    if backup_code_input?(normalized_code)
-      matched = Array(otp_backup_codes).any? { |stored_code| backup_code_matches?(stored_code, normalized_code) }
-      return matched ? :accepted : :invalid
-    end
-
-    totp.verify(normalized_code, drift_behind: 15) ? :replayed : :invalid
-  end
-
-  def verify_otp?(code)
-    verify_otp(code) == :accepted
-  end
-
-  # Enrollment needs to tell a replayed (correct but already-used) code apart
-  # from a wrong one so a duplicate submit does not tear down MFA; login
-  # callers use verify_otp?, where a replay stays a plain failure.
-  def verify_otp(code)
-    return :invalid if otp_secret.blank?
-
-    normalized_code = normalize_mfa_code(code)
-    return :invalid if normalized_code.blank?
-
-    # after: rejects the time step already used, so a code seen once (over a
-    # shoulder, in a proxy log) cannot sign in again while it is still valid.
-    if (time_step = totp.verify(normalized_code, drift_behind: 15, after: otp_last_used_at))
-      return claim_otp_time_step!(time_step) ? :accepted : :replayed
-    end
-
-    if backup_code_input?(normalized_code)
-      return consume_backup_code!(normalized_code) ? :accepted : :invalid
-    end
-
-    # Still valid for the secret? Then only its time step was already used.
-    totp.verify(normalized_code, drift_behind: 15) ? :replayed : :invalid
-  end
-
-  def provisioning_uri
-    return nil unless otp_secret.present?
-    totp.provisioning_uri(email)
-  end
-
   def ensure_webauthn_id!
     return webauthn_id if webauthn_id.present?
 
@@ -559,10 +419,6 @@ class User < ApplicationRecord
     end
 
     webauthn_id
-  end
-
-  def webauthn_enabled?
-    otp_required? && webauthn_credentials.exists?
   end
 
   def onboarded?
@@ -761,10 +617,6 @@ class User < ApplicationRecord
   end
 
   private
-    def skip_password_validation?
-      skip_password_validation == true
-    end
-
     def password_challenge_matches
       digest_was = password_digest_was
       return if digest_was.present? && BCrypt::Password.new(digest_was).is_password?(password_challenge)
@@ -843,98 +695,5 @@ class User < ApplicationRecord
       if profile_image.attached? && profile_image.byte_size > 10.megabytes
         errors.add(:profile_image, :invalid_file_size, max_megabytes: 10)
       end
-    end
-
-    def totp
-      ROTP::TOTP.new(otp_secret, issuer: "Sure Finances")
-    end
-
-    # Two requests carrying the same code can both pass verify before either
-    # records it; the conditional update lets only one of them through. The
-    # otp_secret match drops a claim verified against a secret that was
-    # replaced (disable + re-setup) in the meantime, so it cannot mark a time
-    # step as used on the newly enrolled factor.
-    def claim_otp_time_step!(time_step)
-      used_at = Time.zone.at(time_step)
-      claimed = self.class.where(id: id, otp_secret: otp_secret)
-        .where("otp_last_used_at IS NULL OR otp_last_used_at < ?", used_at)
-        .update_all(otp_last_used_at: used_at) == 1
-
-      if claimed
-        # Already written by update_all; keep the record clean so a later
-        # with_lock or update! sees it as persisted.
-        self.otp_last_used_at = used_at
-        clear_attribute_changes([ :otp_last_used_at ])
-      end
-      claimed
-    end
-
-    def consume_backup_code!(normalized_code)
-      consumed = false
-
-      transaction do
-        lock!
-
-        if otp_backup_codes.present?
-          matching_index = otp_backup_codes.index do |stored_code|
-            backup_code_matches?(stored_code, normalized_code)
-          end
-
-          if matching_index
-            remaining_codes = otp_backup_codes.dup
-            remaining_codes.delete_at(matching_index)
-            update!(otp_backup_codes: remaining_codes)
-            consumed = true
-          end
-        end
-      end
-
-      consumed
-    end
-
-    def generate_backup_codes
-      MFA_BACKUP_CODE_COUNT.times.map { SecureRandom.hex(8) }
-    end
-
-    def digest_backup_code(code)
-      BCrypt::Password.create(normalize_mfa_code(code), cost: backup_code_digest_cost).to_s
-    end
-
-    def backup_code_matches?(stored_code, normalized_code)
-      if backup_code_digest?(stored_code)
-        return false unless backup_code_input?(normalized_code)
-
-        BCrypt::Password.new(stored_code).is_password?(normalized_code)
-      else
-        # Legacy plaintext codes are accepted once so existing MFA users are
-        # not locked out after backup-code hashing ships.
-        ActiveSupport::SecurityUtils.secure_compare(stored_code.to_s, normalized_code)
-      end
-    rescue BCrypt::Errors::InvalidHash
-      false
-    end
-
-    def backup_code_digest?(stored_code)
-      stored_code.to_s.start_with?("$2a$", "$2b$", "$2y$")
-    end
-
-    def normalize_mfa_code(code)
-      code.to_s.strip.downcase
-    end
-
-    def backup_code_input?(code)
-      backup_code_candidate?(code) || legacy_plaintext_backup_code_candidate?(code)
-    end
-
-    def backup_code_candidate?(code)
-      code.to_s.match?(/\A[0-9a-f]{16}\z/)
-    end
-
-    def legacy_plaintext_backup_code_candidate?(code)
-      code.to_s.match?(/\A[0-9a-f]{8}\z/)
-    end
-
-    def backup_code_digest_cost
-      ActiveModel::SecurePassword.min_cost ? BCrypt::Engine::MIN_COST : BCrypt::Engine.cost
     end
 end

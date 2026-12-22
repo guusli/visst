@@ -12,7 +12,7 @@ module WebauthnRelyingParty
         id: webauthn_config.rp_id,
         allowed_origins: webauthn_config.allowed_origins,
         # Accept consumer passkeys/security keys without attesting device vendor
-        # identity; this keeps MFA registration broad for self-hosted users.
+        # identity; this keeps registration broad for self-hosted users.
         verify_attestation_statement: false
       )
     end

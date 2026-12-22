@@ -7,21 +7,14 @@ class Rack::Attack
 
   # Throttle unauthenticated WebAuthn ceremonies similarly to sign-in
   # endpoints; registration remains behind normal application authentication.
-  # Covers both the MFA step-up and passwordless passkey sign-in.
-  throttle("mfa/webauthn", limit: 10, period: 1.minute) do |request|
-    if request.post? && request.path.in?(%w[
-         /mfa/webauthn_options
-         /mfa/verify_webauthn
-         /sessions/passkey
-       ])
-      request.ip
-    end
+  throttle("passkey/ip", limit: 10, period: 1.minute) do |request|
+    request.ip if request.post? && request.path == "/sessions/passkey"
   end
 
   # The passwordless challenge endpoint gets its own, looser budget: browsers
   # that support conditional mediation call it automatically on every login
   # page load, so sharing the limit above would let ordinary page views lock a
-  # shared NAT out of MFA. Minting a challenge touches no credential and
+  # shared NAT out of passkey sign-in. Minting a challenge touches no credential and
   # reveals nothing, and the assertion it produces is still verified under the
   # stricter limit.
   throttle("passkey/options", limit: 30, period: 1.minute) do |request|
@@ -29,19 +22,10 @@ class Rack::Attack
   end
 
   # --- Credential-guessing surfaces (security audit #1087, finding H4) ---
-  # Every endpoint in the app that checks a password, TOTP code, or backup
-  # code against a stored value (enumerated by grepping for
-  # User.authenticate_by/#authenticate/#verify_otp? across app/controllers —
-  # #verify_otp? covers both TOTP and backup codes internally, so there's no
-  # separate backup-code endpoint to add). Each is throttled by BOTH ip and
-  # a credential-identifying discriminator (email, or the MFA step-up's
-  # session-bound user id) so an attacker can't bypass by rotating IPs
+  # Every endpoint that checks a password against a stored value is throttled
+  # by BOTH ip and email (or user), so an attacker can't bypass by rotating IPs
   # against one target, nor by spraying many emails from one IP — either
-  # throttle firing blocks the request, since Rack::Attack requires ALL
-  # matching throttles to pass.
-  #
-  # oidc_account/create_link is a password check gating account linking, not
-  # sign-in — easy to miss by grepping routes.rb for "session"/"login"/"password" alone.
+  # throttle firing blocks the request.
   credential_guess_email = ->(request) {
     request.params["email"].to_s.downcase.strip.presence
   }
@@ -63,32 +47,12 @@ class Rack::Attack
     credential_guess_email.call(request) if request.post? && credential_guess_path.call(request, "/sessions")
   end
 
-  # MFA step-up has no email param — the pending user is looked up from
-  # session[:mfa_user_id], so that's the discriminator instead.
-  throttle("mfa/verify/ip", limit: 10, period: 1.minute) do |request|
-    request.ip if request.post? && credential_guess_path.call(request, "/mfa/verify")
-  end
-
-  throttle("mfa/verify/user", limit: 10, period: 1.minute) do |request|
-    if request.post? && credential_guess_path.call(request, "/mfa/verify")
-      request.session[:mfa_user_id]
-    end
-  end
-
   throttle("password_resets/ip", limit: 10, period: 1.minute) do |request|
     request.ip if request.post? && credential_guess_path.call(request, "/password_reset")
   end
 
   throttle("password_resets/email", limit: 10, period: 1.minute) do |request|
     credential_guess_email.call(request) if request.post? && credential_guess_path.call(request, "/password_reset")
-  end
-
-  throttle("oidc_account_link/ip", limit: 10, period: 1.minute) do |request|
-    request.ip if request.post? && credential_guess_path.call(request, "/oidc_account/create_link")
-  end
-
-  throttle("oidc_account_link/email", limit: 10, period: 1.minute) do |request|
-    credential_guess_email.call(request) if request.post? && credential_guess_path.call(request, "/oidc_account/create_link")
   end
 
   # Self-service password change checks the current password

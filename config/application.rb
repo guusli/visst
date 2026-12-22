@@ -89,10 +89,6 @@ module Sure
     retention_days = ENV.fetch("DEBUG_LOG_RETENTION_DAYS", "90").to_i
     config.x.debug_log.retention_days = retention_days.positive? ? retention_days : 90
 
-    # Handle OmniAuth/OIDC errors gracefully (must be before OmniAuth middleware)
-    require_relative "../app/middleware/omniauth_error_handler"
-    config.middleware.use OmniauthErrorHandler
-
     # Far-future caching for digest-stamped assets only. Outside
     # ActionDispatch::Static, which is absent when public_file_server is
     # disabled, and ahead of Rack::Sendfile, which every stack has.
