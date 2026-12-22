@@ -77,7 +77,7 @@ Rails.application.config.after_initialize do
         Setting-stored values encrypted under the old one. Re-encrypt those
         with bin/rails "security:rotate_setting_secrets[0]", with the old
         value in the OLD_SECRET_KEY_BASE environment variable (see
-        docs/hosting/encryption.md; keep it out of your shell history).
+        https://github.com/we-promise/sure/blob/main/docs/hosting/encryption.md; keep it out of your shell history).
       WARN
     else
       Rails.logger.warn(<<~WARN)
@@ -95,7 +95,7 @@ Rails.application.config.after_initialize do
         apart from real plaintext, will re-encrypt it under the new key on
         top of the old encryption, and the original data becomes
         unrecoverable. Rotate safely instead, with the app stopped (full
-        procedure in docs/hosting/encryption.md): generate new keys with
+        procedure in https://github.com/we-promise/sure/blob/main/docs/hosting/encryption.md): generate new keys with
         bin/rails db:encryption:init and set them as
         ACTIVE_RECORD_ENCRYPTION_PRIMARY_KEY, ACTIVE_RECORD_ENCRYPTION_DETERMINISTIC_KEY
         and ACTIVE_RECORD_ENCRYPTION_KEY_DERIVATION_SALT, then run

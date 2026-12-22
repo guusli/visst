@@ -661,12 +661,12 @@ cmd_recover() {
   image=$(manifest_value "$bundle" image)
   created=$(manifest_value "$bundle" created_at)
   [ -n "$version" ] && [ -n "$image" ] || die "cannot read version and image from ${bundle}/manifest.json"
-  [ -f "${bundle}/config/.env" ] || die "the bundle has no config/.env; restore it by hand (see docs/hosting/docker.md)"
+  [ -f "${bundle}/config/.env" ] || die "the bundle has no config/.env; restore it by hand (see https://github.com/we-promise/sure/blob/main/docs/hosting/docker.md)"
   compose_file=""
   for f in compose.yml compose.yaml docker-compose.yml docker-compose.yaml; do
     [ -f "${bundle}/config/${f}" ] && { compose_file=$f; break; }
   done
-  [ -n "$compose_file" ] || die "the bundle has no compose file; restore it by hand (see docs/hosting/docker.md)"
+  [ -n "$compose_file" ] || die "the bundle has no compose file; restore it by hand (see https://github.com/we-promise/sure/blob/main/docs/hosting/docker.md)"
 
   log "Backup: Sure ${version}, taken ${created:-at an unknown time} (${image})"
   log "Verifying checksums..."
@@ -1295,14 +1295,14 @@ then fix what made the earlier run fail and run upgrade-postgres again, or, to s
       fi
       return 0
       ;;
-    several) die "${volume} holds data from several PostgreSQL versions in <major>/docker folders. Decide which one to keep before upgrading; see docs/hosting/docker.md." ;;
+    several) die "${volume} holds data from several PostgreSQL versions in <major>/docker folders. Decide which one to keep before upgrading; see https://github.com/we-promise/sure/blob/main/docs/hosting/docker.md." ;;
   esac
   case "$old_major" in "" | *[!0-9]*) die "cannot read the PostgreSQL version of the data in ${volume}" ;; esac
   if [ "$old_major" -ge "$target_major" ]; then
     die "the data in ${volume} is PostgreSQL ${old_major} and the compose file asks for ${target_major}; this command only upgrades to a newer major version"
   fi
   if [ "$has_target" = has_target ]; then
-    die "${volume} holds PostgreSQL ${old_major} data and also a PostgreSQL ${target_major} database. Decide which one to keep before upgrading; see docs/hosting/docker.md."
+    die "${volume} holds PostgreSQL ${old_major} data and also a PostgreSQL ${target_major} database. Decide which one to keep before upgrading; see https://github.com/we-promise/sure/blob/main/docs/hosting/docker.md."
   fi
   aside="pg${old_major}-old"
   case " ${asides}" in
@@ -1474,7 +1474,7 @@ then fix what made the earlier run fail and run upgrade-postgres again, or, to s
   refuse_other_databases() {
     others=$(other_databases "$1") || "$2" "cannot list the databases on the PostgreSQL ${old_major} server"
     [ -z "$others" ] && return 0
-    "$2" "this PostgreSQL server also holds other databases: $(echo "$others" | paste -sd ' ' -). Only ${db_name} would be carried over, so nothing was changed. Move them yourself (see docs/hosting/docker.md) or give Sure its own database server."
+    "$2" "this PostgreSQL server also holds other databases: $(echo "$others" | paste -sd ' ' -). Only ${db_name} would be carried over, so nothing was changed. Move them yourself (see https://github.com/we-promise/sure/blob/main/docs/hosting/docker.md) or give Sure its own database server."
   }
 
   log "Upgrade ${db_name} from PostgreSQL ${old_major} to ${target_major} (${target_image}):"

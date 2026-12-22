@@ -1,8 +1,6 @@
 # Testing
 
-Use Rails Minitest and fixtures for behavioral tests; do not introduce RSpec
-behavioral tests or factories. RSpec/rswag is the explicit exception for
-[OpenAPI documentation only](api-endpoint-consistency.md).
+Use Rails Minitest and fixtures for behavioral tests.
 
 - Mirror `app/` under `test/` and name files `*_test.rb`.
 - Keep fixtures small: normally two or three per model representing base cases.
@@ -20,8 +18,6 @@ behavioral tests or factories. RSpec/rswag is the explicit exception for
 - Use VCR for external API calls and existing cassettes in `test/vcr_cassettes/`.
   Keep credentials out of recordings; filters and shared setup live in
   [`test/test_helper.rb`](../../test/test_helper.rb).
-- `test/e2e/ai/` holds live end-to-end AI tests, skipped unless `AI_E2E=1`; see the
-  [AI pipeline guide](ai-pipeline.md). They run on release tags, not in the PR suite.
 
 For example, when testing an orchestrator, set the command expectation before
 calling the subject, then check the subject's returned result:
@@ -38,4 +34,3 @@ This illustrates a test boundary; it does not prescribe new classes. Follow exis
 model/controller tests for real fixtures and API setup.
 
 Use the commands and full [pre-PR checklist](development.md#before-opening-a-pull-request).
-API changes also require the [post-commit consistency checklist](api-endpoint-consistency.md).

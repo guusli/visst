@@ -34,8 +34,8 @@ Use [Current.user and Current.family](../../app/models/current.rb), and the exis
 account-access scopes for the surface being changed.
 
 An [Account](../../app/models/account.rb) has its own balance and currency.
-[Entries](../../app/models/entry.rb), [balances](../../app/models/balance.rb) and
-[holdings](../../app/models/holding.rb) also retain currencies. The family's
+[Entries](../../app/models/entry.rb) and [balances](../../app/models/balance.rb)
+also retain currencies. The family's
 preferred currency is used to normalize reports; it does not mean every stored
 amount is already in that currency. [Money](../../lib/money.rb) handles monetary
 operations and formatting, with [ExchangeRate](../../app/models/exchange_rate.rb)
@@ -50,26 +50,19 @@ at the date that fits the figure. Mixed-currency paths are covered in
 ## Accounts, balances and entries
 
 Account uses a delegated `accountable` type. The supported types are defined in
-[Accountable](../../app/models/concerns/accountable.rb): asset types `Depository`,
-`Investment`, `Crypto`, `Property`, `Vehicle`, `OtherAsset`; liability types
-`CreditCard`, `Loan`, `OtherLiability`.
+[Accountable](../../app/models/concerns/accountable.rb): asset type `Depository`;
+liability types `CreditCard` and `Loan`.
 
 A daily balance records what an asset is worth or what is owed on a liability.
-For a depository account this is cash; for an investment account it includes cash
-and holdings value. A holding records an account's quantity and price of a
-[Security](../../app/models/security.rb) on a date. [Balance::Materializer](../../app/models/balance/materializer.rb)
-materializes holdings through [Holding::Materializer](../../app/models/holding/materializer.rb)
-before calculating balance history.
+[Balance::Materializer](../../app/models/balance/materializer.rb) calculates it.
 
-Entry delegates to one of the three [Entryable types](../../app/models/entryable.rb),
+Entry delegates to one of the two [Entryable types](../../app/models/entryable.rb),
 with a date, amount and currency:
 
 - [Valuation](../../app/models/valuation.rb) is an absolute account value or debt
   at a date, not an income or expense.
 - [Transaction](../../app/models/transaction.rb) changes the account balance and
   can have a category, merchant and tags; rules can enrich or classify it.
-- [Trade](../../app/models/trade.rb) represents a security movement with quantity
-  and price, including buys and sells.
 
 For cash movements, **negative entry amounts are inflows; positive amounts are
 outflows**. A negative checking transaction increases cash; a negative credit-card
@@ -96,13 +89,10 @@ excluded from income/expense reporting.
 
 ## Ingestion and background work
 
-Provider connections such as [PlaidItem](../../app/models/plaid_item.rb) hold
-connection metadata and provider account payloads; processors normalize them into
-internal accounts and entries through [Account::ProviderImportAdapter](../../app/models/account/provider_import_adapter.rb).
-[AccountProvider](../../app/models/account_provider.rb) connects accounts to
-provider records. [Import](../../app/models/import.rb) supports manual import
-sessions, including CSV mapping and transformations. Plaid is one of many supported
-provider integrations.
+[EnableBankingItem](../../app/models/enable_banking_item.rb) holds the bank connection; processors normalize
+its payloads into accounts and entries through
+[Account::ProviderImportAdapter](../../app/models/account/provider_import_adapter.rb).
+[AccountProvider](../../app/models/account_provider.rb) connects accounts to provider records.
 
 [Syncable](../../app/models/concerns/syncable.rb) schedules background syncs and
 [Sync](../../app/models/sync.rb) records their state, hierarchy and errors.
@@ -110,16 +100,15 @@ provider integrations.
 materializes history (reverse for linked accounts, forward for manual accounts),
 applies provider balance overrides and matches transfers after sync.
 [Family::Syncer](../../app/models/family/syncer.rb) schedules all eligible Syncable
-`*_items` associations plus manual accounts, then matches transfers and applies
-active rules. Entry-changing workflows call `Entry#sync_account_later`; inspect
+`*_items` associations plus manual accounts, then matches transfers and
+categorizes new transactions. Entry-changing workflows call `Entry#sync_account_later`; inspect
 the calling workflow rather than assuming every save schedules a full sync.
 
 [AutoSync](../../app/controllers/concerns/auto_sync.rb) can request a family sync
 on login once per date when the family enables it and has active accounts.
 [AutoSyncScheduler](../../app/services/auto_sync_scheduler.rb) and the
 [Sidekiq schedule](../../config/schedule.yml) handle scheduled work. Sidekiq also
-runs [SyncJob](../../app/jobs/sync_job.rb), [ImportJob](../../app/jobs/import_job.rb)
-and [AssistantResponseJob](../../app/jobs/assistant_response_job.rb).
+runs [SyncJob](../../app/jobs/sync_job.rb).
 
 ## Provider interfaces and APIs
 
@@ -127,7 +116,6 @@ Interchangeable provider concepts are registered at runtime through
 [Provider::Registry](../../app/models/provider/registry.rb) and
 [Setting](../../app/models/setting.rb), with environment overrides where supported.
 Interfaces live in `app/models/provider/*_concept.rb`, including
-[SecurityConcept](../../app/models/provider/security_concept.rb) and
 [ExchangeRateConcept](../../app/models/provider/exchange_rate_concept.rb).
 One-off integrations can expose concrete methods without inventing a shared
 concept. Domain models should normally select providers through their `Provided`
@@ -137,13 +125,6 @@ Concept providers inherit from [Provider](../../app/models/provider.rb) and use
 `with_provider_response` to return `Provider::Response` (`success?`, `data`,
 `error`). Raise when valid data cannot be produced inside that wrapper; it
 converts failures into the response contract. See [provider guidance](providers.md)
-and [adding a securities provider](adding-a-securities-provider.md) for details.
+for details.
 
-Web interaction uses Turbo/Stimulus with server-rendered views. External
-`/api/v1` endpoints support separate Doorkeeper OAuth and `X-Api-Key`
-authentication; API keys are opaque keys, not JWTs. The [API base controller](../../app/controllers/api/v1/base_controller.rb)
-sets current context, skips session CSRF checks and applies API-key rate limits.
-Preserve the existing authentication, scope and strong-parameter behavior. Follow
-the [API consistency guide](api-endpoint-consistency.md) for behavioral tests and
-documentation-only rswag specs; its API-key convention does not remove runtime
-OAuth support.
+Web interaction uses Turbo/Stimulus with server-rendered views.

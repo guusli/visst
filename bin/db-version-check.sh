@@ -70,7 +70,7 @@ For a self-hosted install, upgrade the data instead (a backup is taken
 first), from the folder with your compose file:
   sh sure-backup upgrade-postgres
 
-Details: docs/hosting/docker.md, "PostgreSQL major version upgrades".
+Details: https://github.com/we-promise/sure/blob/main/docs/hosting/docker.md, "PostgreSQL major version upgrades".
 ======================================================================
 MSG
 exit 1

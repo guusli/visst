@@ -63,7 +63,7 @@ services:
 
 
   db:
-    # pgvector build, as docs/hosting/ai.md prescribes for the pgvector
+    # pgvector build, as https://github.com/we-promise/sure/blob/main/docs/hosting/ai.md prescribes for the pgvector
     # provider ("instead of `postgres:16` (drop-in replacement)"). Plain
     # postgres:16 has no `vector` extension, so VectorStore::Pgvector
     # .available? returns false and Imports -> New renders no upload option at

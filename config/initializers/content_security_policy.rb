@@ -102,6 +102,6 @@ Rails.application.configure do
   # CSP_REPORT_ONLY=true sends the same policy as
   # Content-Security-Policy-Report-Only: the browser reports violations in
   # its console but blocks nothing. An escape hatch for self-hosted setups
-  # that inject their own scripts (see docs/hosting/content-security-policy.md).
+  # that inject their own scripts (see https://github.com/we-promise/sure/blob/main/docs/hosting/content-security-policy.md).
   config.content_security_policy_report_only = ActiveModel::Type::Boolean.new.cast(ENV.fetch("CSP_REPORT_ONLY", "false"))
 end

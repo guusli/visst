@@ -4,7 +4,6 @@
 
 Use the Ruby version in [`.ruby-version`](../../.ruby-version) and dependencies in
 [`Gemfile`](../../Gemfile) / [`package.json`](../../package.json).
-[CONTRIBUTING.md](../../CONTRIBUTING.md) describes local and devcontainer setup.
 Start environment configuration from [`.env.local.example`](../../.env.local.example)
 and [`.env.test.example`](../../.env.test.example); never commit secrets or local credentials.
 
@@ -62,9 +61,7 @@ adding blanket ignores; a version match still needs application-specific triage.
 CI has its own executable definition in [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml)
 and callers. Its unit and system jobs are separate; CI runs system tests even though
 the local checklist makes them conditional on applicability. Local ERB lint is an
-existing additional requirement. Passing local checks does not replace the
-[contributor requirement](../../CONTRIBUTING.md#making-a-pull-request) for green
-GitHub checks and an up-to-date branch before requesting review.
+existing additional requirement. 
 
 ## System tests in a devcontainer
 

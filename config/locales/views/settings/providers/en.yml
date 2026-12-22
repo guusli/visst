@@ -11,7 +11,7 @@ en:
         subtitle: Connect your bank accounts through open banking. Transactions and balances sync automatically.
       bank_sync:
         page_title: Bank sync
-        lede: Connect external accounts so transactions, balances and holdings flow into Sure automatically.
+        lede: Connect external accounts so transactions and balances flow into Sure automatically.
       status:
         ok: Connected
         warn: Action needed

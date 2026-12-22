@@ -9,9 +9,6 @@ gem "rails", "~> 8.1.0"
 gem "pg", "~> 1.5"
 gem "redis", "~> 5.4"
 
-# Bech32/Bech32m encoding for watch-only Bitcoin addresses.
-gem "bech32", "1.5.1"
-
 # Deployment
 gem "puma", ">= 7.2.1"
 gem "bootsnap", require: false
@@ -32,9 +29,6 @@ gem "view_component"
 gem "lookbook", "2.3.11"
 
 gem "hotwire_combobox"
-
-# Standards-based browser push encryption and VAPID signing
-gem "web-push", "~> 3.1", require: "web_push"
 
 # Background Jobs
 gem "connection_pool", "~> 2.5" # pin to 2.x; 3.0 breaks sidekiq 8.x
@@ -66,45 +60,23 @@ gem "ruby-vips", "~> 2.2"
 gem "ostruct"
 gem "bcrypt", "~> 3.1"
 gem "jwt"
-gem "apnotic", "~> 1.8"
-gem "jbuilder"
 gem "countries"
 
-# OAuth & API Security
-gem "doorkeeper"
+# Security & HTTP
 gem "rack-attack", "~> 6.6"
-gem "rack-cors"
 gem "pundit"
 gem "faraday"
 gem "faraday-retry"
-gem "faraday-multipart"
 gem "inline_svg"
-gem "octokit"
 gem "pagy"
 gem "rails-i18n"
 gem "rails-settings-cached"
 gem "tzinfo-data", platforms: %i[mswin mswin64 mingw x64_mingw jruby]
 gem "csv"
-gem "rchardet" # Character encoding detection
 gem "redcarpet"
-gem "stripe"
-gem "plaid"
 gem "httparty"
-gem "rotp", "~> 6.3"
-gem "rqrcode", "~> 3.0"
 gem "webauthn", "~> 3.4"
 gem "websocket-driver", "~> 0.9"
-gem "activerecord-import"
-gem "rubyzip", "~> 3.4"
-gem "pdf-reader", "~> 2.12"
-
-# OpenID Connect, OAuth & SAML authentication
-gem "omniauth", "~> 2.2"
-gem "omniauth-rails_csrf_protection", ">= 2.0"
-gem "omniauth_openid_connect"
-gem "omniauth-google-oauth2"
-gem "omniauth-github"
-gem "omniauth-saml", "~> 2.1"
 
 # State machines
 gem "aasm"
@@ -112,12 +84,6 @@ gem "after_commit_everywhere", "~> 1.0"
 
 # AI
 gem "ruby-openai"
-gem "anthropic", "~> 1.0"
-# AI transports (app/models/ai/transport). RubyLLM's API changes between minor releases, so
-# Gemfile.lock holds the version the AI tests run against; a contract test checks the API Sure uses.
-gem "ruby_llm", "~> 2.2", ">= 2.2.3"
-gem "opentelemetry-sdk", "~> 1.13"
-gem "opentelemetry-exporter-otlp", "~> 0.36"
 
 group :development, :test do
   gem "debug", platforms: %i[mri mswin mswin64 mingw x64_mingw]
@@ -138,18 +104,10 @@ group :development do
   gem "letter_opener"
   gem "ruby-lsp-rails"
   gem "web-console"
-  gem "faker"
   gem "benchmark-ips"
   gem "stackprof"
   gem "derailed_benchmarks"
   gem "foreman"
-end
-
-group :development, :test do
-  gem "rspec-rails"
-  gem "rswag-api"
-  gem "rswag-specs"
-  gem "rswag-ui"
 end
 
 group :test do
