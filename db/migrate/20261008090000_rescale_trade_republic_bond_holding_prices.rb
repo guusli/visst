@@ -36,6 +36,9 @@ class RescaleTradeRepublicBondHoldingPrices < ActiveRecord::Migration[8.1]
   end
 
   def up
+    # The data this repairs belongs to a feature the app no longer has.
+    return unless defined?(TradeRepublicAccount)
+
     bond_security_ids = Security.where(ticker: SHARED_BOND_TICKER, exchange_operating_mic: SHARED_BOND_MIC).pluck(:id)
 
     TradeRepublicAccount.where(kind: "portfolio").includes(:account_provider).find_each do |trade_republic_account|

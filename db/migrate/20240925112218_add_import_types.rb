@@ -19,7 +19,7 @@ class AddImportTypes < ActiveRecord::Migration[7.2]
       t.string :error
     end
 
-    Import.update_all(type: "TransactionImport")
+    execute "UPDATE imports SET type = 'TransactionImport'"
 
     change_column_null :imports, :type, false
 

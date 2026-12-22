@@ -3,10 +3,9 @@ class AddRowsCountToImports < ActiveRecord::Migration[7.2]
     add_column :imports, :rows_count, :integer, default: 0, null: false
 
     say_with_time "Backfilling rows_count for imports" do
-      Import.reset_column_information
-      Import.find_each do |import|
-        Import.reset_counters(import.id, :rows)
-      end
+      execute <<~SQL
+        UPDATE imports SET rows_count = (SELECT COUNT(*) FROM import_rows WHERE import_rows.import_id = imports.id)
+      SQL
     end
   end
 

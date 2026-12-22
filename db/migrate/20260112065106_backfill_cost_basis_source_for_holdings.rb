@@ -2,6 +2,9 @@ class BackfillCostBasisSourceForHoldings < ActiveRecord::Migration[7.2]
   disable_ddl_transaction!
 
   def up
+    # The data this repairs belongs to a feature the app no longer has.
+    return unless defined?(Holding)
+
     # Backfill cost_basis_source for existing holdings that have cost_basis but no source
     # This is safe - it only adds metadata, doesn't change actual cost_basis values
     # Locks existing data by default to protect it - users can unlock if they want syncs to update

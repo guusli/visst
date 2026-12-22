@@ -30,6 +30,9 @@ class AddCountrySourceToSecurities < ActiveRecord::Migration[8.1]
     # derived a region from a hint before this column existed cannot be told
     # from provider rows, and are left as they are.
     def mark_fallback_hints
+      # The data this repairs belongs to a feature the app no longer has.
+      return unless defined?(Security)
+
       Security.reset_column_information
       rows = select_rows(<<~SQL)
         SELECT id, country_code, exchange_operating_mic FROM securities

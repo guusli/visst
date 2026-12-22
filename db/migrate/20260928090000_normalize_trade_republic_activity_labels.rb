@@ -1,13 +1,18 @@
 # Trade Republic syncs stored translated activity labels ("Storting",
 # "Kaartbetaling", "Card payment") in whichever locale the sync job ran.
 # Budgets, the import adapter and the label picker only know the fixed
-# Transaction::ACTIVITY_LABELS values, so map each translation back to the
+# ACTIVITY_LABELS values, so map each translation back to the
 # value the importer now stores. Values outside that list are always from
 # the importer: the label picker and Rules can only set listed values.
 # English syncs stored listed values ("Withdrawal", "Contribution") that the
 # importer no longer sets on non-investment accounts; those are cleared only
 # when neither the user nor a Rule or other enrichment set the label.
 class NormalizeTradeRepublicActivityLabels < ActiveRecord::Migration[8.1]
+  ACTIVITY_LABELS = [
+    "Buy", "Sell", "Sweep In", "Sweep Out", "Dividend", "Reinvestment",
+    "Interest", "Fee", "Transfer", "Contribution", "Withdrawal", "Exchange", "Other"
+  ].freeze
+
   LABEL_SCOPE = "trade_republic_items.activities.labels"
 
   # Label key => [label on an investment account, label on any other account]
@@ -28,7 +33,7 @@ class NormalizeTradeRepublicActivityLabels < ActiveRecord::Migration[8.1]
     TARGETS.each do |key, (investment_label, other_label)|
       clear_listed_labels(key, other_label)
 
-      stale = translations_for(key) - Transaction::ACTIVITY_LABELS
+      stale = translations_for(key) - ACTIVITY_LABELS
       next if stale.empty?
 
       execute ActiveRecord::Base.sanitize_sql_array([ <<~SQL.squish, { investment_label:, other_label:, stale: } ])
@@ -55,7 +60,7 @@ class NormalizeTradeRepublicActivityLabels < ActiveRecord::Migration[8.1]
   private
 
     def clear_listed_labels(key, other_label)
-      listed = translations_for(key) & Transaction::ACTIVITY_LABELS
+      listed = translations_for(key) & ACTIVITY_LABELS
       return if other_label || listed.empty?
 
       execute ActiveRecord::Base.sanitize_sql_array([ <<~SQL.squish, { listed: } ])

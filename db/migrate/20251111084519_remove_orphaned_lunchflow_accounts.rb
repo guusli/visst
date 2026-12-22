@@ -1,5 +1,8 @@
 class RemoveOrphanedLunchflowAccounts < ActiveRecord::Migration[7.2]
   def up
+    # The data this repairs belongs to a feature the app no longer has.
+    return unless defined?(LunchflowAccount)
+
     # Find all LunchflowAccount records that don't have an associated account_provider
     # These are "orphaned" accounts that were created during sync but never actually
     # imported/linked by the user due to old behavior that saved all accounts

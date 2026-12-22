@@ -4,10 +4,10 @@ class AddReferenceToSecurityPrices < ActiveRecord::Migration[7.2]
 
     reversible do |dir|
       dir.up do
-        Security::Price.find_each do |sp|
-          security = Security.find_by(ticker: sp.ticker)
-          sp.update_column(:security_id, security&.id)
-        end
+        execute <<~SQL
+          UPDATE security_prices SET security_id = securities.id
+          FROM securities WHERE securities.ticker = security_prices.ticker
+        SQL
       end
     end
   end

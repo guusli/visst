@@ -59,6 +59,9 @@ class RemovePlaidHoldingsAheadOfTheirSnapshot < ActiveRecord::Migration[8.1]
   end
 
   def up
+    # The data this repairs belongs to a feature the app no longer has.
+    return unless defined?(PlaidItem)
+
     schedule_syncs(remove_stale_rows(batch_size: BATCH_SIZE))
   end
 

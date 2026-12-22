@@ -11,6 +11,9 @@ class RefreshTradeRepublicBalancesAfterBondRescale < ActiveRecord::Migration[8.1
   disable_ddl_transaction!
 
   def up
+    # The data this repairs belongs to a feature the app no longer has.
+    return unless defined?(TradeRepublicItem)
+
     TradeRepublicItem.reset_column_information
     item_ids = TradeRepublicAccount.where(kind: "portfolio").joins(:account_provider).select(:trade_republic_item_id)
 

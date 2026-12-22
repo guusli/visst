@@ -4,6 +4,9 @@ class BackfillWarsawSecurityPriceCurrency < ActiveRecord::Migration[7.2]
   disable_ddl_transaction!
 
   def up
+    # The data this repairs belongs to a feature the app no longer has.
+    return unless defined?(Security)
+
     say_with_time "Backfilling Warsaw security_prices USD → PLN (and WAR → XWAR MICs)" do
       result = Security::WarsawPriceCurrencyBackfill.new(
         dry_run: false,

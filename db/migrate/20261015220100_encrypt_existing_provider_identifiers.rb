@@ -24,8 +24,8 @@ class EncryptExistingProviderIdentifiers < ActiveRecord::Migration[8.1]
 
   def up
     COLUMNS.each do |model_name, columns|
-      model = model_name.constantize
-      next unless model.encryption_ready?
+      model = model_name.safe_constantize
+      next unless model&.encryption_ready?
 
       model.reset_column_information
       columns.each { |column| encrypt_plaintext(model, column) }
@@ -36,8 +36,8 @@ class EncryptExistingProviderIdentifiers < ActiveRecord::Migration[8.1]
   # read them again after a rollback. The current code reads both forms.
   def down
     COLUMNS.each do |model_name, columns|
-      model = model_name.constantize
-      next unless model.encryption_ready?
+      model = model_name.safe_constantize
+      next unless model&.encryption_ready?
 
       model.reset_column_information
       columns.each { |column| decrypt_ciphertext(model, column) }
