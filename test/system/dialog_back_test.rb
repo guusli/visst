@@ -72,7 +72,7 @@ class DialogBackTest < ApplicationSystemTestCase
 
     def leave_the_list_and_come_back
       find("a[href='#{root_path}']", match: :first).click
-      assert_selector "[data-section-key='balance_sheet']"
+      assert_selector "[data-section-key='cashflow_sankey']"
 
       page.go_back
       assert_selector "main h1", text: I18n.t("transactions.index.title")

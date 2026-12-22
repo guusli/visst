@@ -7,7 +7,7 @@ require "application_system_test_case"
 # the browser applies touch-action and fires pointer and emulated mouse events
 # as it does on a phone.
 class ChartTouchTest < ApplicationSystemTestCase
-  CHART = "#netWorthChart".freeze
+  CHART = "#lineChart".freeze
 
   setup do
     # Each test gets a browser of its own. Touch input comes through Chrome
@@ -18,6 +18,8 @@ class ChartTouchTest < ApplicationSystemTestCase
     # Real touch input comes through Chrome DevTools, which other drivers lack.
     skip "needs Chrome DevTools touch input" unless page.driver.browser.respond_to?(:execute_cdp)
     sign_in users(:family_admin)
+    @account = accounts(:depository)
+    visit account_path(@account)
     assert_selector "#{CHART} .drag-select-brush .overlay", visible: :all
     # Touch input lands on whatever is at the point, so the chart must be on screen.
     page.execute_script(%(document.querySelector("#{CHART}").scrollIntoView({ block: "center" })))
@@ -52,7 +54,7 @@ class ChartTouchTest < ApplicationSystemTestCase
 
     touch("touchEnd")
     assert tooltip_visible?, "lifting the finger keeps the tooltip on the last point"
-    assert_equal "/", URI.parse(page.current_url).path
+    assert_equal account_path(@account), URI.parse(page.current_url).path
 
     header = page.evaluate_script(%(document.querySelector("#{CHART}").getBoundingClientRect().top)) - 40
     touch("touchStart", [ 20, header ])
@@ -93,7 +95,7 @@ class ChartTouchTest < ApplicationSystemTestCase
     assert_in_delta to[0] - from[0], selection_width, 2
     touch("touchEnd")
 
-    assert_current_path(%r{/\?.*start_date=.*end_date=})
+    assert_current_path(%r{/accounts/#{@account.id}\?.*start_date=.*end_date=})
     params = Rack::Utils.parse_query(URI.parse(page.current_url).query)
     assert_operator Date.parse(params["start_date"]), :<, Date.parse(params["end_date"])
   end
@@ -108,51 +110,6 @@ class ChartTouchTest < ApplicationSystemTestCase
     assert tooltip_visible?, "the tooltip went away"
     assert_no_selector "#{CHART} .touch-selection", visible: :all
     assert_nil URI.parse(page.current_url).query
-  end
-
-  # Dashboard cards are reordered by holding them (800 ms); a hold on the
-  # chart selects a range and must not lift its card.
-  test "holding a finger on the chart does not pick up its dashboard card" do
-    point = chart_point(0.4)
-
-    touch("touchStart", point)
-    sleep 1.2
-    assert_selector "#{CHART} .touch-selection", visible: :all
-    grabbed = page.evaluate_script(%(document.querySelector("#{CHART}").closest("[data-sortable-list-target='item']").getAttribute("aria-grabbed")))
-    touch("touchEnd")
-
-    assert_equal "false", grabbed, "the hold picked up the dashboard card"
-  end
-
-  test "holding a finger on the chart's margin does not pick up its dashboard card" do
-    # Above the plotting area, in the <svg>'s own top margin.
-    svg = page.evaluate_script(%((() => { const r = document.querySelector("#{CHART} svg").getBoundingClientRect(); return [r.left + r.width / 2, r.top + 4] })()))
-    assert_equal "svg", page.evaluate_script(%(document.elementFromPoint(#{svg[0]}, #{svg[1]}).tagName)), "the point is not on the chart's margin"
-
-    touch("touchStart", svg)
-    sleep 1.2
-    grabbed = page.evaluate_script(%(document.querySelector("#{CHART}").closest("[data-sortable-list-target='item']").getAttribute("aria-grabbed")))
-    touch("touchEnd")
-
-    assert_equal "false", grabbed, "a hold on the chart's margin picked up the dashboard card"
-  end
-
-  # On the first day of a period the chart has a single point and draws its
-  # empty state; a hold on it still leaves the card where it is.
-  test "holding a finger on a chart with a single point does not pick up its dashboard card" do
-    travel_to Date.current.beginning_of_month
-    visit root_path(period: "current_month")
-    assert_no_selector "#{CHART} .drag-select-brush", visible: :all
-    assert_selector "#{CHART} svg circle", visible: :all
-    page.execute_script(%(document.querySelector("#{CHART}").scrollIntoView({ block: "center" })))
-    svg = page.evaluate_script(%((() => { const r = document.querySelector("#{CHART} svg").getBoundingClientRect(); return [r.left + r.width / 3, r.top + r.height / 2] })()))
-
-    touch("touchStart", svg)
-    sleep 1.2
-    grabbed = page.evaluate_script(%(document.querySelector("#{CHART}").closest("[data-sortable-list-target='item']").getAttribute("aria-grabbed")))
-    touch("touchEnd")
-
-    assert_equal "false", grabbed, "a hold on a single-point chart picked up the dashboard card"
   end
 
   # During a selection a one-finger drift up or down must not scroll the page,
@@ -185,7 +142,7 @@ class ChartTouchTest < ApplicationSystemTestCase
   # On a dense period (365 days over a few hundred pixels) a finger's drift
   # while lifting reaches another day; it must not open a range.
   test "a finger drifting a few pixels after a long press opens nothing" do
-    visit root_path(period: "last_365_days")
+    visit account_path(@account, period: "last_365_days")
     assert_selector "#{CHART} .drag-select-brush .overlay", visible: :all
     page.execute_script(%(document.querySelector("#{CHART}").scrollIntoView({ block: "center" })))
     assert_operator point_spacing, :<, 7, "the period is not dense enough for a 7px drift to reach another day"
@@ -302,7 +259,7 @@ class ChartTouchTest < ApplicationSystemTestCase
     touch("touchEnd")
 
     assert_no_selector "#{CHART} .touch-selection", visible: :all
-    assert_equal "/", URI.parse(page.current_url).path
+    assert_equal account_path(@account), URI.parse(page.current_url).path
     assert_nil URI.parse(page.current_url).query
   end
 
@@ -322,7 +279,7 @@ class ChartTouchTest < ApplicationSystemTestCase
     end
     assert_not tooltip_visible?, "a vertical swipe showed the tooltip"
     assert_no_selector "#{CHART} .touch-selection", visible: :all
-    assert_equal "/", URI.parse(page.current_url).path
+    assert_equal account_path(@account), URI.parse(page.current_url).path
   end
 
   # Emulated mouse events are ignored for a moment after a touch, timed with
@@ -330,7 +287,7 @@ class ChartTouchTest < ApplicationSystemTestCase
   # page stays in its first second: with no touch yet, the mouse must work.
   test "the mouse works before any touch, even in the page's first second" do
     clock = page.driver.browser.execute_cdp("Page.addScriptToEvaluateOnNewDocument", source: "performance.now = () => 500")
-    visit root_path
+    visit account_path(@account)
     assert_selector "#{CHART} .drag-select-brush .overlay", visible: :all
     page.execute_script(%(document.querySelector("#{CHART}").scrollIntoView({ block: "center" })))
 

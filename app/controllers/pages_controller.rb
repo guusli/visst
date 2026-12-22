@@ -1,44 +1,21 @@
 class PagesController < ApplicationController
   include Periodable
 
-
-  # Per-widget dashboard layout guardrails. Deterministic defaults the masonry
-  # packer reads; users may override a grow widget's height via presets.
-  #   col_span:   "single" | "full" (full spans both columns in 2-col mode)
-  #   grow:       true for charts that should fill an allotted height,
-  #               false for content-sized widgets (tables, stat grids)
-  #   min_height: floor in px
+  # Per-widget dashboard layout defaults the masonry packer reads.
+  #   col_span:     "single" | "full" (full spans both columns in 2-col mode)
+  #   width_toggle: whether users may override the span
   DASHBOARD_SECTION_LAYOUTS = {
-    "cashflow_sankey"    => { col_span: "full",   grow: false, min_height: 384, width_toggle: true },
-    "money_flow"         => { col_span: "single", grow: false, min_height: 0,   width_toggle: true },
-    "spending_trend"     => { col_span: "single", grow: true,  min_height: 208, width_toggle: true },
-    "outflows_donut"     => { col_span: "single", grow: false, min_height: 0 },
-    "cashflow_donut"     => { col_span: "single", grow: false, min_height: 0 },
-    "net_worth_chart"    => { col_span: "single", grow: true,  min_height: 208, width_toggle: true },
-    "balance_sheet"      => { col_span: "single", grow: false, min_height: 0, width_toggle: true }
+    "cashflow_sankey" => { col_span: "full", width_toggle: true },
+    "outflows_donut"  => { col_span: "single" }
   }.freeze
 
-  # Number of consecutive months (ending at the selected month) shown as
-  # bars in the "money_flow" dashboard widget.
-  MONEY_FLOW_CHART_MONTHS = 6
-
   # Query params that shape what the dashboard shows without being saved
-  # anywhere. Customize mode, the period picker and each widget's own month
-  # links and filter forms carry them along, so changing one control doesn't
-  # jump the other widgets back to their defaults.
-  DASHBOARD_VIEW_PARAMS = [ :start_date, :end_date, :money_flow_month, :spending_month, :spending_compare_months, :cashflow_month, { money_flow_account_ids: [], spending_category_ids: [], cashflow_account_ids: [] } ].freeze
-
-  # How many earlier months the spending chart can overlay.
-  SPENDING_COMPARE_MONTHS = (1..5).freeze
-
-  # Selectable height presets (px) for grow widgets.
-  DASHBOARD_HEIGHT_PRESETS = { "compact" => 208, "auto" => 288, "tall" => 416 }.freeze
-  DEFAULT_HEIGHT_PRESET = "auto"
+  # anywhere. Customize mode carries them along.
+  DASHBOARD_VIEW_PARAMS = [ :start_date, :end_date ].freeze
 
   skip_authentication only: %i[redis_configuration_error privacy terms]
 
   def dashboard
-    @balance_sheet = Current.family.balance_sheet
     @accounts = Current.user.accessible_accounts.visible.with_attached_logo
 
     @dashboard_view_params = dashboard_view_params
@@ -70,16 +47,13 @@ class PagesController < ApplicationController
     return head :not_found unless DASHBOARD_SECTION_LAYOUTS.key?(section_key)
 
     hidden = ActiveModel::Type::Boolean.new.cast(params[:hidden])
-    # Resolved before the change: hiding the spending widget would otherwise
-    # skip resolving its own filter on the way out.
-    view_params = dashboard_view_params
     Current.user.update_dashboard_section_hidden(section_key, hidden)
     # Two param names rather than one, so hiding a widget and adding it back
     # never redirect to the same URL: Turbo morphs a same-URL visit as a
     # refresh, and a morph doesn't apply the autofocus that keeps keyboard
     # users on the widget they just changed.
     changed = hidden ? { hidden_section: section_key } : { shown_section: section_key }
-    redirect_to root_path(view_params.merge(customize: true, **changed)), status: :see_other
+    redirect_to root_path(dashboard_view_params.merge(customize: true, **changed)), status: :see_other
   end
 
   def redis_configuration_error
@@ -101,7 +75,6 @@ class PagesController < ApplicationController
         permitted["collapsed_sections"] = prefs[:collapsed_sections].to_unsafe_h if prefs[:collapsed_sections].respond_to?(:to_unsafe_h)
         permitted["section_order"] = prefs[:section_order] if prefs[:section_order].is_a?(Array)
         permitted["dashboard_section_layout"] = prefs[:dashboard_section_layout].to_unsafe_h if prefs[:dashboard_section_layout].respond_to?(:to_unsafe_h)
-        permitted["net_cash_account_ids"] = prefs[:net_cash_account_ids].compact_blank if prefs[:net_cash_account_ids].is_a?(Array)
       end
     end
 
@@ -111,21 +84,8 @@ class PagesController < ApplicationController
       request.format.json? || request.media_type == "application/json"
     end
 
-    # The spending filter is carried as the widget resolved it: a selection
-    # that covers every category with spending is the unfiltered state, so it
-    # is dropped here rather than re-sent by every other control, where it
-    # would pin today's list and leave out categories another month or
-    # period adds. While the widget is hidden its ids are only checked
-    # against the family's categories, so its queries still never run.
     def dashboard_view_params
-      view_params = params.permit(*DASHBOARD_VIEW_PARAMS).to_h
-      if view_params.key?(:spending_category_ids)
-        category_ids = Current.user.dashboard_hidden_sections.include?("spending_trend") ? spending_trend_category_ids_param : spending_trend_filter.category_ids
-        category_ids ? view_params[:spending_category_ids] = category_ids : view_params.delete(:spending_category_ids)
-      end
-      compare_months = spending_trend_compare_months_param
-      compare_months == SPENDING_COMPARE_MONTHS.min ? view_params.delete(:spending_compare_months) : view_params[:spending_compare_months] = compare_months.to_s
-      view_params
+      params.permit(*DASHBOARD_VIEW_PARAMS).to_h
     end
 
     # Each widget builds its own data, so a hidden widget's builder is never
@@ -143,41 +103,6 @@ class PagesController < ApplicationController
             collapsible: true
           }
         },
-        "money_flow" => -> {
-          accounts = dashboard_income_statement.eligible_accounts
-          {
-            key: "money_flow",
-            title: "pages.dashboard.money_flow.title",
-            partial: "pages/dashboard/money_flow",
-            layout: section_layout("money_flow"),
-            locals: {
-              money_flow_data: build_money_flow_data(dashboard_income_statement, money_flow_month_param, money_flow_account_ids_param(accounts)),
-              accounts: accounts,
-              # TransactionsController's default (account_ids absent) scopes
-              # to this broader set, not `accounts`, so the view needs it to
-              # know when the drill-down links can safely omit account_ids.
-              accessible_account_ids: Current.user.accessible_accounts.pluck(:id).map(&:to_s),
-              view_params: @dashboard_view_params,
-              col_span: section_layout("money_flow")[:col_span]
-            },
-            visible: @accounts.any?,
-            collapsible: true
-          }
-        },
-        "spending_trend" => -> {
-          {
-            key: "spending_trend",
-            title: "pages.dashboard.spending_trend.title",
-            partial: "pages/dashboard/spending_trend",
-            layout: section_layout("spending_trend"),
-            locals: {
-              spending_trend_data: build_spending_trend_data(dashboard_income_statement, spending_trend_month_param, spending_trend_filter),
-              view_params: @dashboard_view_params
-            },
-            visible: @accounts.any?,
-            collapsible: true
-          }
-        },
         "outflows_donut" => -> {
           outflows_data = build_outflows_donut_data(dashboard_net_totals)
           {
@@ -187,46 +112,6 @@ class PagesController < ApplicationController
             layout: section_layout("outflows_donut"),
             locals: { outflows_data: outflows_data, period: @period },
             visible: @accounts.any? && outflows_data[:categories].present?,
-            collapsible: true
-          }
-        },
-        "cashflow_donut" => -> {
-          accounts = dashboard_income_statement.eligible_accounts
-          {
-            key: "cashflow_donut",
-            title: "pages.dashboard.cashflow_donut.title",
-            partial: "pages/dashboard/cashflow_donut",
-            layout: section_layout("cashflow_donut"),
-            locals: {
-              cashflow_data: build_cashflow_donut_data(dashboard_month_param(:cashflow_month), dashboard_account_ids_param(:cashflow_account_ids, accounts), accounts),
-              accounts: accounts,
-              accessible_account_ids: Current.user.accessible_accounts.pluck(:id).map(&:to_s),
-              view_params: @dashboard_view_params
-            },
-            # Stays visible with no data so the month picker can lead back out.
-            visible: @accounts.any?,
-            collapsible: true
-          }
-        },
-        "net_worth_chart" => -> {
-          {
-            key: "net_worth_chart",
-            title: "pages.dashboard.net_worth_chart.title",
-            partial: "pages/dashboard/net_worth_chart",
-            layout: section_layout("net_worth_chart"),
-            locals: { balance_sheet: @balance_sheet, period: @period },
-            visible: @accounts.any?,
-            collapsible: true
-          }
-        },
-        "balance_sheet" => -> {
-          {
-            key: "balance_sheet",
-            title: "pages.dashboard.balance_sheet.title",
-            partial: "pages/dashboard/balance_sheet",
-            layout: section_layout("balance_sheet"),
-            locals: { balance_sheet: @balance_sheet },
-            visible: @accounts.any?,
             collapsible: true
           }
         }
@@ -279,20 +164,11 @@ class PagesController < ApplicationController
       saved + (keys - saved)
     end
 
-    # Resolves a section's layout guardrails, applying the user's height preset
-    # override (falling back to the deterministic default) for grow widgets.
+    # A section's default layout, with the user's width override where allowed.
     def section_layout(key)
-      base = DASHBOARD_SECTION_LAYOUTS.fetch(key, { col_span: "single", grow: false, min_height: 0, width_toggle: false })
-      preset = Current.user.dashboard_section_height(key)
-      preset = DEFAULT_HEIGHT_PRESET unless DASHBOARD_HEIGHT_PRESETS.key?(preset)
-
-      col_span = base[:col_span]
-      if base[:width_toggle]
-        user_span = Current.user.dashboard_section_width(key)
-        col_span = user_span if %w[single full].include?(user_span)
-      end
-
-      base.merge(col_span: col_span, height_preset: preset, height_px: DASHBOARD_HEIGHT_PRESETS.fetch(preset))
+      layout = DASHBOARD_SECTION_LAYOUTS.fetch(key)
+      user_span = Current.user.dashboard_section_width(key) if layout[:width_toggle]
+      %w[single full].include?(user_span) ? layout.merge(col_span: user_span) : layout
     end
 
     def build_cashflow_sankey_data(net_totals, income_totals, expense_totals, currency)
@@ -491,350 +367,5 @@ class PagesController < ApplicationController
         end
 
       { categories: categories, total: total.to_f.round(2), currency: net_totals.currency, currency_symbol: currency_symbol }
-    end
-
-    # Two rings on one scale, read like a budget gauge with income as the
-    # budget: unspent income is a muted track on the outflows ring, spending
-    # beyond income is an "over" slice on the inflows ring. Either way both
-    # rings close and the gap between them is the difference.
-    #
-    # Like money_flow, the widget has its own month (capped at today while in
-    # progress) and account filter, independent of the dashboard period.
-    # nil account_ids means every eligible account.
-    def build_cashflow_donut_data(month, account_ids, eligible_accounts)
-      period = Period.custom(start_date: month, end_date: [ month.end_of_month, Date.current ].min)
-      statement = account_ids ? Current.family.income_statement(accounts: eligible_accounts.where(id: account_ids)) : dashboard_income_statement
-      net_totals = statement.net_category_totals(period: period)
-
-      total_income = net_totals.total_net_income
-      total_expense = net_totals.total_net_expense
-      net = total_income - total_expense
-      ring_total = [ total_income, total_expense ].max
-
-      inflows = cashflow_donut_segments(net_totals.net_income_categories, "income", ring_total)
-      outflows = cashflow_donut_segments(net_totals.net_expense_categories, "expense", ring_total)
-      has_categories = inflows.any? || outflows.any?
-
-      # "unused"/"overage" are the donut controller's special segment ids:
-      # colours pass through untouched, unused sorts last and overage first.
-      if net.positive?
-        outflows << cashflow_donut_balance_segment("unused", t("pages.dashboard.cashflow_donut.left"), net, ring_total, "var(--budget-unused-fill)", "piggy-bank", net_totals.currency)
-      elsif net.negative?
-        inflows << cashflow_donut_balance_segment("overage", t("pages.dashboard.cashflow_donut.over"), net.abs, ring_total, "var(--color-destructive)", "trending-down", net_totals.currency)
-      end
-
-      {
-        inflows: inflows,
-        outflows: outflows,
-        has_categories: has_categories,
-        total_income: total_income.to_f.round(2),
-        total_expense: total_expense.to_f.round(2),
-        net: net.to_f.round(2),
-        currency: net_totals.currency,
-        month: month,
-        period: period,
-        account_ids: account_ids
-      }
-    end
-
-    # A widget's own month param, clamped to the current month: a future
-    # month would end before it starts once capped at Date.current, which
-    # Period.custom rejects.
-    def dashboard_month_param(key)
-      current_month = Date.current.beginning_of_month
-      month = Date.strptime(params[key], "%Y-%m-%d").beginning_of_month
-      month > current_month ? current_month : month
-    rescue ArgumentError, TypeError
-      current_month
-    end
-
-    # nil means all of the widget's eligible accounts (its unfiltered state)
-    def dashboard_account_ids_param(key, eligible_accounts)
-      ids = Array(params[key]).reject(&:blank?)
-      ids &= eligible_accounts.map { |a| a.id.to_s }
-      ids.presence
-    end
-
-    # Percentages are shares of the ring (the larger of income and spending),
-    # so they match the arc each segment draws and sum to 100 with the
-    # unused/overage segment.
-    def cashflow_donut_segments(category_totals, id_prefix, ring_total)
-      category_totals
-        .reject { |ct| ct.total.zero? }
-        .sort_by { |ct| -ct.total }
-        .map do |ct|
-          {
-            id: "#{id_prefix}_#{IncomeStatement::CategoryNetting.key(ct.category)}",
-            name: ct.category.name,
-            filter_value: ct.category.filter_value,
-            amount: ct.total.to_f.round(2),
-            currency: ct.currency,
-            percentage: ring_total.zero? ? 0 : (ct.total.to_f / ring_total.to_f * 100).round(1),
-            color: ct.category.color.presence || Category::UNCATEGORIZED_COLOR,
-            icon: ct.category.lucide_icon
-          }
-        end
-    end
-
-    def cashflow_donut_balance_segment(id, name, amount, ring_total, color, icon, currency)
-      {
-        id: id,
-        name: name,
-        filter_value: nil,
-        amount: amount.to_f.round(2),
-        currency: currency,
-        percentage: ring_total.zero? ? 0 : (amount.to_f / ring_total.to_f * 100).round(1),
-        color: color,
-        icon: icon,
-        clickable: false
-      }
-    end
-
-    def money_flow_month_param
-      current_month = Date.current.beginning_of_month
-      month = Date.strptime(params[:money_flow_month], "%Y-%m-%d").beginning_of_month
-      # Clamp future months: build_money_flow_data caps each bar's end_date at
-      # Date.current, which would otherwise be earlier than a future month's
-      # start_date and blow up Period.custom's date-range validation.
-      month > current_month ? current_month : month
-    rescue ArgumentError, TypeError
-      current_month
-    end
-
-    # nil means "all accessible accounts" (the widget's default, unfiltered state)
-    def money_flow_account_ids_param(eligible_accounts)
-      ids = Array(params[:money_flow_account_ids]).reject(&:blank?)
-      eligible_ids = eligible_accounts.map { |a| a.id.to_s }
-      ids &= eligible_ids
-      ids.presence
-    end
-
-    def spending_trend_month_param
-      current_month = Date.current.beginning_of_month
-      month = Date.strptime(params[:spending_month], "%Y-%m-%d").beginning_of_month
-      # Same clamp as money_flow: a future month's period would end before it
-      # starts once capped at Date.current, which Period.custom rejects.
-      month > current_month ? current_month : month
-    rescue ArgumentError, TypeError
-      current_month
-    end
-
-    # Earlier months overlaid on the chart; anything outside the offered range
-    # falls back to just the previous month.
-    def spending_trend_compare_months_param
-      months = Integer(params[:spending_compare_months], exception: false)
-      SPENDING_COMPARE_MONTHS.include?(months) ? months : SPENDING_COMPARE_MONTHS.min
-    end
-
-    # Category ids (and the uncategorized sentinel) from the family's own
-    # categories. Not narrowed to the categories with spending this month, so
-    # a selection survives switching to a month where some of it is empty.
-    # nil means every category (the widget's default, unfiltered state).
-    def spending_trend_category_ids_param
-      ids = Array(params[:spending_category_ids]).reject(&:blank?).map(&:to_s)
-      return nil if ids.empty?
-
-      ids &= [ *Current.family.categories.pluck(:id), Category::UNCATEGORIZED_FILTER_VALUE ]
-      ids.presence
-    end
-
-    # The selected month (capped at today while it's in progress) followed by
-    # the full months before it that the chart overlays, newest first; the
-    # first of those is the month the header compares against. Memoized: the
-    # filter and the widget both need them.
-    def spending_trend_periods(selected_month)
-      month_start = selected_month.beginning_of_month
-      (@spending_trend_periods ||= {})[month_start] ||= begin
-        current_period = Period.custom(start_date: month_start, end_date: [ month_start.end_of_month, Date.current ].min)
-        comparison_periods = (1..spending_trend_compare_months_param).map do |i|
-          comparison_month_start = (month_start - i.months).beginning_of_month
-          Period.custom(start_date: comparison_month_start, end_date: comparison_month_start.end_of_month)
-        end
-        [ current_period, *comparison_periods ]
-      end
-    end
-
-    # The widget's category filter (IncomeStatement::ExpenseCategoryFilter).
-    # Memoized: the view params and the widget both read it.
-    def spending_trend_filter
-      @spending_trend_filter ||= IncomeStatement::ExpenseCategoryFilter.new(
-        dashboard_income_statement,
-        periods: spending_trend_periods(spending_trend_month_param),
-        category_ids: spending_trend_category_ids_param
-      )
-    end
-
-    # Cumulative daily spending for the selected month (capped at today while
-    # the month is in progress) against each compared month's full curve, so
-    # the lines share one day-of-month axis. The header compares only the
-    # previous month, over the same number of elapsed days; only the chart
-    # draws compared months out to their final day.
-    #
-    # The category filter (an IncomeStatement::ExpenseCategoryFilter) narrows
-    # every month to the same categories, so the comparison stays
-    # like-for-like.
-    def build_spending_trend_data(income_statement, selected_month, category_filter)
-      month_start = selected_month.beginning_of_month
-      month_end = month_start.end_of_month
-      current_period, *comparison_periods = spending_trend_periods(month_start)
-      previous_period = comparison_periods.first
-      previous_month_start = previous_period.start_date
-      category_ids = category_filter.category_ids
-
-      cumulative_series = ->(period) do
-        daily = income_statement.daily_expense_series(period: period, category_ids: category_ids).index_by(&:date)
-        cumulative_spending_series(period, daily)
-      end
-
-      # The selected month always owns the axis: when a compared month is
-      # longer, its extra days fold into the final visible point so the curve
-      # still ends at the full-month total without the axis rolling into
-      # that month's dates (e.g. a September view ends at "Sep 30", not
-      # "Aug 31").
-      axis_days = month_end.day
-
-      current_series = cumulative_series.call(current_period)
-      comparison_series = comparison_periods.map { |period| cumulative_series.call(period) }
-      previous_header_series = comparison_series.first
-      comparisons = comparison_periods.zip(comparison_series).map do |period, series|
-        {
-          label: I18n.l(period.start_date, format: :month_year).capitalize,
-          series: fold_extra_days(series, axis_days)
-        }
-      end
-
-      current_total = current_series.last&.fetch(:value) || 0
-      comparison_days = if month_start == Date.current.beginning_of_month
-        [ current_series.size, previous_header_series.size ].min
-      else
-        previous_header_series.size
-      end
-      previous_total = comparison_days.positive? ? previous_header_series[comparison_days - 1][:value] : 0
-      previous_comparison_day = comparison_days if comparison_days.positive? && comparison_days < previous_header_series.size
-      currency = income_statement.family.currency
-
-
-      {
-        month: month_start,
-        current_period: current_period,
-        previous_period: previous_period,
-        days: axis_days,
-        current_days: month_end.day,
-        axis_labels: spending_trend_axis_labels(month_start, axis_days),
-        current: current_series,
-        comparisons: comparisons,
-        compare_months: comparisons.size,
-        current_total: Money.new(current_total, currency),
-        previous_total: Money.new(previous_total, currency),
-        delta: Money.new(current_total - previous_total, currency),
-        previous_label: I18n.l(previous_month_start, format: :month_year).capitalize,
-        previous_comparison_day: previous_comparison_day,
-        date_range_short: spending_trend_compact_date_range(current_period),
-        category_options: category_filter.options,
-        selected_category_count: category_filter.selected_count,
-        category_ids: category_ids
-      }
-    end
-
-    # Compact range for narrow viewports ("Sep 01 - 6, 2026"). The period
-    # never spans months, so the end date only needs its day.
-    def spending_trend_compact_date_range(period)
-      date_range = period.date_range
-
-      if date_range.begin == date_range.end
-        t("pages.dashboard.spending_trend.date_range_short_single",
-          date: I18n.l(date_range.begin, format: :short),
-          year: date_range.end.year)
-      else
-        t("pages.dashboard.spending_trend.date_range_short",
-          start_date: I18n.l(date_range.begin, format: :short),
-          end_day: date_range.end.day,
-          year: date_range.end.year)
-      end
-    end
-
-    # Localized tick labels, one per axis day. The axis always spans exactly
-    # the selected month, so labels never roll into the previous month.
-    def spending_trend_axis_labels(month_start, days)
-      (1..days).map do |day|
-        I18n.l(month_start + (day - 1), format: :short)
-      end
-    end
-
-    # A longer previous month's curve is clipped to the axis, with the extra
-    # days' spend folded into the final visible point, so the curve still
-    # ends at the full-month total shown in the header. The folded point
-    # keeps its axis slot (day) for positioning but carries the true
-    # endpoint's date metadata, so the tooltip says what the value actually
-    # contains (e.g. "Jan 31" and the total through Jan 31).
-    def fold_extra_days(series, axis_days)
-      return series if series.size <= axis_days
-
-      series.first(axis_days).tap do |folded|
-        folded[-1] = folded[-1].merge(
-          value: series.last[:value],
-          date: series.last[:date],
-          date_formatted: series.last[:date_formatted]
-        )
-      end
-    end
-
-    # One point per day (spend-free days included) so flat stretches render
-    # flat instead of being interpolated away.
-    def cumulative_spending_series(period, daily_totals)
-      cumulative = 0.to_d
-      period.date_range.map do |date|
-        cumulative += daily_totals[date] ? daily_totals[date].total.to_d : 0
-        {
-          day: (date - period.start_date).to_i + 1,
-          value: cumulative.to_f.round(2),
-          date: date.iso8601,
-          date_formatted: I18n.l(date, format: :short)
-        }
-      end
-    end
-
-    def build_money_flow_data(income_statement, selected_month, account_ids)
-      months = (MONEY_FLOW_CHART_MONTHS - 1).downto(0).map { |i| selected_month - i.months }
-
-      # Cap at today so an in-progress month (most commonly the current one)
-      # doesn't report totals for its not-yet-arrived days.
-      selected_end_date = [ selected_month.end_of_month, Date.current ].min
-      selected_period = Period.custom(start_date: selected_month, end_date: selected_end_date)
-      selected_totals = income_statement.totals_for(selected_period, account_ids: account_ids)
-
-      # One grouped query for every bar rather than a totals query per month.
-      chart_period = Period.custom(start_date: months.first, end_date: selected_end_date)
-      monthly_totals = income_statement.monthly_income_expense_totals(period: chart_period, account_ids: account_ids)
-
-      bars = months.map do |month_start|
-        end_date = [ month_start.end_of_month, Date.current ].min
-        totals = monthly_totals.fetch(month_start, {})
-
-        {
-          date: month_start,
-          label: I18n.l(month_start, format: :short_month_year),
-          # Fallback for the axis when the full label does not fit its band.
-          # `short_month_year` is only short in some locales — "Mar 2026" in
-          # English, but "Mar de 2026" in ca/es/pt, which is wide enough to
-          # collide with its neighbours on a phone. The bar chart measures the
-          # rendered labels and drops to this when they overlap.
-          short_label: I18n.l(month_start, format: "%b"),
-          income: totals.fetch(:income, 0).to_f.round(2),
-          expense: totals.fetch(:expense, 0).to_f.round(2),
-          highlighted: month_start == selected_month,
-          partial: end_date < month_start.end_of_month
-        }
-      end
-
-      {
-        bars: bars,
-        period: selected_period,
-        month: selected_month,
-        income: selected_totals.income_money,
-        expense: selected_totals.expense_money,
-        balance: selected_totals.income_money - selected_totals.expense_money,
-        account_ids: account_ids
-      }
     end
 end

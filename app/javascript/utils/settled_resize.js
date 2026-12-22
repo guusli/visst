@@ -8,10 +8,10 @@
 // the size has not changed for `settleMs`. A size that did not change (the
 // observer's first callback right after the chart drew) redraws nothing.
 //
-// Only a width is stretched. A height change (a dashboard height preset, a
-// dialog sized to the window) redraws at once: charts have fixed vertical
-// margins and data-sized strokes (a Sankey's flows) that a vertical stretch
-// would distort, and the animations this is for only change widths.
+// Only a width is stretched. A height change (a dialog sized to the window)
+// redraws at once: charts have fixed vertical margins and data-sized strokes
+// (a Sankey's flows) that a vertical stretch would distort, and the animations
+// this is for only change widths.
 //
 // A chart whose layout changes with its size (the Sankey drops a column below
 // a width) passes `layoutChanges(from, to)`: a resize across such a change

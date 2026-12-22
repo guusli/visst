@@ -167,14 +167,13 @@
   // so the offset is valid again.
   //
   // groupKeyOf() derives a tab-independent group key from either markup shape:
-  //   (a) the NEW sidebar partial / balance sheet, which carry
+  //   (a) the NEW sidebar partial, which carries
   //       data-group-key on the <details> or its wrapper, or
   //   (b) the OLD sidebar partial, whose wrapper id is <tab>_<group>
   //       (all_/asset_/liability_, plus the mobile_ variant) with no
   //       data-group-key. A key is only accepted if it is a known account
   //       category, so unrelated <details> widgets are never treated as
-  //       account groups. This makes the fix tolerant of a mixed deployment
-  //       where the sidebar partial and the balance sheet differ.
+  //       account groups. This makes the fix tolerant of a mixed deployment.
   //
   // State lives on a window global so it survives Turbo Drive visits (the
   // window is not replaced, only the body). The listeners are bound once;

@@ -6,7 +6,7 @@ It is a stripped-back fork of [Sure](https://github.com/we-promise/sure), which 
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/dashboard-dark.webp">
-  <img alt="The dashboard: cashflow, net worth, spending and outflows" src="docs/screenshots/dashboard-light.webp">
+  <img alt="The dashboard" src="docs/screenshots/dashboard-light.webp">
 </picture>
 
 ## What it does
@@ -14,7 +14,7 @@ It is a stripped-back fork of [Sure](https://github.com/we-promise/sure), which 
 - **Accounts** come from Enable Banking only: checking and savings accounts, credit cards and loans.
 - **Transactions**: search, filters, categories, tags, merchants, notes, attachments and transfer matching.
 - **AI categories**: after every bank sync, or when you press "Categorize with AI". It never overwrites a category you picked.
-- **Dashboard**: cashflow, net worth, spending and balances.
+- **Dashboard**: cashflow and outflows.
 - **Sharing** with other people in your household, and sign-in with a password or a passkey.
 
 ## Get it running

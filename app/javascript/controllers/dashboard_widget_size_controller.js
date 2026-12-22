@@ -1,13 +1,8 @@
 import { Controller } from "@hotwired/stimulus";
 
-// Per-widget layout picker (mounted on the <details> menu). Optimistically applies
+// Per-widget width picker (mounted on the <details> menu). Optimistically applies
 // the choice for instant feedback, then persists it fire-and-forget — mirroring how
-// collapse / reorder already save dashboard preferences:
-//
-//   - Height: sets the `--dash-widget-h` CSS var; the chart redraws via its own
-//     ResizeObserver and dashboard-masonry re-packs from the height change.
-//   - Width: toggles the `2xl:col-span-2` class; the CSS grid re-flows and a
-//     synthetic resize nudges dashboard-masonry to re-pack.
+// collapse / reorder already save dashboard preferences.
 export default class extends Controller {
   static values = { sectionKey: String };
 
@@ -25,17 +20,6 @@ export default class extends Controller {
   // to toggle keyboard reorder mode.
   stopKeydown(event) {
     event.stopPropagation();
-  }
-
-  selectHeight(event) {
-    const { preset, height } = event.currentTarget.dataset;
-    const section = this._section();
-    if (section && height) {
-      section.style.setProperty("--dash-widget-h", `${height}px`);
-    }
-    this._markSelected(event.currentTarget);
-    this.element.open = false;
-    this._save({ height: preset });
   }
 
   selectWidth(event) {

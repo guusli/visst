@@ -7,20 +7,20 @@ class DashboardCustomizeTest < ApplicationSystemTestCase
 
   test "hides a widget from the keyboard and adds it back" do
     sign_in @user
-    net_worth = I18n.t("pages.dashboard.net_worth_chart.title")
+    cashflow = I18n.t("pages.dashboard.cashflow_sankey.title")
 
     click_on I18n.t("pages.dashboard.customize.start"), match: :first
-    find_button(I18n.t("pages.dashboard.customize.hide", title: net_worth)).send_keys(:enter)
+    find_button(I18n.t("pages.dashboard.customize.hide", title: cashflow)).send_keys(:enter)
 
-    assert_no_selector "section[data-section-key='net_worth_chart']"
-    assert_equal net_worth, page.evaluate_script("document.activeElement.textContent").strip
+    assert_no_selector "section[data-section-key='cashflow_sankey']"
+    assert_equal cashflow, page.evaluate_script("document.activeElement.textContent").strip
 
-    click_on net_worth
-    assert_selector "section[data-section-key='net_worth_chart']"
-    assert_equal "net_worth_chart", page.evaluate_script("document.activeElement.dataset.sectionKey")
+    click_on cashflow
+    assert_selector "section[data-section-key='cashflow_sankey']"
+    assert_equal "cashflow_sankey", page.evaluate_script("document.activeElement.dataset.sectionKey")
 
     click_on I18n.t("pages.dashboard.customize.done")
-    assert_no_button I18n.t("pages.dashboard.customize.hide", title: net_worth)
+    assert_no_button I18n.t("pages.dashboard.customize.hide", title: cashflow)
   end
 
   test "a widget moved with the keyboard keeps its new place" do

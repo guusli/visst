@@ -1,38 +1,17 @@
 class BalanceSheet::ClassificationGroup
-  include Monetizable
-
-  monetize :total, as: :total_money
-
   attr_reader :classification, :currency
 
   def initialize(classification:, currency:, accounts:)
     @classification = normalize_classification!(classification)
-    @name = name
     @currency = currency
     @accounts = accounts
   end
 
-  def name
-    I18n.t("pages.dashboard.balance_sheet.classifications.#{classification}", default: classification.titleize.pluralize)
-  end
-
-  def icon
-    classification == "asset" ? "plus" : "minus"
-  end
-
   # Accounts that count towards totals: included in the viewer's finances and
-  # not excluded from reports. Account groups use the same rule.
+  # not excluded from reports.
   def self.counted_accounts(accounts)
     accounts.select { |a| a.respond_to?(:included_in_finances?) ? a.included_in_finances? : true }
             .reject { |a| a.respond_to?(:exclude_from_reports?) && a.exclude_from_reports? }
-  end
-
-  def total
-    self.class.counted_accounts(accounts).sum(&:converted_balance)
-  end
-
-  def syncing?
-    accounts.any?(&:syncing?)
   end
 
   # For now, we group by accountable type. This can be extended in the future to support arbitrary user groupings.

@@ -151,8 +151,8 @@ class SortableListTest < ApplicationSystemTestCase
   test "a failed save goes back to the order a morph brought in" do
     sign_in @user
     keys = section_keys
-    page.execute_script(<<~JS, keys.first, keys.second, keys.third)
-      const [firstKey, secondKey, thirdKey] = arguments;
+    page.execute_script(<<~JS, keys.first, keys.second)
+      const [firstKey, secondKey] = arguments;
       const list = document.querySelector(`section[data-section-key='${firstKey}']`).closest("[data-controller~='sortable-list']");
       const controller = window.Stimulus.getControllerForElementAndIdentifier(list, "sortable-list");
       const item = (key) => list.querySelector(`[data-section-key='${key}']`);
@@ -162,7 +162,7 @@ class SortableListTest < ApplicationSystemTestCase
       document.dispatchEvent(new Event("turbo:morph"));
 
       window.fetch = () => Promise.reject(new TypeError("Failed to fetch"));
-      item(thirdKey).after(item(secondKey));
+      item(firstKey).after(item(secondKey));
       controller.saveOrder().then(() => { document.documentElement.dataset.saveDone = "true"; });
     JS
 

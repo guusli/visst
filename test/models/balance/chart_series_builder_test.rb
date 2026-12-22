@@ -90,34 +90,6 @@ class Balance::ChartSeriesBuilderTest < ActiveSupport::TestCase
     assert_equal [ 200, 450 ], series.values.map { |v| v.trend.previous.amount }
   end
 
-  test "the active-until cutoff of an account that stopped at zero does not change the trend" do
-    closed = accounts(:depository)
-    open = accounts(:savings)
-    closed.balances.destroy_all
-    open.balances.destroy_all
-    create_balance_with_flows(account: closed, date: 2.days.ago.to_date, start_balance: 500, end_balance: 0, cash_flow: -500)
-    create_balance_with_flows(account: open, date: 2.days.ago.to_date, start_balance: 1000, end_balance: 1000)
-    create_balance_with_flows(account: open, date: 1.day.ago.to_date, start_balance: 1000, end_balance: 1100, cash_flow: 100)
-    create_balance_with_flows(account: open, date: Date.current, start_balance: 1100, end_balance: 1150, cash_flow: 50)
-
-    series_for = ->(active_until_dates) do
-      Balance::ChartSeriesBuilder.new(
-        account_ids: [ closed.id, open.id ],
-        currency: "USD",
-        period: Period.custom(start_date: 2.days.ago.to_date, end_date: Date.current),
-        interval: "1 day",
-        account_active_until_dates: active_until_dates
-      ).balance_series.values
-    end
-
-    uncut = series_for.call({})
-    cut = series_for.call({ closed.id => 2.days.ago.to_date })
-
-    assert_equal [ 1500, 1000, 1100 ], uncut.map { |v| v.trend.previous.amount }
-    assert_equal uncut.map { |v| v.value.amount }, cut.map { |v| v.value.amount }
-    assert_equal uncut.map { |v| v.trend.previous.amount }, cut.map { |v| v.trend.previous.amount }
-  end
-
   test "exchange rates apply locf when missing" do
     account = accounts(:depository)
     account.balances.destroy_all
@@ -231,24 +203,6 @@ class Balance::ChartSeriesBuilderTest < ActiveSupport::TestCase
     ]
 
     assert_equal expected, builder.balance_series.map { |v| v.value.amount }
-  end
-
-  test "account active until dates stop locf while preserving date rows" do
-    account = accounts(:depository)
-    account.balances.destroy_all
-
-    period = Period.custom(start_date: 2.days.ago.to_date, end_date: Date.current)
-    create_balance(account: account, date: period.start_date, balance: 1000)
-
-    builder = Balance::ChartSeriesBuilder.new(
-      account_ids: [ account.id ],
-      account_active_until_dates: { account.id => 1.day.ago.to_date },
-      currency: "USD",
-      period: period,
-      interval: "1 day"
-    )
-
-    assert_equal [ 1000, 1000, 0 ], builder.balance_series.map { |v| v.value.amount }
   end
 
   test "when favorable direction is down balance signage inverts" do

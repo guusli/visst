@@ -490,11 +490,6 @@ class User < ApplicationRecord
     end
   end
 
-  # Per-widget height preset override ("compact" | "auto" | "tall"); nil = use default.
-  def dashboard_section_height(section_key)
-    preferences&.dig("dashboard_section_layout", section_key, "height")
-  end
-
   # Per-widget column-span override ("single" | "full"); nil = use default.
   def dashboard_section_width(section_key)
     preferences&.dig("dashboard_section_layout", section_key, "col_span")
@@ -511,8 +506,7 @@ class User < ApplicationRecord
       prefs.each do |key, value|
         if value.is_a?(Hash)
           updated_prefs[key] ||= {}
-          # deep_merge so a partial update of one nested dimension (e.g. a widget's
-          # col_span) doesn't clobber a sibling dimension (e.g. its height).
+          # deep_merge so updating one widget keeps the others' saved values.
           updated_prefs[key] = updated_prefs[key].deep_merge(value)
         else
           updated_prefs[key] = value
@@ -546,14 +540,14 @@ class User < ApplicationRecord
   end
 
   # Returns the accountable keys (e.g. "depository", "credit_card") that should
-  # start expanded in the sidebar and dashboard balance sheet, or an empty
-  # array when unset. Stored in the preferences JSONB column.
+  # start expanded in the sidebar, or an empty array
+  # when unset. Stored in the preferences JSONB column.
   def always_expanded_account_groups
     preferences&.dig("always_expanded_account_groups") || []
   end
 
   # Returns whether the given key (coerced to a string) is selected to start
-  # expanded in the sidebar and dashboard balance sheet.
+  # expanded in the sidebar.
   def always_expanded_account_group?(account_group_key)
     always_expanded_account_groups.include?(account_group_key.to_s)
   end
@@ -565,10 +559,6 @@ class User < ApplicationRecord
 
   def preview_features_enabled?
     preferences&.dig("preview_features_enabled") == true
-  end
-
-  def net_cash_account_ids
-    preferences&.dig("net_cash_account_ids")
   end
 
   private
@@ -610,7 +600,7 @@ class User < ApplicationRecord
     end
 
     def default_dashboard_section_order
-      %w[cashflow_sankey outflows_donut net_worth_chart balance_sheet]
+      %w[cashflow_sankey outflows_donut]
     end
 
     def ensure_valid_profile_image

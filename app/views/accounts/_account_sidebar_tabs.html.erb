@@ -135,7 +135,6 @@
   // Expand/Collapse all for the account sidebar. Event-delegated on document
   // so it works for both the desktop and mobile sidebar instances and survives
   // Turbo re-renders. Includes a nonce for CSP compliance
-  // (matches the dashboard balance sheet).
   (function () {
     function setLabel(btn, expanded) {
       btn.setAttribute("aria-expanded", expanded ? "true" : "false");
@@ -156,7 +155,7 @@
       if (!btn) return;
       var details = Array.prototype.slice.call(panel.querySelectorAll("details"));
       // Hide the control when the panel has no groups (e.g. assets but no
-      // debts) so it never renders as a dead button. Matches the dashboard.
+      // debts) so it never renders as a dead button.
       btn.style.display = details.length ? "" : "none";
       if (!details.length) return;
       setLabel(btn, details.every(function (d) { return d.open; }));

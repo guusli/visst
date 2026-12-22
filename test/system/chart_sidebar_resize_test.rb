@@ -6,13 +6,14 @@ require "application_system_test_case"
 # draw once, at the size the animation ends on (utils/settled_resize).
 class ChartSidebarResizeTest < ApplicationSystemTestCase
   include EntriesTestHelper
-  NET_WORTH = "#main [data-controller~='time-series-chart']".freeze
+  LINE_CHART = "#main [data-controller~='time-series-chart']".freeze
+  SANKEY = "#main [data-sankey-chart-target='chart']".freeze
 
   setup do
     sign_in users(:family_admin)
     page.driver.browser.manage.window.resize_to(1100, 900)
-    visit root_path
-    assert_selector "#{NET_WORTH} svg"
+    visit account_path(accounts(:depository))
+    assert_selector "#{LINE_CHART} svg"
     wait_until_settled
   end
 
@@ -20,61 +21,21 @@ class ChartSidebarResizeTest < ApplicationSystemTestCase
     page.execute_script("localStorage.clear()") rescue nil
   end
 
-  test "a sidebar animation redraws each dashboard chart at most once, at its final size" do
-    assert_selector "#main [data-controller~='sankey-chart'] svg"
-    page.execute_script(<<~JS)
-      // The charts that redraw through SettledResize (the donut sizes itself).
-      window.__charts = Array.from(document.querySelectorAll("#main [data-controller]"))
-        .filter((el) => el.dataset.controller.split(" ").some((name) => ["time-series-chart", "sankey-chart", "bar-chart", "spending-chart"].includes(name)));
-      window.__draws = window.__charts.map(() => 0);
-      window.__widths = window.__charts.map((chart) => chart.querySelector("svg")?.parentElement.clientWidth);
-      new MutationObserver((mutations) => mutations.forEach((m) => m.addedNodes.forEach((node) => {
-        if (node.nodeName !== "svg") return;
-        const i = window.__charts.findIndex((chart) => chart.contains(node));
-        if (i >= 0) window.__draws[i]++;
-      }))).observe(document.getElementById("main"), { childList: true, subtree: true });
-    JS
-    before = net_worth_width
-    toggle_left_sidebar
-    wait_until_settled(changed_from: before)
+  test "a sidebar animation redraws the account chart at most once, at its final size" do
+    assert_redrawn_once_at_final_size LINE_CHART
+  end
 
-    charts = nil
-    page.document.synchronize(10) do
-      charts = page.evaluate_script(<<~JS)
-        window.__charts.map((chart, i) => {
-          const svg = chart.querySelector("svg");
-          const width = svg?.parentElement.clientWidth;
-          return { name: `${i}:${chart.dataset.controller}`, draws: window.__draws[i], resized: width !== window.__widths[i],
-                   // Drawn at its container's width, in its drawing coordinates too,
-                   // and not stretched (a stretched drawing carries preserveAspectRatio).
-                   fits: !!svg && Number(svg.getAttribute("width")) === width &&
-                     (!svg.hasAttribute("viewBox") || Number(svg.getAttribute("viewBox").split(/[ ,]+/)[2]) === width) &&
-                     !svg.hasAttribute("preserveAspectRatio") };
-        })
-      JS
-      # Only charts whose width changed.
-      raise Capybara::ExpectationNotMet, "a resized chart is still stretched: #{charts.inspect}" unless charts.all? { |chart| !chart["resized"] || chart["fits"] }
-    end
-    assert_operator charts.size, :>=, 4, "expected the dashboard's time-series, Sankey, bar and spending charts: #{charts.inspect}"
-    draws = charts.to_h { |chart| [ chart["name"], chart["draws"] ] }
-    puts "chart sidebar resize draws: #{draws.inspect}"
-    charts.select { |chart| chart["resized"] }.each do |chart|
-      assert_operator chart["draws"], :>=, 1, "#{chart["name"]} changed width but was never redrawn"
-    end
-    # One draw as the animation ends; a loaded machine can stall long enough
-    # mid-animation to settle once early, so allow a second. Redrawing on every
-    # frame was 6-7 draws per chart.
-    draws.each do |chart, count|
-      assert_operator count, :<=, 2, "#{chart} was drawn #{count} times during one sidebar animation"
-    end
+  test "a sidebar animation redraws the Sankey at most once, at its final size" do
+    visit_dashboard
+    assert_redrawn_once_at_final_size SANKEY
   end
 
   test "the chart's dates keep their shape and their place at the edges while a sidebar animates" do
-    assert_selector "#{NET_WORTH} svg .tick text", count: 2
+    assert_selector "#{LINE_CHART} svg .tick text", count: 2
     page.execute_script(<<~JS)
       window.__labels = [];
       window.__sample = () => {
-        const element = document.querySelector("#{NET_WORTH}");
+        const element = document.querySelector("#{LINE_CHART}");
         const container = element.getBoundingClientRect();
         const svg = element.querySelector("svg");
         const [first, last] = Array.from(element.querySelectorAll("svg .tick text")).map((t) => t.getBoundingClientRect());
@@ -85,7 +46,7 @@ class ChartSidebarResizeTest < ApplicationSystemTestCase
       // The settled baseline, before the toggle.
       window.__sample();
     JS
-    before = net_worth_width
+    before = chart_width
     step_left_sidebar
     wait_until_settled(changed_from: before)
     page.execute_script("window.__sample()")
@@ -93,7 +54,7 @@ class ChartSidebarResizeTest < ApplicationSystemTestCase
     samples = page.evaluate_script("window.__labels")
     widths = samples.map(&:first)
     assert_equal before, widths.first, "sampling began after the animation had started"
-    assert_equal net_worth_width, widths.last, "sampling ended before the animation finished"
+    assert_equal chart_width, widths.last, "sampling ended before the animation finished"
     assert widths.any? { |width| width != widths.first && width != widths.last }, "no sample fell inside the animation: #{widths.uniq.inspect}"
 
     spread = samples.transpose.drop(1).map { |values| (values.max - values.min).round(1) }
@@ -106,7 +67,7 @@ class ChartSidebarResizeTest < ApplicationSystemTestCase
   test "a chart resized and back before it settles fits its container again" do
     result = page.evaluate_async_script(<<~JS)
       const done = arguments[0];
-      const element = document.querySelector("#{NET_WORTH}");
+      const element = document.querySelector("#{LINE_CHART}");
       const original = element.clientWidth;
       element.style.width = Math.round(original * 0.6) + "px";
       requestAnimationFrame(() => requestAnimationFrame(() => {
@@ -131,8 +92,8 @@ class ChartSidebarResizeTest < ApplicationSystemTestCase
       "in a box of its own" => "const box = document.createElement('div'); box.append(bar); document.body.append(box);",
       "fixed, directly in the body" => "bar.style.position = 'fixed'; bar.style.top = '0'; document.body.append(bar);"
     }.each do |where, place|
-      visit root_path
-      assert_selector "#{NET_WORTH} svg"
+      visit account_path(accounts(:depository))
+      assert_selector "#{LINE_CHART} svg"
       wait_until_settled
 
       elapsed = page.evaluate_async_script(<<~JS)
@@ -143,7 +104,7 @@ class ChartSidebarResizeTest < ApplicationSystemTestCase
         requestAnimationFrame(() => requestAnimationFrame(() => {
           bar.style.width = "200px";
           requestAnimationFrame(() => {
-            const element = document.querySelector("#{NET_WORTH}");
+            const element = document.querySelector("#{LINE_CHART}");
             const started = performance.now();
             element.style.width = Math.round(element.clientWidth * 0.6) + "px";
             const check = () => {
@@ -162,98 +123,6 @@ class ChartSidebarResizeTest < ApplicationSystemTestCase
     end
   end
 
-  # The bar chart's month labels step down (full, short, every other) as it
-  # narrows. A stretched drawing would keep the starting labels across such a
-  # step, overlapping or needlessly cut back until the end: it redraws then.
-  test "the bar chart shows the labels that fit its width on every frame of a sidebar animation" do
-    page.driver.browser.manage.window.resize_to(1100, 900)
-    visit root_path
-    bar = "#main [data-controller~='bar-chart']"
-    assert_selector "#{bar} svg"
-    page.execute_script(%(document.querySelector("#{bar}").scrollIntoView({ block: "center" })))
-    wait_until_settled
-
-    # Twelve months, so the step from full labels ("Jan 2026") to short ones
-    # ("Jan") falls inside the range the sidebar toggle moves this chart
-    # through. Set as the chart's data attribute; a size change draws it.
-    page.execute_script(<<~JS)
-      const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-      window.__months = months;
-      const element = document.querySelector("#{bar}");
-      element.setAttribute("data-bar-chart-data-value", JSON.stringify(months.map((m, i) => ({ label: `${m} 2026`, short_label: m, income: 1000 + i * 50, expense: 800 + i * 40, highlighted: i === 11 }))));
-      element.style.width = `${element.clientWidth - 1}px`;
-      // Held long enough to settle (and draw) before going back.
-      setTimeout(() => { element.style.width = ""; }, 400);
-    JS
-    page.document.synchronize(10) do
-      count = page.evaluate_script(%(Array.from(document.querySelectorAll("#{bar} svg g text")).filter((t) => window.__months.some((m) => t.textContent.startsWith(m))).length))
-      raise Capybara::ExpectationNotMet, "the twelve months are not drawn yet (#{count})" unless count == 12
-    end
-
-    # What a drawing shows, read from the page: every other label hidden,
-    # short labels, or full ones; and whether two shown labels overlap.
-    page.execute_script(<<~JS)
-      window.__shown = (element) => {
-        const labels = Array.from(element.querySelectorAll("svg g text")).filter((t) => window.__months.some((m) => t.textContent.startsWith(m)));
-        const visible = labels.filter((t) => t.style.display !== "none" && t.getAttribute("display") !== "none");
-        const boxes = visible.map((t) => t.getBoundingClientRect()).sort((a, b) => a.left - b.left);
-        const overlap = boxes.some((box, i) => i > 0 && box.left < boxes[i - 1].right);
-        const mode = visible.length < labels.length ? "alternate" : labels.every((t, i) => t.textContent === window.__months[i]) ? "short" : "full";
-        return { mode, overlap };
-      };
-    JS
-
-    page.execute_script(<<~JS)
-      window.__frames = []; window.__sampling = true;
-      const element = document.querySelector("#{bar}");
-      const afterPaint = (fn) => requestAnimationFrame(() => setTimeout(fn, 0));
-      const sample = () => {
-        const svg = element.querySelector("svg");
-        const width = element.clientWidth;
-        if (svg && Math.round(Number(svg.getAttribute("width"))) === width) {
-          const { mode, overlap } = window.__shown(element);
-          window.__frames.push([width, mode, overlap]);
-        }
-        if (window.__sampling) afterPaint(sample);
-      };
-      sample();
-    JS
-    before = net_worth_width
-    toggle_left_sidebar
-    wait_until_settled(changed_from: before)
-    sleep 0.3
-    page.execute_script("window.__sampling = false")
-    frames = page.evaluate_script("window.__frames")
-
-    # What the chart shows when drawn at rest at each of those widths.
-    widths = frames.map(&:first).uniq
-    settled = page.evaluate_async_script(<<~JS, widths)
-      const [widths, done] = arguments;
-      const element = document.querySelector("#{bar}");
-      const result = {};
-      const next = (i) => {
-        if (i === widths.length) { element.style.width = ""; return done(result); }
-        element.style.width = `${widths[i]}px`;
-        const wait = (tries) => {
-          const svg = element.querySelector("svg");
-          const drawn = svg && Number(svg.getAttribute("width")) === widths[i] && !svg.hasAttribute("preserveAspectRatio");
-          if (drawn || tries > 40) { result[widths[i]] = window.__shown(element).mode; next(i + 1); }
-          else setTimeout(() => wait(tries + 1), 50);
-        };
-        setTimeout(() => wait(0), 50);
-      };
-      next(0);
-    JS
-
-    assert_operator settled.values.uniq.size, :>, 1, "the toggle never crossed a label step (widths #{widths.inspect}, at rest #{settled.inspect})"
-    overlapping = frames.select(&:last).map(&:first)
-    assert_empty overlapping, "labels overlapped on frames at widths #{overlapping.inspect}"
-    wrong = frames.reject { |width, mode, _| mode == settled[width.to_s] }.map { |width, mode, _| [ width, mode, settled[width.to_s] ] }
-    assert_empty wrong, "frames showing other labels than the chart draws at rest at their width (width, shown, at rest): #{wrong.uniq.inspect}"
-  ensure
-    page.execute_script("localStorage.clear()") rescue nil
-  end
-
   # A Turbo morph can replace a sidebar while it animates; its transition then
   # never reports an end, and must not hold back every later redraw.
   test "a sidebar removed mid-animation does not hold back a resized chart's redraw" do
@@ -264,7 +133,7 @@ class ChartSidebarResizeTest < ApplicationSystemTestCase
       setTimeout(() => {
         document.querySelector("[data-app-layout-target='leftSidebar']").remove();
         setTimeout(() => {
-          const element = document.querySelector("#{NET_WORTH}");
+          const element = document.querySelector("#{LINE_CHART}");
           const started = performance.now();
           element.style.width = Math.round(element.clientWidth * 0.6) + "px";
           const check = () => {
@@ -287,21 +156,21 @@ class ChartSidebarResizeTest < ApplicationSystemTestCase
   # A Sankey's bars have a set width; stretched with the drawing they thickened
   # or thinned during the animation and snapped back at the end.
   test "a Sankey's bars keep their width while a sidebar animates" do
-    sankey = "#main [data-controller~='sankey-chart']"
-    assert_selector "#{sankey} svg path[data-settled-resize-keep-width]"
+    visit_dashboard
+    assert_selector "#{SANKEY} svg path[data-settled-resize-keep-width]"
     page.execute_script(<<~JS)
       window.__bars = []; window.__sampling = true;
       const afterPaint = (fn) => requestAnimationFrame(() => setTimeout(fn, 0));
       const sample = () => {
-        const bar = document.querySelector("#{sankey} svg path[data-settled-resize-keep-width]");
+        const bar = document.querySelector("#{SANKEY} svg path[data-settled-resize-keep-width]");
         if (bar) window.__bars.push(Math.round(bar.getBoundingClientRect().width * 10) / 10);
         if (window.__sampling) afterPaint(sample);
       };
       sample();
     JS
-    before = net_worth_width
+    before = chart_width(SANKEY)
     toggle_left_sidebar
-    wait_until_settled(changed_from: before)
+    wait_until_settled(SANKEY, changed_from: before)
     page.execute_script("window.__sampling = false")
 
     widths = page.evaluate_script("window.__bars")
@@ -311,51 +180,19 @@ class ChartSidebarResizeTest < ApplicationSystemTestCase
     page.execute_script("localStorage.clear()") rescue nil
   end
 
-  test "the spending chart's dots stay round while a sidebar animates" do
-    spending = "#main [data-controller~='spending-chart']"
-    assert_selector "#{spending} svg circle"
-    page.execute_script(<<~JS)
-      window.__dots = []; window.__sampling = true;
-      const afterPaint = (fn) => requestAnimationFrame(() => setTimeout(fn, 0));
-      const sample = () => {
-        const dot = document.querySelector("#{spending} svg circle");
-        if (dot) { const r = dot.getBoundingClientRect(); window.__dots.push(Math.round((r.width - r.height) * 10) / 10); }
-        if (window.__sampling) afterPaint(sample);
-      };
-      sample();
-    JS
-    before = net_worth_width
-    toggle_left_sidebar
-    wait_until_settled(changed_from: before)
-    page.execute_script("window.__sampling = false")
-
-    skews = page.evaluate_script("window.__dots")
-    assert_operator skews.size, :>, 3, "too few frames sampled"
-    assert skews.all? { |skew| skew.abs <= 1 }, "a dot turned oval during the animation (width - height): #{skews.uniq.inspect}"
-  ensure
-    page.execute_script("localStorage.clear()") rescue nil
-  end
-
-  # Margins are fixed in pixels (a Sankey's 16px extent, the spending chart's
-  # axis column): stretched with the drawing, what sits at the edges drifted
+  # Margins are fixed in pixels (a Sankey's 16px extent): stretched with the drawing, what sits at the edges drifted
   # away from or towards them and jumped back at the end.
-  test "bars, dots and labels keep their distance from the chart's edges, and links stay on their bars, while a sidebar animates" do
-    sankey = "#main [data-controller~='sankey-chart']"
-    spending = "#main [data-controller~='spending-chart']"
-    assert_selector "#{sankey} svg path[data-settled-resize-keep-width]"
-    assert_selector "#{spending} svg circle"
+  test "bars and labels keep their distance from the chart's edges, and links stay on their bars, while a sidebar animates" do
+    visit_dashboard
+    assert_selector "#{SANKEY} svg path[data-settled-resize-keep-width]"
     page.execute_script(<<~JS)
       window.__gaps = []; window.__sampling = true;
       const afterPaint = (fn) => requestAnimationFrame(() => setTimeout(fn, 0));
       const sample = () => {
         // The chart's drawing, not an icon's svg beside it.
-        const sankeySvg = document.querySelector("#{sankey} svg path[data-settled-resize-keep-width]").ownerSVGElement;
+        const sankeySvg = document.querySelector("#{SANKEY} svg path[data-settled-resize-keep-width]").ownerSVGElement;
         const bars = Array.from(sankeySvg.querySelectorAll("path[data-settled-resize-keep-width]")).map((b) => b.getBoundingClientRect());
         const box = sankeySvg.getBoundingClientRect();
-        const spendingSvg = document.querySelector("#{spending} svg circle").ownerSVGElement;
-        const sbox = spendingSvg.getBoundingClientRect();
-        const label = spendingSvg.querySelector("text[data-settled-resize-edge='right']")?.getBoundingClientRect();
-        const dot = spendingSvg.querySelector("circle")?.getBoundingClientRect();
         // The links leaving the leftmost bars start on their right edge, and
         // the label beside those bars keeps its distance from it. Picked as
         // drawn, then followed.
@@ -374,10 +211,6 @@ class ChartSidebarResizeTest < ApplicationSystemTestCase
         window.__gaps.push([
           leftmost - box.left,
           box.right - Math.max(...bars.map((b) => b.right)),
-          label ? sbox.right - label.right : null,
-          // A dot inside the plot moves with it: its place along the plot (the
-          // chart's 4px and 48px margins aside), in thousandths, holds instead.
-          dot ? (dot.left + dot.width / 2 - sbox.left - 4) / (sbox.width - 52) * 1000 : null,
           joined.length ? Math.max(...joined.map((l) => Math.abs(l.left - columnRight))) : null,
           beside ? beside.left - columnRight : null,
         ].map((v) => v === null ? null : Math.round(v)));
@@ -385,18 +218,18 @@ class ChartSidebarResizeTest < ApplicationSystemTestCase
       };
       sample();
     JS
-    before = net_worth_width
+    before = chart_width(SANKEY)
     toggle_left_sidebar
-    wait_until_settled(changed_from: before)
+    wait_until_settled(SANKEY, changed_from: before)
     page.execute_script("window.__sampling = false")
 
     gaps = page.evaluate_script("window.__gaps")
     assert_operator gaps.size, :>, 3, "too few frames sampled"
-    names = [ "Sankey left bar", "Sankey right bar", "spending axis label", "spending dot (place along the plot)", "Sankey links' start (from their bar)", "Sankey label (from its bar)" ]
-    assert gaps.all? { |frame| frame[4] && frame[5] }, "no link or label beside the Sankey's first column: #{gaps.first.inspect}"
+    names = [ "Sankey left bar", "Sankey right bar", "Sankey links' start (from their bar)", "Sankey label (from its bar)" ]
+    assert gaps.all? { |frame| frame[2] && frame[3] }, "no link or label beside the Sankey's first column: #{gaps.first.inspect}"
     moved = gaps.transpose.each_with_index.filter_map do |values, i|
       values = values.compact
-      "#{names[i]}: #{values.inspect}" if values.any? && values.max - values.min > (i == 3 ? 3 : 1)
+      "#{names[i]}: #{values.inspect}" if values.any? && values.max - values.min > 1
     end
     assert_empty moved, "moved against the chart's edges during the animation"
   ensure
@@ -416,14 +249,13 @@ class ChartSidebarResizeTest < ApplicationSystemTestCase
     create_transaction(account: account, category: child, amount: 50, date: Date.current - 2)
     page.driver.browser.manage.window.resize_to(1040, 900)
     visit root_path
-    sankey = "#main [data-controller~='sankey-chart']"
-    assert_selector "#{sankey} svg"
-    page.execute_script(%(document.querySelector("#{sankey}").scrollIntoView({ block: "center" })))
-    wait_until_settled
+    assert_selector "#{SANKEY} svg"
+    page.execute_script(%(document.querySelector("#{SANKEY}").scrollIntoView({ block: "center" })))
+    wait_until_settled(SANKEY)
 
     page.execute_script(<<~JS)
       window.__frames = [];
-      const chart = document.querySelector("#{sankey} [data-sankey-chart-target='chart']") || document.querySelector("#{sankey}");
+      const chart = document.querySelector("#{SANKEY}");
       window.__sample = () => {
         const svg = chart.querySelector("svg");
         const width = chart.clientWidth;
@@ -433,9 +265,9 @@ class ChartSidebarResizeTest < ApplicationSystemTestCase
         if (painted) window.__frames.push([width, sub]);
       };
     JS
-    before = net_worth_width
+    before = chart_width(SANKEY)
     step_left_sidebar
-    wait_until_settled(changed_from: before)
+    wait_until_settled(SANKEY, changed_from: before)
     page.execute_script("window.__sample()")
 
     frames = page.evaluate_script("window.__frames")
@@ -454,47 +286,13 @@ class ChartSidebarResizeTest < ApplicationSystemTestCase
     page.execute_script("localStorage.clear()") rescue nil
   end
 
-  # The spending chart's day axis spans the whole month on wide screens and
-  # the days so far on narrow ones. A stretched drawing kept the other span
-  # until the resize settled.
-  test "the spending chart redraws at once when a resize crosses its narrow-screen width" do
-    spending = "#main [data-controller~='spending-chart']"
-    page.driver.browser.manage.window.resize_to(700, 900)
-    assert_selector "#{spending} svg circle"
-    page.document.synchronize(10) do
-      settled = page.evaluate_script(%((() => { const e = document.querySelector(#{spending.to_json}); const svg = e.querySelector("svg"); return !!svg && Number(svg.getAttribute("width")) === e.clientWidth && !svg.hasAttribute("preserveAspectRatio") })()))
-      raise Capybara::ExpectationNotMet, "the spending chart has not settled" unless settled
-    end
-    page.execute_script(<<~JS)
-      window.__crossed = null; window.__drawn = null;
-      const element = document.querySelector(#{spending.to_json});
-      const narrow = window.matchMedia("(min-width: 640px)");
-      narrow.addEventListener("change", () => { window.__crossed ??= performance.now(); }, { once: true });
-      new MutationObserver((mutations) => {
-        if (window.__crossed !== null && window.__drawn === null && mutations.some((m) => Array.from(m.addedNodes).some((n) => n.nodeName === "svg"))) window.__drawn = performance.now();
-      }).observe(element, { childList: true });
-    JS
-    page.driver.browser.manage.window.resize_to(600, 900)
-
-    times = nil
-    page.document.synchronize(10) do
-      times = page.evaluate_script("({ crossed: window.__crossed, drawn: window.__drawn })")
-      raise Capybara::ExpectationNotMet, "no redraw after crossing: #{times.inspect}" unless times["crossed"] && times["drawn"]
-    end
-    # A settle waits 150ms after the last resize; a layout change draws in the
-    # same frame.
-    assert_operator times["drawn"] - times["crossed"], :<, 100, "the chart waited to settle before showing the narrow-screen axis: #{times.inspect}"
-  ensure
-    page.driver.browser.manage.window.resize_to(1100, 900) rescue nil
-  end
-
   # A width transition around a chart must redraw it at its end, not a settle
   # delay after the sidebar has stopped. The sidebar's layout classes animate
   # only its width, so this test sets the max-width transition it covers.
   test "a sidebar's max-width animation redraws the chart as it ends" do
     result = page.evaluate_async_script(<<~JS)
       const done = arguments[0];
-      const chart = document.querySelector("#{NET_WORTH}");
+      const chart = document.querySelector("#{LINE_CHART}");
       const sidebar = document.querySelector("[data-app-layout-target='leftSidebar']");
       let ended = null; let drawn = null;
       sidebar.addEventListener("transitionend", (event) => { if (event.propertyName === "max-width") ended ??= performance.now(); });
@@ -514,13 +312,13 @@ class ChartSidebarResizeTest < ApplicationSystemTestCase
     assert_operator result["drawn"] - result["ended"], :<, 80, "the chart waited out the settle delay after the sidebar stopped: #{result.inspect}"
   end
 
-  # A height change (a dashboard height preset, a dialog sized to the window)
+  # A height change (a dialog sized to the window)
   # is drawn at once: a vertical stretch would distort the charts' fixed
   # margins and a Sankey's flow widths until the settle.
   test "a chart whose height changes is redrawn at that height at once" do
     result = page.evaluate_async_script(<<~JS)
       const done = arguments[0];
-      const element = document.querySelector("#{NET_WORTH}");
+      const element = document.querySelector("#{LINE_CHART}");
       const height = element.clientHeight + 120;
       element.style.height = `${height}px`;
       requestAnimationFrame(() => requestAnimationFrame(() => {
@@ -574,21 +372,44 @@ class ChartSidebarResizeTest < ApplicationSystemTestCase
       JS
     end
 
-    def net_worth_width
-      page.evaluate_script(%(document.querySelector(#{NET_WORTH.to_json}).clientWidth))
+    def visit_dashboard
+      visit root_path
+      assert_selector "#{SANKEY} svg"
+      wait_until_settled(SANKEY)
     end
 
-    # Waits (bounded) until the net worth chart is drawn at its container's
+    def assert_redrawn_once_at_final_size(chart)
+      page.execute_script(<<~JS)
+        window.__draws = 0;
+        new MutationObserver((mutations) => mutations.forEach((m) => m.addedNodes.forEach((node) => {
+          if (node.nodeName === "svg") window.__draws++;
+        }))).observe(document.querySelector("#{chart}"), { childList: true, subtree: true });
+      JS
+      before = chart_width(chart)
+      toggle_left_sidebar
+      wait_until_settled(chart, changed_from: before)
+
+      # One draw as the animation ends; a loaded machine can stall long enough
+      # mid-animation to settle once early, so allow a second. Redrawing on
+      # every frame was 6-7 draws.
+      assert_includes 1..2, page.evaluate_script("window.__draws")
+    end
+
+    def chart_width(chart = LINE_CHART)
+      page.evaluate_script(%(document.querySelector(#{chart.to_json}).clientWidth))
+    end
+
+    # Waits (bounded) until the chart is drawn at its container's
     # size, unstretched, and that size has held for two checks in a row (and,
     # with changed_from, differs from that width).
-    def wait_until_settled(changed_from: nil)
+    def wait_until_settled(chart = LINE_CHART, changed_from: nil)
       last = nil
       page.document.synchronize(10) do
         state = page.evaluate_script(<<~JS)
           (() => {
-            const element = document.querySelector(#{NET_WORTH.to_json});
+            const element = document.querySelector(#{chart.to_json});
             const svg = element.querySelector("svg");
-            const viewBox = svg && Number(svg.getAttribute("viewBox").split(/[ ,]+/)[2]);
+            const viewBox = svg?.hasAttribute("viewBox") ? Number(svg.getAttribute("viewBox").split(/[ ,]+/)[2]) : element.clientWidth;
             return { width: element.clientWidth, drawn: !!svg && Number(svg.getAttribute("width")) === element.clientWidth && viewBox === element.clientWidth && !svg.hasAttribute("preserveAspectRatio") };
           })()
         JS

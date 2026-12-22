@@ -3,10 +3,6 @@ class BalanceSheet::SyncStatusMonitor
     @family = family
   end
 
-  def syncing?
-    syncing_account_ids.any?
-  end
-
   def account_syncing?(account)
     syncing_account_ids.include?(account.id)
   end

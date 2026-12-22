@@ -12,11 +12,6 @@ export default class extends Controller {
   ];
   static values = {
     segments: { type: Array, default: [] },
-    // Concentric rings, outermost first. When present, `segments` is ignored.
-    rings: { type: Array, default: [] },
-    ringGap: { type: Number, default: 1.5 },
-    unusedSegmentId: { type: String, default: "unused" },
-    overageSegmentId: { type: String, default: "overage" },
     segmentHeight: { type: Number, default: 3 },
     segmentOpacity: { type: Number, default: 1 },
     extendedHover: { type: Boolean, default: false },
@@ -24,10 +19,6 @@ export default class extends Controller {
     enableClick: { type: Boolean, default: false },
     startDate: String,
     endDate: String,
-    accountIds: { type: Array, default: [] },
-    // e.g. ["confirmed"] when the segment amounts exclude pending entries,
-    // so the drill-down lists only what the arc counted.
-    statuses: { type: Array, default: [] },
   };
 
   #viewBoxSize = 100;
@@ -75,63 +66,18 @@ export default class extends Controller {
     }
   }
 
-  get #rings() {
-    const rings = this.ringsValue.length
-      ? this.ringsValue
-      : [this.segmentsValue];
-    return rings.map((segments) => this.#ringData(segments));
-  }
-
-  get #ringCount() {
-    return this.ringsValue.length || 1;
-  }
-
-  // Radial depth taken up by every ring plus the gaps between them.
-  get #ringDepth() {
-    return (
-      this.#ringCount * this.segmentHeightValue +
-      (this.#ringCount - 1) * this.ringGapValue
-    );
-  }
-
-  #ringData(segments) {
-    const totalPieValue = segments.reduce(
+  // Tiny segments are widened so they stay visible.
+  get #visibleSegments() {
+    const total = this.segmentsValue.reduce(
       (acc, s) => acc + Number(s.amount),
       0,
     );
-    const minAmount = totalPieValue * (this.#minSegmentAngle / (2 * Math.PI));
-    const visible = segments.filter((s) => s.amount > 0);
+    const minAmount = total * (this.#minSegmentAngle / (2 * Math.PI));
 
-    // Tiny segments are widened so they stay visible. With several rings on
-    // one scale the other segments shrink to absorb that widening, so every
-    // ring still closes at its real total and the rings stay comparable.
-    const widenedCount = visible.filter(
-      (s) => Number(s.amount) < minAmount,
-    ).length;
-    const keptTotal = visible.reduce(
-      (acc, s) => acc + (Number(s.amount) < minAmount ? 0 : Number(s.amount)),
-      0,
-    );
-    const absorbedTotal = totalPieValue - widenedCount * minAmount;
-    const shrink =
-      this.ringsValue.length && keptTotal > 0 && absorbedTotal > 0
-        ? absorbedTotal / keptTotal
-        : 1;
-
-    // Overage is always first segment, unused is always last segment
-    return visible
-      .map((s) => ({
-        ...s,
-        amount:
-          Number(s.amount) < minAmount ? minAmount : Number(s.amount) * shrink,
-      }))
-      .sort((a, b) => {
-        if (a.id === this.overageSegmentIdValue) return -1;
-        if (b.id === this.overageSegmentIdValue) return 1;
-        if (a.id === this.unusedSegmentIdValue) return 1;
-        if (b.id === this.unusedSegmentIdValue) return -1;
-        return b.amount - a.amount;
-      });
+    return this.segmentsValue
+      .filter((s) => s.amount > 0)
+      .map((s) => ({ ...s, amount: Math.max(Number(s.amount), minAmount) }))
+      .sort((a, b) => b.amount - a.amount);
   }
 
   #redraw = () => {
@@ -168,73 +114,55 @@ export default class extends Controller {
         `translate(${this.#viewBoxSize / 2}, ${this.#viewBoxSize / 2})`,
       );
 
-    const rings = this.#rings;
-    const ringStep = this.segmentHeightValue + this.ringGapValue;
-    // Hover areas between rings share the gap so neither ring claims the other's pointer events.
-    const betweenRingsExtension = Math.min(
-      this.hoverExtensionValue,
-      this.ringGapValue / 2,
-    );
+    const outerRadius = this.#viewBoxSize / 2;
+    const innerRadius = outerRadius - this.segmentHeightValue;
 
-    rings.forEach((data, ringIndex) => {
-      const outerRadius = this.#viewBoxSize / 2 - ringIndex * ringStep;
-      const innerRadius = outerRadius - this.segmentHeightValue;
+    const mainArc = d3
+      .arc()
+      .innerRadius(innerRadius)
+      .outerRadius(outerRadius)
+      .cornerRadius(this.segmentHeightValue)
+      .padAngle(this.#padAngle);
 
-      const mainArc = d3
+    const segmentGroups = g
+      .selectAll("arc")
+      .data(pie(this.#visibleSegments))
+      .enter()
+      .append("g")
+      .attr("class", "arc pointer-events-auto");
+
+    // Add invisible hover paths with extended area if enabled
+    if (this.extendedHoverValue) {
+      const hoverArc = d3
         .arc()
-        .innerRadius(innerRadius)
-        .outerRadius(outerRadius)
-        .cornerRadius(this.segmentHeightValue)
+        .innerRadius(innerRadius - this.hoverExtensionValue)
+        .outerRadius(outerRadius + this.hoverExtensionValue)
         .padAngle(this.#padAngle);
 
-      const segmentGroups = g
-        .append("g")
-        .attr("class", "ring")
-        .selectAll("arc")
-        .data(pie(data))
-        .enter()
-        .append("g")
-        .attr("class", "arc pointer-events-auto");
-
-      // Add invisible hover paths with extended area if enabled
-      if (this.extendedHoverValue) {
-        const outerExtension =
-          ringIndex === 0 ? this.hoverExtensionValue : betweenRingsExtension;
-        const innerExtension =
-          ringIndex === rings.length - 1
-            ? this.hoverExtensionValue
-            : betweenRingsExtension;
-        const hoverArc = d3
-          .arc()
-          .innerRadius(innerRadius - innerExtension)
-          .outerRadius(outerRadius + outerExtension)
-          .padAngle(this.#padAngle);
-
-        segmentGroups
-          .append("path")
-          .attr("class", "hover-path")
-          .attr("d", hoverArc)
-          .attr("fill", "transparent")
-          .attr("data-segment-id", (d) => d.data.id)
-          .style("pointer-events", "all");
-      }
-
-      // Add visible paths
-      const segmentArcs = segmentGroups
+      segmentGroups
         .append("path")
-        .attr("class", "visible-path")
+        .attr("class", "hover-path")
+        .attr("d", hoverArc)
+        .attr("fill", "transparent")
         .attr("data-segment-id", (d) => d.data.id)
-        .attr("data-original-color", this.#transformRingColor)
-        .attr("fill", this.#transformRingColor)
-        .attr("d", mainArc);
+        .style("pointer-events", "all");
+    }
 
-      // Disable pointer events on visible paths if extended hover is enabled
-      if (this.extendedHoverValue) {
-        segmentArcs.style("pointer-events", "none");
-      }
+    // Add visible paths
+    const segmentArcs = segmentGroups
+      .append("path")
+      .attr("class", "visible-path")
+      .attr("data-segment-id", (d) => d.data.id)
+      .attr("data-original-color", this.#transformRingColor)
+      .attr("fill", this.#transformRingColor)
+      .attr("d", mainArc);
 
-      this.#bindSegmentEvents(segmentGroups);
-    });
+    // Disable pointer events on visible paths if extended hover is enabled
+    if (this.extendedHoverValue) {
+      segmentArcs.style("pointer-events", "none");
+    }
+
+    this.#bindSegmentEvents(segmentGroups);
 
     // Cache the visible paths selection for performance
     this.#visiblePaths = d3
@@ -253,13 +181,9 @@ export default class extends Controller {
           this.#handleSegmentHover(event);
         }, 10);
       })
-      .on("mouseleave", (event, d) => {
+      .on("mouseleave", (event) => {
         clearTimeout(hoverTimeout);
-        const leavingUnused = d.data.id === this.unusedSegmentIdValue;
-        if (
-          leavingUnused ||
-          !this.contentContainerTarget.contains(event.relatedTarget)
-        ) {
+        if (!this.contentContainerTarget.contains(event.relatedTarget)) {
           this.#clearSegmentHover();
         }
       })
@@ -270,11 +194,7 @@ export default class extends Controller {
       });
   }
 
-  #transformRingColor = ({ data: { id, color } }) => {
-    if (id === this.unusedSegmentIdValue || id === this.overageSegmentIdValue) {
-      return color;
-    }
-
+  #transformRingColor = ({ data: { color } }) => {
     const reducedOpacityColor = d3.color(color);
     // CSS variables can't be parsed, so they reach the fill as written.
     if (!reducedOpacityColor) return color;
@@ -287,7 +207,6 @@ export default class extends Controller {
   #handleSegmentHover(event) {
     const segmentId = event.target.dataset.segmentId;
     const template = this.element.querySelector(`#segment_${segmentId}`);
-    const unusedSegmentId = this.unusedSegmentIdValue;
 
     if (!template) return;
 
@@ -298,10 +217,6 @@ export default class extends Controller {
 
     paths.attr("fill", function () {
       if (this.dataset.segmentId === segmentId) {
-        if (this.dataset.segmentId === unusedSegmentId) {
-          return "var(--budget-unused-fill)";
-        }
-
         return this.dataset.originalColor;
       }
 
@@ -347,8 +262,6 @@ export default class extends Controller {
         filterValue: segment.filter_value,
         startDate: this.startDateValue,
         endDate: this.endDateValue,
-        accountIds: this.accountIdsValue,
-        statuses: this.statusesValue,
       }),
     );
   }
@@ -385,15 +298,13 @@ export default class extends Controller {
 
     // The donut SVG uses `preserveAspectRatio="xMidYMid meet"`, so the actual
     // rendered diameter is the *smaller* of the container's width and height.
-    // Using width alone over-estimates available room in non-square cells
-    // (e.g. the budget show page renders the donut inside a grid column that
-    // grows wider than tall on large viewports).
+    // Using width alone over-estimates available room in non-square cells.
     const rect = this.chartContainerTarget.getBoundingClientRect();
     const containerSize = Math.min(rect.width, rect.height);
     if (containerSize <= 0) return;
 
     const innerDiameterRatio =
-      (this.#viewBoxSize - 2 * this.#ringDepth) / this.#viewBoxSize;
+      (this.#viewBoxSize - 2 * this.segmentHeightValue) / this.#viewBoxSize;
     const availableWidth =
       containerSize * innerDiameterRatio * this.#innerRingTextWidthRatio;
     if (availableWidth <= 0) return;

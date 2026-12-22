@@ -22,7 +22,7 @@
 # what removes the "localization-bound" text the maintainer asked to drop).
 #
 # `data:` carries the presence marker the scripts select on
-# (e.g. `account_sidebar_expand_all:` / `balance_sheet_expand_all:`). It is
+# (e.g. `account_sidebar_expand_all:`). It is
 # passed as `true` so Rails renders a bare `data-...` attribute; a `nil`
 # value would be dropped by the tag helper and break the selector.
 class DS::ExpandToggle < DesignSystemComponent

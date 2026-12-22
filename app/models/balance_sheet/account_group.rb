@@ -33,16 +33,9 @@ class BalanceSheet::AccountGroup
     accountable_type.to_s.underscore
   end
 
-  # Counts the same accounts as the classification total and net worth, so the
-  # group weights add up and the sidebar sparkline matches this figure.
+  # Counts the same accounts as the sidebar sparkline, so the two match.
   def total
     BalanceSheet::ClassificationGroup.counted_accounts(accounts).sum(&:converted_balance)
-  end
-
-  def weight
-    return 0 if classification_group.total.zero?
-
-    total / classification_group.total.to_d * 100
   end
 
   def syncing?

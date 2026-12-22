@@ -46,10 +46,8 @@ class Account < ApplicationRecord
   enum :classification, { asset: "asset", liability: "liability" }, validate: { allow_nil: true }
 
   VISIBLE_STATUSES = %w[draft active].freeze
-  HISTORICAL_STATUSES = (VISIBLE_STATUSES + %w[disabled]).freeze
 
   scope :visible, -> { where(status: VISIBLE_STATUSES) }
-  scope :historical, -> { where(status: HISTORICAL_STATUSES) }
   # Accounts whose data should be included in financial reports, dashboards,
   # and exports. Excludes accounts where the user has opted to suppress them.
   scope :included_in_reports, -> { where(exclude_from_reports: false) }
@@ -222,7 +220,7 @@ class Account < ApplicationRecord
     # A separate event rather than widening `disable`, which would let every
     # `disable!`/`may_disable?` caller act on an account being deleted.
     #
-    # disabled_at is the net-worth cutoff, so an account that was already
+    # disabled_at records when it stopped counting, so an account that was already
     # disabled keeps the date it was disabled; only one deleted from active or
     # draft is stamped at the failure.
     event :restore_after_failed_deletion do

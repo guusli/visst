@@ -630,18 +630,12 @@ class TransactionTest < ActiveSupport::TestCase
     # Whether each SQL form of "is this transaction pending?" says it is.
     def sql_pending_answers(transaction)
       entry_id = transaction.entry.id
-      posted_row = ActiveRecord::Base.connection.select_value(
-        ActiveRecord::Base.sanitize_sql_array([
-          "SELECT 1 FROM transactions t WHERE t.id = ? #{Transaction.pending_providers_sql("t")}", transaction.id
-        ])
-      )
 
       {
         "Transaction.pending" => Transaction.pending.exists?(transaction.id),
         "Transaction.excluding_pending" => !Transaction.excluding_pending.exists?(transaction.id),
         "Entry.pending" => Entry.pending.exists?(entry_id),
-        "Entry.excluding_pending (pending_check_sql)" => !Entry.excluding_pending.exists?(entry_id),
-        "Transaction.pending_providers_sql" => posted_row.nil?
+        "Entry.excluding_pending (pending_check_sql)" => !Entry.excluding_pending.exists?(entry_id)
       }
     end
 

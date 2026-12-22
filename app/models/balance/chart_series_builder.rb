@@ -1,15 +1,12 @@
 class Balance::ChartSeriesBuilder
   def initialize(account_ids:, currency:, period: Period.last_30_days, interval: nil,
-                 favorable_direction: "up", account_active_until_dates: {}, strict_currency_conversion: false)
+                 favorable_direction: "up", strict_currency_conversion: false)
     @strict_currency_conversion = strict_currency_conversion
     @account_ids = account_ids
     @currency = currency
     @period = period
     @interval = interval
     @favorable_direction = favorable_direction
-    @account_active_until_dates = account_active_until_dates.compact
-      .transform_keys(&:to_s)
-      .transform_values { |date| date.to_date.iso8601 }
   end
 
   def balance_series(require_valued_balance: false)
@@ -28,7 +25,7 @@ class Balance::ChartSeriesBuilder
   end
 
   private
-    attr_reader :account_ids, :currency, :period, :favorable_direction, :account_active_until_dates
+    attr_reader :account_ids, :currency, :period, :favorable_direction
 
     def interval
       @interval || period.interval
@@ -69,8 +66,7 @@ class Balance::ChartSeriesBuilder
           start_date: period.start_date,
           end_date: period.end_date,
           interval: interval,
-          sign_multiplier: sign_multiplier,
-          account_active_until_dates_json: account_active_until_dates.to_json
+          sign_multiplier: sign_multiplier
         }
       ])
     rescue => e
@@ -100,19 +96,6 @@ class Balance::ChartSeriesBuilder
           SELECT generate_series(DATE :start_date, DATE :end_date, :interval::interval)::date AS date
           UNION DISTINCT
           SELECT :end_date::date  -- Ensure end date is included
-        ),
-        account_windows AS (
-          SELECT
-            account_window.account_id::uuid AS account_id,
-            account_window.active_until_date::date AS active_until_date
-          FROM jsonb_each_text(CAST(:account_active_until_dates_json AS jsonb))
-            AS account_window(account_id, active_until_date)
-        ),
-        selected_accounts AS (
-          SELECT accounts.*, account_windows.active_until_date
-          FROM accounts
-          LEFT JOIN account_windows ON account_windows.account_id = accounts.id
-          WHERE accounts.id = ANY(array[:account_ids]::uuid[])
         )
         SELECT
           d.date,
@@ -132,8 +115,7 @@ class Balance::ChartSeriesBuilder
               * last_bal.flows_factor * #{balance_rate_sql} * :sign_multiplier::integer
           ), 0) AS start_balance
         FROM dates d
-        LEFT JOIN selected_accounts accounts
-          ON accounts.active_until_date IS NULL OR d.date <= accounts.active_until_date
+        LEFT JOIN accounts ON accounts.id = ANY(array[:account_ids]::uuid[])
         LEFT JOIN LATERAL (
           SELECT b.date,
                  b.end_balance,

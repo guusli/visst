@@ -28,11 +28,11 @@ class DS::ExpandToggleTest < ViewComponent::TestCase
     render_inline(DS::ExpandToggle.new(
       expand_label: "Expand all",
       collapse_label: "Collapse all",
-      data: { balance_sheet_expand_all: true }
+      data: { account_sidebar_expand_all: true }
     ))
 
-    assert_selector "button[data-balance-sheet-expand-all]"
-    assert_selector "button[data-balance-sheet-expand-all][aria-expanded='false']"
+    assert_selector "button[data-account-sidebar-expand-all]"
+    assert_selector "button[data-account-sidebar-expand-all][aria-expanded='false']"
     assert_selector "button[aria-label='Expand all']"
     assert_selector "button [data-icon='expand']"
     assert_selector "button [data-icon='collapse']", visible: :all
