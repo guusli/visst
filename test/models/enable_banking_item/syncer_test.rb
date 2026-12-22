@@ -1,6 +1,8 @@
 require "test_helper"
 
 class EnableBankingItem::SyncerTest < ActiveSupport::TestCase
+  include ActiveJob::TestHelper
+
   setup do
     @item = EnableBankingItem.create!(
       family: families(:dylan_family),
@@ -54,6 +56,14 @@ class EnableBankingItem::SyncerTest < ActiveSupport::TestCase
     assert_raises(StandardError) { @syncer.perform_sync(Sync.create!(syncable: @item)) }
 
     assert_nil eba.reload.raw_transactions_payload, "early rows outlived the retention while the bank rejected the session"
+  end
+
+  test "post-sync categorizes what the bank's own sync brought in, and leaves a family sync to do it once" do
+    own = Sync.create!(syncable: @item)
+    child = Sync.create!(syncable: @item, parent: Sync.create!(syncable: @item.family))
+
+    assert_enqueued_with(job: CategorizeTransactionsJob, args: [ @item.family ]) { @item.perform_post_sync(own) }
+    assert_no_enqueued_jobs(only: CategorizeTransactionsJob) { @item.perform_post_sync(child) }
   end
 
   test "post-sync queues one more sync for a request that arrived after the last sync" do

@@ -5,13 +5,13 @@ require "application_system_test_case"
 # PYG's own (a comma). Text PYG read as grouping but rejected stays flagged
 # after a currency switch instead of taking the new currency's reading.
 class MoneyFieldWholeNumberTest < ApplicationSystemTestCase
-  AMOUNT = "entry[amount]".freeze
+  AMOUNT = "account[balance]".freeze
 
   setup do
     sign_in @user = users(:family_admin)
     @user.update!(show_sidebar: false, show_ai_sidebar: false)
 
-    visit new_transaction_url
+    visit edit_account_url(accounts(:depository))
     choose_currency "PYG"
   end
 
@@ -110,7 +110,7 @@ class MoneyFieldWholeNumberTest < ApplicationSystemTestCase
     end
 
     def choose_currency(code)
-      find("select[name='entry[currency]']").find("option[value='#{code}']").select_option
+      find("select[name='account[currency]']").find("option[value='#{code}']").select_option
       assert_selector "[data-money-field-separator-currency-value='#{code}']"
     end
 

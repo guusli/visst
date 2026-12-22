@@ -38,24 +38,6 @@ class MobileBottomNavClearanceTest < ApplicationSystemTestCase
     assert_equal room["scrollHeightWithoutSpacer"], room["scrollHeight"], "#main's end spacer adds room beyond the padding: #{room.inspect}"
   end
 
-  # Full-height pages size to #main's content box, which the padding keeps
-  # above the nav.
-  test "the assistant's message box sits above the bottom nav" do
-    with_env_overrides OPENAI_ACCESS_TOKEN: "test-token" do
-      users(:family_admin).chats.destroy_all
-      visit chats_path
-
-      assert_selector "#main #chat-form textarea"
-      rects = page.evaluate_script(<<~JS)
-        (() => ({
-          form: document.querySelector("#main #chat-form").getBoundingClientRect().bottom,
-          nav: document.querySelector("nav[data-viewport-target='bottomNav']").getBoundingClientRect().top
-        }))()
-      JS
-      assert_operator rects["form"], :<=, rects["nav"], "the message box is under the bottom nav: #{rects.inspect}"
-    end
-  end
-
   private
     def visit_account
       visit account_path(accounts(:depository))

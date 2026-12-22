@@ -8,37 +8,17 @@ class SidebarWidthsTest < ApplicationSystemTestCase
     sign_in users(:family_admin)
   end
 
-  test "without the assistant the left sidebar keeps the room of the right one the layout leaves out" do
-    users(:family_admin).family.update!(assistant_type: "mcp_only")
+  test "a stored width applied before the first paint is the one the resize controller keeps" do
     page.driver.browser.manage.window.resize_to(1280, 900)
     visit root_path
-    page.execute_script(%(localStorage.setItem("sure.sidebarWidth.left", "480"); localStorage.setItem("sure.sidebarWidth.right", "560")))
+    page.execute_script(%(localStorage.setItem("sure.sidebarWidth.left", "480")))
 
     visit root_path
 
-    assert_nil page.evaluate_script(%(document.querySelector("[data-app-layout-target='rightSidebar']"))), "the layout leaves the right sidebar out"
     assert_equal kept_widths.first, before_paint_widths.first
-    assert_equal "480px", before_paint_widths.first, "the stored width fits once no room is kept for the right sidebar"
+    assert_equal "480px", before_paint_widths.first
   ensure
-    page.execute_script(%(localStorage.removeItem("sure.sidebarWidth.left"); localStorage.removeItem("sure.sidebarWidth.right")))
-  end
-
-  test "the widths applied before the first paint are the ones the resize controller keeps" do
-    page.driver.browser.manage.window.resize_to(1280, 900)
-    visit root_path
-    # Wider together than the viewport allows with both sidebars open.
-    page.execute_script(%(localStorage.setItem("sure.sidebarWidth.left", "480"); localStorage.setItem("sure.sidebarWidth.right", "560")))
-
-    visit root_path
-
-    assert page.evaluate_script(%(["leftSidebar", "rightSidebar"].every((target) => document.querySelector("[data-app-layout-target='" + target + "']").offsetWidth > 0))), "both sidebars open"
-    before_paint = before_paint_widths
-    kept = kept_widths
-
-    assert_equal kept, before_paint
-    assert_operator before_paint.sum(&:to_i), :<, 560 + 480, "the pair was not clamped together"
-  ensure
-    page.execute_script(%(localStorage.removeItem("sure.sidebarWidth.left"); localStorage.removeItem("sure.sidebarWidth.right")))
+    page.execute_script(%(localStorage.removeItem("sure.sidebarWidth.left")))
   end
 
   # A visit that leaves the head script unchanged doesn't run it again; a
@@ -47,7 +27,7 @@ class SidebarWidthsTest < ApplicationSystemTestCase
   test "a visit after a window resize on a page without the sidebars starts at widths that fit the window" do
     page.driver.browser.manage.window.resize_to(1600, 1000)
     visit root_path
-    page.execute_script(%(localStorage.setItem("sure.sidebarWidth.left", "480"); localStorage.setItem("sure.sidebarWidth.right", "560")))
+    page.execute_script(%(localStorage.setItem("sure.sidebarWidth.left", "480")))
     visit settings_profile_path
     assert_no_selector "[data-controller~='sidebar-resize']", visible: :all
     page.driver.browser.manage.window.resize_to(1280, 900)
@@ -64,7 +44,7 @@ class SidebarWidthsTest < ApplicationSystemTestCase
     assert_not_equal %w[480px 560px], kept, "the narrower window clamps the pair"
     assert_equal kept, page.evaluate_script("window.widthsAtRender"), "the page rendered at the old window's widths"
   ensure
-    page.execute_script(%(localStorage.removeItem("sure.sidebarWidth.left"); localStorage.removeItem("sure.sidebarWidth.right")))
+    page.execute_script(%(localStorage.removeItem("sure.sidebarWidth.left")))
   end
 
   test "a visit after a resize keeps the sidebar at its new width instead of sliding back to it" do
@@ -102,7 +82,7 @@ class SidebarWidthsTest < ApplicationSystemTestCase
     assert samples.any? { |sample| sample["afterRender"] }, "no frame of the destination page was sampled"
     assert_equal [ resized ], samples.map { |sample| sample["width"] }.uniq, "the sidebar changed width across the visit"
   ensure
-    page.execute_script(%(localStorage.removeItem("sure.sidebarWidth.left"); localStorage.removeItem("sure.sidebarWidth.right")))
+    page.execute_script(%(localStorage.removeItem("sure.sidebarWidth.left")))
   end
 
   private

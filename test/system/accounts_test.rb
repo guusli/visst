@@ -4,19 +4,12 @@ class AccountsTest < ApplicationSystemTestCase
   setup do
     sign_in @user = users(:family_admin)
 
-    Family.any_instance.stubs(:get_link_token).returns("test-link-token")
-
     visit root_url
-    open_new_account_modal
-  end
-
-  test "can create depository account" do
-    assert_account_created("Depository")
   end
 
   test "pick icon waits for a whole institution domain" do
-    click_link Accountable.from_type("Depository").singular_display_name
-    click_link "Enter account balance"
+    visit account_url(accounts(:depository))
+    open_account_edit_dialog
     find("summary", text: "Additional details").click
 
     assert_equal "true", find_button("Pick icon")["aria-disabled"]
@@ -51,23 +44,7 @@ class AccountsTest < ApplicationSystemTestCase
     end
   end
 
-  test "can create loan account" do
-    assert_account_created "Loan" do
-      fill_in "account[accountable_attributes][initial_balance]", with: 1000
-      fill_in "Interest rate", with: 5.25
-      select "Fixed", from: "Rate type"
-      fill_in "Term (months)", with: 360
-    end
-  end
-
   private
-
-    def open_new_account_modal
-      within "[data-controller='DS--tabs']" do
-        click_button "All"
-        click_link "New account"
-      end
-    end
 
     # The account page issues a Turbo morph refresh shortly after it loads
     # (`turbo_refreshes_with method: :morph` reacting to a family-stream

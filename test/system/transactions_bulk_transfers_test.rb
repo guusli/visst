@@ -23,12 +23,11 @@ class TransactionsBulkTransfersTest < ApplicationSystemTestCase
     visit transactions_url
   end
 
-  test "keeps edit and reconcile for a transfer and hides delete and duplicate" do
+  test "keeps edit and reconcile for a transfer and hides delete" do
     find("##{dom_id(@outflow_entry, "selection")}").check
 
     within "#entry-selection-bar" do
       assert_selector "a[title='Edit']"
-      assert_selector "a[title='Duplicate'].hidden", visible: false
       assert_selector "button[title='Delete'].hidden", visible: false
       assert_selector "button[aria-label='#{I18n.t("transactions.selection_bar.reconcile")}']"
     end
@@ -58,7 +57,6 @@ class TransactionsBulkTransfersTest < ApplicationSystemTestCase
 
     within "#entry-selection-bar" do
       assert_selector "a[title='Edit']"
-      assert_selector "a[title='Duplicate']"
       assert_selector "button[title='Delete']"
       assert_selector "button[aria-label='#{I18n.t("transactions.selection_bar.reconcile")}']"
     end

@@ -166,7 +166,7 @@ class ChartSidebarResizeTest < ApplicationSystemTestCase
   # narrows. A stretched drawing would keep the starting labels across such a
   # step, overlapping or needlessly cut back until the end: it redraws then.
   test "the bar chart shows the labels that fit its width on every frame of a sidebar animation" do
-    page.driver.browser.manage.window.resize_to(1400, 900)
+    page.driver.browser.manage.window.resize_to(1100, 900)
     visit root_path
     bar = "#main [data-controller~='bar-chart']"
     assert_selector "#{bar} svg"
@@ -414,7 +414,7 @@ class ChartSidebarResizeTest < ApplicationSystemTestCase
     account = family.accounts.create!(name: "Sankey checking", currency: "USD", balance: 0, accountable: Depository.new)
     create_transaction(account: account, category: parent, amount: 100, date: Date.current - 2)
     create_transaction(account: account, category: child, amount: 50, date: Date.current - 2)
-    page.driver.browser.manage.window.resize_to(1400, 900)
+    page.driver.browser.manage.window.resize_to(1040, 900)
     visit root_path
     sankey = "#main [data-controller~='sankey-chart']"
     assert_selector "#{sankey} svg"

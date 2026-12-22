@@ -9,7 +9,7 @@ class MoneyFieldOperatorsTest < ApplicationSystemTestCase
   setup do
     sign_in @user = users(:family_admin)
     @user.update!(show_sidebar: false, show_ai_sidebar: false)
-    visit new_transaction_url
+    visit edit_account_url(accounts(:depository))
     execute_script("window.localStorage.setItem('moneyField.calculatorOpen', 'true')")
   end
 
@@ -33,21 +33,21 @@ class MoneyFieldOperatorsTest < ApplicationSystemTestCase
     end
   end
 
-  test "the operator row stays reachable by Tab from the new transaction's amount" do
-    visit new_transaction_url
+  test "the operator row stays reachable by Tab from the account form's balance" do
+    visit edit_account_url(accounts(:depository))
     assert_no_selector OPERATOR_ROW
 
-    find_field("entry[amount]").click
+    find_field("account[balance]").click
     assert_selector OPERATOR_ROW
 
-    # Amount → calculator button → currency select → first operator button.
-    find_field("entry[amount]").send_keys(:tab)
+    # Balance → calculator button → currency select → first operator button.
+    find_field("account[balance]").send_keys(:tab)
     assert_selector "button[aria-label='Hide calculator']:focus"
     page.driver.browser.action.send_keys(:tab).perform
     page.driver.browser.action.send_keys(:tab).perform
     assert_selector "#{OPERATOR_ROW}:focus"
 
-    fill_in "Description", with: "Groceries"
+    fill_in "Account name", with: "Everyday"
     assert_no_selector OPERATOR_ROW
   end
 end

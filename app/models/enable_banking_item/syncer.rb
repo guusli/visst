@@ -110,7 +110,10 @@ class EnableBankingItem::Syncer
   #
   # The block runs outside Sync#perform_post_sync's rescue, so it handles its
   # own errors: one that escaped would skip finalizing the parent sync.
-  def perform_post_sync
+  def perform_post_sync(sync = nil)
+    # As part of a family sync, that sync categorizes once all its banks are in.
+    CategorizeTransactionsJob.perform_later(enable_banking_item.family) unless sync&.parent_id
+
     ActiveRecord.after_all_transactions_commit do
       queue_sync_for_late_full_history_request
     rescue => e

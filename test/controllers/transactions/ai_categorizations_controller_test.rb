@@ -23,6 +23,18 @@ class Transactions::AiCategorizationsControllerTest < ActionDispatch::Integratio
     assert_equal category, @uncategorized.reload.category
   end
 
+  test "the transactions page offers to turn AI on while it is off" do
+    @user.update!(ai_enabled: false)
+    get transactions_url
+    assert_select "form[action=?]", transactions_ai_categorization_path, count: 0
+    assert_select "form[action=?] input[name='user[ai_enabled]'][value=true]", user_path(@user)
+
+    patch user_url(@user), params: { user: { ai_enabled: true, redirect_to: "back" } }, headers: { "HTTP_REFERER" => transactions_url }
+    assert_redirected_to transactions_url
+    follow_redirect!
+    assert_select "form[action=?]", transactions_ai_categorization_path, count: 1
+  end
+
   test "the transactions page offers it while transactions are uncategorized" do
     get transactions_url
     assert_select "form[action=?]", transactions_ai_categorization_path, count: 1

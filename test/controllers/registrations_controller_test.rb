@@ -52,6 +52,12 @@ class RegistrationsControllerTest < ActionDispatch::IntegrationTest
     assert_nil User.find_by(email: "session-failure@example.com")
   end
 
+  test "a new household starts with the default categories" do
+    post registration_url, params: { user: { email: "new@example.com", password: "Password1!" } }
+
+    assert_includes User.find_by!(email: "new@example.com").family.categories.pluck(:name), "Groceries"
+  end
+
   test "first user of instance becomes super_admin" do
     # Clear all users to simulate fresh instance
     User.connection.disable_referential_integrity { User.delete_all }

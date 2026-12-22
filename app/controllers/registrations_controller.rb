@@ -71,6 +71,9 @@ class RegistrationsController < ApplicationController
           raise ActiveRecord::Rollback
         end
 
+        # AI can only pick from categories that exist.
+        @user.family.categories.bootstrap! if @creating_new_family
+
         if invite_code_required? && !InviteCode.claim!(invite_code)
           @invite_code_invalid = true
           raise ActiveRecord::Rollback

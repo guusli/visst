@@ -1,10 +1,15 @@
 require "application_system_test_case"
 
 # At the sidebar's narrowest width a group's name must give way to its total:
-# a longer name ("Investments", "Other Liabilities") used to push the amount
+# a longer name ("Credit Cards") used to push the amount
 # out of line with the other groups' amounts or onto a second line.
 class SidebarNarrowTest < ApplicationSystemTestCase
-  setup { sign_in users(:family_admin) }
+  setup do
+    # A total wide enough to cut its group's name at the narrowest width.
+    accounts(:credit_card).update!(name: "Card", balance: 12_345_678)
+    sign_in users(:family_admin)
+    users(:family_admin).sessions.order(:created_at).last.set_preferred_tab("account_sidebar_tab", "all")
+  end
 
   test "at the narrowest sidebar every group's total stays on one line and lines up" do
     page.driver.browser.manage.window.resize_to(1400, 1000)
@@ -31,7 +36,7 @@ class SidebarNarrowTest < ApplicationSystemTestCase
 
     assert_equal totals.size, names.size, "every visible group's name should be checked"
     assert names.all? { |name| name["ellipsis"] && name["title"] == name["name"] }, "group names must truncate with their full name as the title: #{names.inspect}"
-    assert names.any? { |name| name["cut"] }, "expected a long group name (e.g. Investments) to be cut at this width: #{names.inspect}"
+    assert names.any? { |name| name["cut"] }, "expected a long group name (e.g. Credit Cards) to be cut at this width: #{names.inspect}"
   ensure
     page.execute_script(%(localStorage.removeItem("sure.sidebarWidth.left")))
   end

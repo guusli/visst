@@ -5,8 +5,8 @@ class TransactionCategorySelectTest < ApplicationSystemTestCase
     sign_in @user = users(:family_admin)
   end
 
-  test "can create a category from the transaction form" do
-    visit new_transaction_url
+  test "can create a category from the transaction details panel" do
+    open_transaction_drawer
 
     assert_difference "Category.count", +1 do
       find("[data-controller='category-select'] button").click
@@ -57,27 +57,6 @@ class TransactionCategorySelectTest < ApplicationSystemTestCase
     assert_nil transaction.reload.category_id
   end
 
-  test "can create a subcategory from the transaction form" do
-    parent = categories(:food_and_drink)
-    visit new_transaction_url
-
-    assert_difference "Category.count", +1 do
-      find("[data-controller='category-select'] button").click
-
-      within "[data-controller='category-select']" do
-        fill_in "Search categories", with: "Inline Subcategory"
-        click_button "Add as a subcategory…"
-
-        assert_text 'Create "Inline Subcategory" under:'
-        find("button[data-parent-id='#{parent.id}']").click
-
-        assert_selector "[data-category-select-target='selectionContainer']", text: "Inline Subcategory"
-      end
-    end
-
-    assert_equal parent, Category.find_by!(name: "Inline Subcategory").parent
-  end
-
   test "can create a subcategory from the transaction details panel" do
     parent = categories(:food_and_drink)
     transaction = transactions(:one)
@@ -107,7 +86,7 @@ class TransactionCategorySelectTest < ApplicationSystemTestCase
   end
 
   test "back from the parent picker returns to the category list" do
-    visit new_transaction_url
+    open_transaction_drawer
     find("[data-controller='category-select'] button").click
 
     within "[data-controller='category-select']" do
@@ -122,7 +101,7 @@ class TransactionCategorySelectTest < ApplicationSystemTestCase
   end
 
   test "the parent picker keeps keyboard focus, and Escape steps back out" do
-    visit new_transaction_url
+    open_transaction_drawer
     find("[data-controller='category-select'] button").click
 
     within "[data-controller='category-select']" do
@@ -142,7 +121,7 @@ class TransactionCategorySelectTest < ApplicationSystemTestCase
   end
 
   test "Enter in the search while the parent picker is open doesn't create a top-level category" do
-    visit new_transaction_url
+    open_transaction_drawer
     find("[data-controller='category-select'] button").click
 
     within "[data-controller='category-select']" do
@@ -160,11 +139,9 @@ class TransactionCategorySelectTest < ApplicationSystemTestCase
 
   test "Enter in the category search picks the match while categories are locked" do
     @user.family.update!(categories_locked: true)
-    visit new_transaction_url(account_id: accounts(:depository).id)
-    fill_in "entry_name", with: "Locked picker"
-    find("input[name='entry[amount]']").set("12.34")
+    open_transaction_drawer
 
-    assert_no_difference "Entry.count" do
+    assert_no_difference "Category.count" do
       find("[data-controller='category-select'] button").click
 
       within "[data-controller='category-select']" do
@@ -178,7 +155,7 @@ class TransactionCategorySelectTest < ApplicationSystemTestCase
 
   test "a new subcategory is listed under its parent straight away" do
     parent = categories(:food_and_drink)
-    visit new_transaction_url
+    open_transaction_drawer
     find("[data-controller='category-select'] button").click
 
     within "[data-controller='category-select']" do
@@ -200,7 +177,7 @@ class TransactionCategorySelectTest < ApplicationSystemTestCase
 
   test "a failed create from the parent picker returns to the list with the error" do
     parent = categories(:food_and_drink)
-    visit new_transaction_url
+    open_transaction_drawer
     find("[data-controller='category-select'] button").click
 
     within "[data-controller='category-select']" do
@@ -221,7 +198,7 @@ class TransactionCategorySelectTest < ApplicationSystemTestCase
   end
 
   test "a failed top-level create keeps focus in the menu" do
-    visit new_transaction_url
+    open_transaction_drawer
     find("[data-controller='category-select'] button").click
 
     within "[data-controller='category-select']" do
@@ -237,7 +214,7 @@ class TransactionCategorySelectTest < ApplicationSystemTestCase
   end
 
   test "a top-level category created inline is offered as a parent without reloading" do
-    visit new_transaction_url
+    open_transaction_drawer
     find("[data-controller='category-select'] button").click
 
     within "[data-controller='category-select']" do
@@ -260,6 +237,13 @@ class TransactionCategorySelectTest < ApplicationSystemTestCase
   end
 
   private
+    def open_transaction_drawer
+      transactions(:one).update!(category: nil)
+      visit transactions_url
+      page.execute_script %(document.querySelector("turbo-frame#drawer").src = "#{transaction_url(transactions(:one).entry)}")
+      assert_selector "dialog[open] [data-controller='category-select']"
+    end
+
     def active_element_attribute(name)
       page.evaluate_script("document.activeElement.getAttribute('#{name}')")
     end
@@ -269,7 +253,7 @@ class TransactionCategorySelectTest < ApplicationSystemTestCase
     end
 
     # Focus is back in the search, so Escape closes the menu, not the
-    # New transaction dialog around it.
+    # drawer around it.
     def assert_keyboard_back_in_search
       assert_equal "search", active_element_attribute("data-category-select-target")
       send_escape

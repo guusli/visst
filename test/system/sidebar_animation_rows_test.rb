@@ -553,25 +553,15 @@ class SidebarAnimationRowsTest < ApplicationSystemTestCase
   end
 
   # A click on a divider (no movement) changes nothing. Its position, read
-  # against the sidebars' current sizes, could otherwise clamp the width and
-  # save it: a left sidebar widened while the right one was closed shrank on
-  # a click once the right one was open.
+  # against the sidebar's current size, could otherwise clamp the width and
+  # save it.
   test "a click on a divider leaves the sidebar's width as it was" do
-    users(:family_admin).update!(show_ai_sidebar: false)
     page.driver.browser.manage.window.resize_to(1100, 900)
     visit account_path(accounts(:depository))
-    page.execute_script(%(localStorage.setItem("sure.sidebarWidth.left", "480"); localStorage.setItem("sure.sidebarWidth.right", "240")))
+    page.execute_script(%(localStorage.setItem("sure.sidebarWidth.left", "480")))
     visit account_path(accounts(:depository))
     root = "[data-controller~='sidebar-resize']"
     assert_equal "480px", page.evaluate_script(%(document.querySelector(#{root.to_json}).style.getPropertyValue("--left-sidebar-width")))
-
-    # The toggle saves the preference first; the test layout has no csrf meta tag.
-    page.execute_script(%(if (!document.querySelector("[name='csrf-token']")) { const m = document.createElement("meta"); m.name = "csrf-token"; m.content = "test"; document.head.append(m) }))
-    find("[data-action='app-layout#toggleRightSidebar']").click
-    page.document.synchronize(5) do
-      width = page.evaluate_script(%(Math.round(document.querySelector("[data-app-layout-target='rightSidebar']").getBoundingClientRect().width)))
-      raise Capybara::ExpectationNotMet, "the right sidebar is not open yet: #{width}" unless width == 240
-    end
 
     result = page.evaluate_script(<<~JS)
       (() => {

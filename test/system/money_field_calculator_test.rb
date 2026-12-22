@@ -3,10 +3,11 @@ require "application_system_test_case"
 class MoneyFieldCalculatorTest < ApplicationSystemTestCase
   setup do
     sign_in users(:family_admin)
-    visit new_transaction_path
+    visit edit_account_path(accounts(:depository))
     # The open/closed choice lives in localStorage and survives between tests.
     execute_script("window.localStorage.clear()")
-    visit new_transaction_path
+    visit edit_account_path(accounts(:depository))
+    execute_script("document.querySelector(\"[data-money-field-target='amount']\").value = ''")
   end
 
   test "operator row stays closed until the calculator button opens it" do
@@ -74,14 +75,14 @@ class MoneyFieldCalculatorTest < ApplicationSystemTestCase
     find("button[aria-label='Show calculator']").click
     assert_selector "button[aria-label='Add']"
 
-    visit new_transaction_path
+    visit edit_account_path(accounts(:depository))
     find("[data-money-field-target='amount']").click
 
     assert_selector "button[aria-label='Add']"
     find("button[aria-label='Hide calculator']").click
     assert_no_selector "button[aria-label='Add']"
 
-    visit new_transaction_path
+    visit edit_account_path(accounts(:depository))
     find("[data-money-field-target='amount']").click
     assert_no_selector "button[aria-label='Add']"
   end
@@ -92,7 +93,7 @@ class MoneyFieldCalculatorTest < ApplicationSystemTestCase
     find("button[aria-label='Show calculator']").click
     assert_selector "button[aria-label='Add']"
 
-    fill_in "Date", with: Date.current
+    fill_in "Account name", with: "Everyday"
     assert_no_selector "button[aria-label='Add']"
 
     amount.click
@@ -101,7 +102,7 @@ class MoneyFieldCalculatorTest < ApplicationSystemTestCase
 
   test "the button opens the row even when the saved choice is open and the field is unfocused" do
     execute_script("window.localStorage.setItem('moneyField.calculatorOpen', 'true')")
-    visit new_transaction_path
+    visit edit_account_path(accounts(:depository))
     assert_selector "button[aria-label='Show calculator']"
 
     find("button[aria-label='Show calculator']").click
@@ -258,7 +259,7 @@ class MoneyFieldCalculatorTest < ApplicationSystemTestCase
 
   private
     def choose_currency(code)
-      find("select[name='entry[currency]']").find("option[value='#{code}']").select_option
+      find("select[name='account[currency]']").find("option[value='#{code}']").select_option
       assert_selector "[data-money-field-separator-currency-value='#{code}']"
     end
 end

@@ -23,6 +23,16 @@ class Settings::PreferencesControllerTest < ActionDispatch::IntegrationTest
     assert_select "[role=option][aria-selected=true][data-value='Europe/Moscow']", count: 1
   end
 
+  test "the AI switch reflects and changes the user's choice" do
+    users(:family_admin).update!(ai_enabled: false)
+    get settings_preferences_url
+    assert_select "input[type=checkbox][name='user[ai_enabled]']:not([checked])"
+
+    patch user_url(users(:family_admin)), params: { user: { ai_enabled: "true", redirect_to: "preferences" } }
+    get settings_preferences_url
+    assert_select "input[type=checkbox][name='user[ai_enabled]'][checked]"
+  end
+
   test "every user sees the synced balance updates toggle, off by default" do
     sign_in users(:family_member)
     get settings_preferences_url

@@ -13,7 +13,7 @@ class DarkThemeTest < ApplicationSystemTestCase
     assert_equal element_style("text-secondary", "color"),
       find("#q_search").evaluate_script("getComputedStyle(this, '::placeholder').color")
 
-    click_on "New transaction"
+    page.execute_script %(document.querySelector("turbo-frame#drawer").src = "#{transaction_url(transactions(:one).entry)}")
     assert_equal element_style("bg-overlay", "backgroundColor"),
       find("dialog[open]").evaluate_script("getComputedStyle(this, '::backdrop').backgroundColor")
   end

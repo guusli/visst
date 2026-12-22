@@ -85,6 +85,10 @@ class EnableBankingItem < ApplicationRecord
     )
   }
 
+  def perform_post_sync(sync = nil)
+    syncer.perform_post_sync(sync)
+  end
+
   def credentials_configured?
     application_id.present? && client_certificate.present? && country_code.present?
   end

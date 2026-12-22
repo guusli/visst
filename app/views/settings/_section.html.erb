@@ -1,9 +1,8 @@
-<%# locals: (title:, subtitle: nil, content:, collapsible: false, open: true, auto_open_param: nil, status: nil, meta: nil, actions: nil, badge: nil) %>
+<%# locals: (title:, subtitle: nil, content:, collapsible: false, open: true, status: nil, meta: nil, actions: nil, badge: nil) %>
 <% if collapsible %>
   <%= render DS::Disclosure.new(
     variant: :card,
-    open: open,
-    data: auto_open_param.present? ? { controller: "auto-open", auto_open_param_value: auto_open_param } : nil
+    open: open
   ) do |disclosure| %>
     <% disclosure.with_summary_content do %>
       <div class="flex items-center justify-between gap-2 w-full">

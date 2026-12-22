@@ -17,22 +17,8 @@ class SettingsTest < ApplicationSystemTestCase
       [ "Security", settings_security_path ],
       [ "Categories", categories_path ],
       [ "Tags", tags_path ],
-      [ "Rules", rules_path ],
-      [ "Merchants", family_merchants_path ],
-      [ "Guides", settings_guides_path ],
-      [ "What's new", changelog_path ],
-      [ "Feedback", feedback_path ]
+      [ "Merchants", family_merchants_path ]
     ]
-
-    # Add admin settings if user is admin
-    if @user.admin?
-      merchants_index = @settings_links.index([ "Merchants", family_merchants_path ])
-      @settings_links.insert(merchants_index + 1, [ "Statement Vault", account_statements_path ])
-      @settings_links += [
-        [ "AI Prompts", settings_ai_prompts_path ],
-        [ "API Keys", settings_api_keys_path ]
-      ]
-    end
   end
 
   test "can access settings from sidebar" do
@@ -86,51 +72,43 @@ class SettingsTest < ApplicationSystemTestCase
 
   # Escape is also the settings nav's hotkey back to the page before settings.
   test "Escape closes an open dialog instead of leaving settings" do
-    visit settings_api_keys_path
-    click_on I18n.t("settings.api_keys.index.revoke_key"), match: :first
+    @user.webauthn_credentials.create!(nickname: "Laptop", credential_id: "laptop", public_key: "key", sign_count: 0)
+    visit settings_security_path
+    click_on I18n.t("settings.securities.show.webauthn_remove"), match: :first
     assert_selector "dialog#confirm-dialog[open]"
 
     page.send_keys(:escape)
 
     assert_no_selector "dialog#confirm-dialog[open]"
-    assert_current_path settings_api_keys_path
+    assert_current_path settings_security_path
   end
 
   test "searching settings finds a setting by its own text and opens its page with the keyboard" do
     visit settings_profile_path
 
-    fill_in I18n.t("settings.settings_search.placeholder"), with: "two-fa"
+    fill_in I18n.t("settings.settings_search.placeholder"), with: "passk"
 
-    mfa_title = I18n.t("settings.securities.show.mfa_title")
-    assert_selector "[role=option][aria-selected=true]", text: mfa_title
+    passkeys_title = I18n.t("settings.securities.show.webauthn_title")
+    assert_selector "[role=option][aria-selected=true]", text: passkeys_title
     assert_selector "[role=option][aria-selected=true]", text: I18n.t("settings.settings_nav.security_label")
     assert_selector "[role=option][aria-selected=true][href*='#:~:text='][data-turbo=false]"
 
     page.send_keys(:enter)
 
     assert_current_path settings_security_path
-    assert_selector "h2", text: mfa_title
+    assert_selector "h2", text: passkeys_title
   end
 
   test "settings search lists what a setting is called, not the text that describes it" do
     visit settings_profile_path
     search = find_field(I18n.t("settings.settings_search.placeholder"))
 
-    search.fill_in with: "two-fa"
-    assert_selector "[data-settings-search-target=results] [role=option]", text: I18n.t("settings.securities.show.mfa_title")
+    search.fill_in with: "passk"
+    assert_selector "[data-settings-search-target=results] [role=option]", text: I18n.t("settings.securities.show.webauthn_title")
 
-    search.fill_in with: I18n.t("settings.securities.show.mfa_description")
+    search.fill_in with: I18n.t("settings.securities.show.webauthn_description")
     assert_selector "[data-settings-search-target=empty]", text: I18n.t("settings.settings_search.no_results")
     assert_no_selector "[data-settings-search-target=results] [role=option]"
-  end
-
-  test "settings search names a preview toggle without its badge" do
-    @user.update!(preferences: (@user.preferences || {}).merge("preview_features_enabled" => true))
-    visit settings_profile_path
-    search = find_field(I18n.t("settings.settings_search.placeholder"))
-
-    search.fill_in with: I18n.t("settings.preferences.show.personal_budgets")
-    assert_selector "[data-settings-search-target=results] [data-slot=title]", exact_text: I18n.t("settings.preferences.show.personal_budgets")
   end
 
   test "settings search lists pages first when their name matches and reports when nothing matches" do

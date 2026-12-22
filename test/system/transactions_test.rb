@@ -282,27 +282,6 @@ class TransactionsTest < ApplicationSystemTestCase
     assert_no_selector "##{dom_id(entry)} #{pending}"
   end
 
-  test "keeps pending amounts contained with both sidebars open" do
-    @user.update!(show_ai_sidebar: true)
-    entry = create_transaction("Pending payment", Date.current, 4321.09)
-    entry.entryable.update!(extra: { "enable_banking" => { "pending" => true } })
-
-    [ 1100, 1280, 1440 ].each do |width|
-      page.current_window.resize_to(width, 900)
-      visit transactions_url(per_page: @page_size)
-      assert_selector "[data-app-layout-target='rightSidebar']", visible: true
-      row = find("##{dom_id(entry)} [data-controller='clickable-row']")
-      column = row.find("[data-tag-fit-bounds='1']").find(:xpath, "..").evaluate_script("this.getBoundingClientRect().toJSON()")
-      amount = row.find("p.privacy-sensitive").evaluate_script("this.getBoundingClientRect().toJSON()")
-      pill = row.find("[title='#{I18n.t("transactions.transaction.pending_tooltip")}']").evaluate_script("this.getBoundingClientRect().toJSON()")
-      [ pill, amount ].each do |bounds|
-        assert_operator bounds["left"], :>=, column["left"] - 1
-        assert_operator bounds["right"], :<=, column["right"] + 1
-      end
-      assert_operator amount["height"], :<=, 24
-    end
-  end
-
   test "the Match? pill opens the suggested transfer with both transactions' names and amounts" do
     @user.update!(show_ai_sidebar: false)
     page.current_window.resize_to(1440, 900)

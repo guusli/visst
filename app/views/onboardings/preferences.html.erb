@@ -73,7 +73,8 @@
 
     <%= styled_form_with model: @user, data: { turbo: false } do |form| %>
       <%= form.hidden_field :set_onboarding_preferences_at, value: Time.current %>
-      <%= form.hidden_field :redirect_to, value: "tools" %>
+      <%= form.hidden_field :onboarded_at, value: @user.onboarded_at || Time.current %>
+      <%= form.hidden_field :redirect_to, value: "home" %>
 
       <div class="mb-4">
         <%= form.select :theme, [[t(".theme_system"), "system"], [t(".theme_light"), "light"], [t(".theme_dark"), "dark"]], { label: t(".color_theme") }, data: { action: "onboarding#setTheme" } %>
