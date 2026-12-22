@@ -38,88 +38,6 @@ class TransfersControllerTest < ActionDispatch::IntegrationTest
     end
   end
 
-  test "resubmitting the same idempotency key does not create a duplicate transfer" do
-    idempotency_key = SecureRandom.uuid
-    params = {
-      transfer: {
-        from_account_id: accounts(:depository).id,
-        to_account_id: accounts(:credit_card).id,
-        date: Date.current,
-        amount: 100,
-        name: "Test Transfer",
-        idempotency_key: idempotency_key
-      }
-    }
-
-    assert_difference "Transfer.count", 1 do
-      assert_difference "Entry.count", 2 do
-        post transfers_url, params: params
-      end
-    end
-    first_transfer = Transfer.order(:created_at).last
-
-    # Simulates a double-click or a browser retry: same form, same
-    # idempotency key, submitted again after the first request already
-    # completed and committed.
-    assert_no_difference [ "Transfer.count", "Entry.count" ] do
-      post transfers_url, params: params
-    end
-    assert_redirected_to transactions_path
-  end
-
-  test "the idempotency key does not mark either leg as provider-linked" do
-    # Regression test: the key must not be stored in external_id/source
-    # (Entry#linked? = external_id.present?), or an ordinary manual transfer
-    # would incorrectly look provider-synced.
-    post transfers_url, params: {
-      transfer: {
-        from_account_id: accounts(:depository).id,
-        to_account_id: accounts(:credit_card).id,
-        date: Date.current,
-        amount: 100,
-        name: "Test Transfer",
-        source_fee_amount: 3,
-        idempotency_key: SecureRandom.uuid
-      }
-    }
-
-    transfer = Transfer.order(:created_at).last
-    [ transfer.outflow_transaction.entry, transfer.inflow_transaction.entry, transfer.fee_transactions.first.entry ].each do |entry|
-      assert_not entry.linked?
-      assert_nil entry.external_id
-      assert_nil entry.source
-    end
-  end
-
-  test "each leg gets a distinct idempotency key so fee legs don't collide with their primary leg" do
-    # Regression test: the outflow/source-fee share source_account, and the
-    # inflow/destination-fee share destination_account. The unique index is
-    # scoped per account_id, so without role-specific suffixes a fee leg
-    # would collide with its primary leg under the same idempotency key.
-    post transfers_url, params: {
-      transfer: {
-        from_account_id: accounts(:depository).id,
-        to_account_id: accounts(:credit_card).id,
-        date: Date.current,
-        amount: 100,
-        name: "Test Transfer",
-        source_fee_amount: 2,
-        destination_fee_amount: 3,
-        idempotency_key: SecureRandom.uuid
-      }
-    }
-
-    transfer = Transfer.order(:created_at).last
-    keys = [
-      transfer.outflow_transaction.entry.idempotency_key,
-      transfer.inflow_transaction.entry.idempotency_key,
-      transfer.fee_transactions.map { |t| t.entry.idempotency_key }
-    ].flatten
-
-    assert_equal keys.uniq.length, keys.length
-    assert keys.all?(&:present?)
-  end
-
   test "handles a genuine concurrent double-submit without raising or duplicating" do
     idempotency_key = SecureRandom.uuid
     from_account = accounts(:depository)
@@ -1362,20 +1280,6 @@ class TransfersControllerTest < ActionDispatch::IntegrationTest
     assert rt.manual?
     assert_equal I18n.t("recurring_transactions.transfer_marked_as_recurring"), flash[:notice]
     assert_redirected_to transactions_path
-  end
-
-  test "mark_as_recurring is idempotent: second call flashes already-exists" do
-    transfer = transfers(:one)
-    family = users(:family_admin).family
-    family.recurring_transactions.destroy_all
-
-    post mark_as_recurring_transfer_url(transfer)
-    assert_equal I18n.t("recurring_transactions.transfer_marked_as_recurring"), flash[:notice]
-
-    assert_no_difference -> { RecurringTransaction.where(family: family).count } do
-      post mark_as_recurring_transfer_url(transfer)
-    end
-    assert_equal I18n.t("recurring_transactions.transfer_already_exists"), flash[:alert]
   end
 
   test "mark_as_recurring accepts two transfers with the same accounts and amount on different days" do

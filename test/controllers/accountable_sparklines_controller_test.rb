@@ -149,7 +149,7 @@ class AccountableSparklinesControllerTest < ActionDispatch::IntegrationTest
   test "linked investment sparkline does not load full account records" do
     AccountProvider.create!(
       account: accounts(:investment),
-      provider: snaptrade_accounts(:fidelity_401k)
+      provider: create_enable_banking_account(item: enable_banking_items(:one))
     )
 
     Rails.cache.clear

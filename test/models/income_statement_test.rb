@@ -1511,7 +1511,7 @@ class IncomeStatementTest < ActiveSupport::TestCase
     # (CategoryStats), each of which reads the flag in its own SQL.
     def assert_statement_leaves_out_flagged_expense(flag)
       flagged = create_transaction(account: @checking_account, amount: 250, category: @groceries_category)
-      flagged.entryable.update!(extra: { "plaid" => { "pending" => flag } })
+      flagged.entryable.update!(extra: { "enable_banking" => { "pending" => flag } })
       assert flagged.entryable.pending?, "pending? should call #{flag.inspect} pending"
 
       income_statement = IncomeStatement.new(@family)

@@ -14,7 +14,7 @@ module Account::Logoable
     enum :logo_selection, { automatic: "automatic", brandfetch: "brandfetch" }, default: :automatic, prefix: :logo
     # Everything #logo_url reads (stored logo, then the provider's institution
     # domain and logo), so lists rendering logos don't query per account.
-    scope :with_logo_data, -> { with_attached_logo.includes(:plaid_account, :simplefin_account, account_providers: :provider) }
+    scope :with_logo_data, -> { with_attached_logo.includes(account_providers: :provider) }
     # Only new uploads: logos stored before this check must not block saves.
     validate :logo_is_small_raster_image, if: -> { attachment_changes.key?("logo") && logo.attached? }
     # The account sidebar is cached by the accounts' updated_at, which an

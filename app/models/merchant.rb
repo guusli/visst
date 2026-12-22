@@ -10,7 +10,6 @@ class Merchant < ApplicationRecord
   NO_MERCHANT_FILTER_VALUE = "__no_merchant__"
 
   has_many :transactions, dependent: :nullify
-  has_many :recurring_transactions, dependent: :destroy
 
   # Declared here rather than on FamilyMerchant so lists mixing both types can preload it.
   has_one_attached :logo, dependent: :purge_later do |attachable|

@@ -6,12 +6,12 @@ en:
         admin: "%{feature} is unavailable: none of the configured AI models can do it. Check the models in Settings → Self-Hosting."
         member: "%{feature} is unavailable: none of the configured AI models can do it."
       no_family_consent:
-        member: "%{feature} needs a family admin to turn AI on. They can turn it on from the AI assistant."
+        member: "%{feature} needs a family admin to turn AI on. They can turn it on in Settings → Preferences."
       not_configured:
         admin: "%{feature} is unavailable: no AI model is set up for it. Add one in Settings → Self-Hosting."
         member: "%{feature} is unavailable: AI isn't set up for it on this instance."
       user_disabled:
-        member: "%{feature} needs AI turned on. You can turn it on from the AI assistant."
+        member: "%{feature} needs AI turned on. You can turn it on in Settings → Preferences."
     consent_rows:
       bill_setup: Bills
       categorize: Categories

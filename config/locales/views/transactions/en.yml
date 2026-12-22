@@ -272,7 +272,18 @@ en:
       edit_merchants: Edit merchants
       edit_tags: Edit tags
       import: Import
+    ai_categorizations:
+      create:
+        no_categories: "Create some categories first, so AI has something to choose from."
+        none: "No transactions left for AI to categorize."
+        queued:
+          one: "AI is categorizing 1 transaction. Refresh in a moment to see it."
+          other: "AI is categorizing %{count} transactions. Refresh in a moment to see them."
     index:
+      ai_categorize: "Categorize with AI"
+      ai_categorize_hint:
+        one: "Let AI categorize 1 uncategorized transaction"
+        other: "Let AI categorize %{count} uncategorized transactions"
       title: "Transactions"
       transaction: transaction
       transactions: transactions

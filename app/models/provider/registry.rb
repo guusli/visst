@@ -3,7 +3,7 @@ class Provider::Registry
 
   Error = Class.new(StandardError)
 
-  CONCEPTS = %i[exchange_rates securities llm property_valuations]
+  CONCEPTS = %i[exchange_rates securities llm]
 
   validates :concept, inclusion: { in: CONCEPTS }
 
@@ -22,48 +22,13 @@ class Provider::Registry
       Setting.llm_provider == "anthropic" ? %i[anthropic openai] : %i[openai anthropic]
     end
 
-    def plaid_provider_for_region(region)
-      region.to_sym == :us ? plaid_us : plaid_eu
-    end
-
     private
-      def stripe
-        secret_key = ENV["STRIPE_SECRET_KEY"]
-        webhook_secret = ENV["STRIPE_WEBHOOK_SECRET"]
-
-        return nil unless secret_key.present? && webhook_secret.present?
-
-        Provider::Stripe.new(secret_key:, webhook_secret:)
-      end
-
       def twelve_data
         api_key = ENV["TWELVE_DATA_API_KEY"].presence || Setting.twelve_data_api_key
 
         return nil unless api_key.present?
 
         Provider::TwelveData.new(api_key)
-      end
-
-      def plaid_us
-        Provider::PlaidAdapter.ensure_configuration_loaded
-        config = Rails.application.config.plaid
-
-        return nil unless config.present?
-
-        Provider::Plaid.new(config, region: :us)
-      end
-
-      def plaid_eu
-        Provider::PlaidEuAdapter.ensure_configuration_loaded
-        config = Rails.application.config.plaid_eu
-
-        return nil unless config.present?
-
-        Provider::Plaid.new(config, region: :eu)
-      end
-
-      def github
-        Provider::Github.new
       end
 
       def openai
@@ -155,37 +120,6 @@ class Provider::Registry
         Provider::TinkoffInvest.new(api_key)
       end
 
-      def rentcast
-        api_key = ENV["RENTCAST_API_KEY"].presence || Setting.rentcast_api_key # pipelock:ignore
-
-        return nil unless api_key.present?
-
-        Provider::Rentcast.new(api_key)
-      end
-
-      def realie
-        api_key = ENV["REALIE_API_KEY"].presence || Setting.realie_api_key # pipelock:ignore
-
-        return nil unless api_key.present?
-
-        Provider::Realie.new(api_key)
-      end
-
-      def chimnie
-        api_key = ENV["CHIMNIE_API_KEY"].presence || Setting.chimnie_api_key # pipelock:ignore
-
-        return nil unless api_key.present?
-
-        Provider::Chimnie.new(api_key)
-      end
-
-      def terrascoutx
-        api_key = ENV["TERRASCOUTX_API_KEY"].presence || Setting.terrascoutx_api_key # pipelock:ignore
-
-        return nil unless api_key.present?
-
-        Provider::Terrascoutx.new(api_key)
-      end
   end
 
   def initialize(concept)
@@ -221,10 +155,8 @@ class Provider::Registry
         %i[twelve_data yahoo_finance tiingo eodhd alpha_vantage mfapi binance_public moex_public tinkoff_invest mansa]
       when :llm
         %i[openai anthropic]
-      when :property_valuations
-        %i[rentcast realie chimnie terrascoutx]
       else
-        %i[plaid_us plaid_eu github openai anthropic]
+        %i[openai anthropic]
       end
     end
 end

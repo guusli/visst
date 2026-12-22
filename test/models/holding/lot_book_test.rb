@@ -688,9 +688,9 @@ class Holding::LotBookTest < ActiveSupport::TestCase
       trade(@gapped, 5, 30, 2, label: Trade::TRANSFER_LABEL)
       trade(@gapped, 5, 150, 4)
 
-      coinstats_item = @family.coinstats_items.create!(name: "CoinStats", api_key: "test-key")
-      coinstats_account = coinstats_item.coinstats_accounts.create!(name: "Provider", currency: "USD")
-      @account_provider = AccountProvider.create!(account: @account, provider: coinstats_account)
+      bank_item = create_enable_banking_item(family: @family)
+      bank_account = create_enable_banking_account(item: bank_item, name: "Provider", currency: "USD")
+      @account_provider = AccountProvider.create!(account: @account, provider: bank_account)
     end
 
     def seed_provider_rows

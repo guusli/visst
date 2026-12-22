@@ -1,7 +1,4 @@
 class User < ApplicationRecord
-  has_many :financekit_items, dependent: :destroy
-  has_one :retirement_plan, dependent: :destroy
-
   include Encryptable
 
   # Allow nil password for SSO-only users (JIT provisioning).
@@ -23,25 +20,15 @@ class User < ApplicationRecord
   end
 
   belongs_to :family
-  belongs_to :last_viewed_chat, class_name: "Chat", optional: true
   belongs_to :default_account, class_name: "Account", optional: true
   has_many :sessions, dependent: :destroy
-  has_many :chats, dependent: :destroy
-  has_many :api_keys, dependent: :destroy
-  has_many :push_subscriptions, dependent: :destroy
-  has_many :web_push_subscriptions, dependent: :destroy
   has_many :webauthn_credentials, dependent: :destroy
-  has_many :mobile_devices, dependent: :destroy
   has_many :invitations, foreign_key: :inviter_id, dependent: :destroy
-  has_many :impersonator_support_sessions, class_name: "ImpersonationSession", foreign_key: :impersonator_id, dependent: :destroy
-  has_many :impersonated_support_sessions, class_name: "ImpersonationSession", foreign_key: :impersonated_id, dependent: :destroy
   has_many :oidc_identities, dependent: :destroy
   has_many :sso_audit_logs, dependent: :nullify
   has_many :owned_accounts, class_name: "Account", foreign_key: :owner_id
   has_many :account_shares, dependent: :destroy
   has_many :shared_accounts, through: :account_shares, source: :account
-  has_many :budget_shares_given, class_name: "BudgetShare", foreign_key: :owner_id, inverse_of: :owner, dependent: :destroy
-  has_many :budget_shares_received, class_name: "BudgetShare", foreign_key: :viewer_id, inverse_of: :viewer, dependent: :destroy
   accepts_nested_attributes_for :family, update_only: true
 
   MFA_BACKUP_CODE_COUNT = 8
@@ -78,12 +65,6 @@ class User < ApplicationRecord
   scope :with_preview_features, -> {
     where("preferences @> ?", { preview_features_enabled: true }.to_json)
   }
-
-  attribute :ui_layout, :string
-  enum :ui_layout, { dashboard: "dashboard", intro: "intro" }, validate: true, prefix: true
-
-  before_validation :apply_ui_layout_defaults
-  before_validation :apply_role_based_ui_defaults
 
   # Returns the appropriate role for a new user creating a family.
   # The very first user of an instance becomes super_admin; subsequent users
@@ -206,11 +187,6 @@ class User < ApplicationRecord
     end
   end
 
-  def request_impersonation_for(user_id)
-    impersonated = User.find(user_id)
-    impersonator_support_sessions.create!(impersonated: impersonated)
-  end
-
   def admin?
     super_admin? || role == "admin"
   end
@@ -218,17 +194,12 @@ class User < ApplicationRecord
   # Setting values are shared by every family on the instance, so changing them
   # is a super admin's job: a family admin is anyone who signed up. A
   # self-hosted instance with a single real family has no other tenant to
-  # protect. Generated demo households must neither revoke that family's access
-  # nor grant instance access to demo users. Use the generator's synthetic
-  # subscription marker, never an editable family name or user email.
+  # protect.
   def manages_instance_settings?
     return true if super_admin?
     return false unless admin? && Rails.application.config.app_mode.self_hosted?
-    return false if family.subscription&.synthetic?
-    return true if Family.count == 1
 
-    demo_family_ids = Subscription.where(stripe_id: Subscription::DEMO_STRIPE_ID).select(:family_id)
-    Family.where.not(id: demo_family_ids).limit(2).pluck(:id) == [ family_id ]
+    Family.limit(2).count == 1
   end
 
   def accessible_accounts
@@ -237,12 +208,6 @@ class User < ApplicationRecord
 
   def finance_accounts
     family.accounts.included_in_finances_for(self)
-  end
-
-  # Other family members who have granted this user access to their personal
-  # budget (see BudgetShare). Used to build the budget owner switcher.
-  def budget_owners_shared_with_me
-    User.where(id: budget_shares_received.select(:owner_id))
   end
 
   def display_name
@@ -261,21 +226,10 @@ class User < ApplicationRecord
     end
   end
 
-  def show_ai_sidebar?
-    show_ai_sidebar
-  end
-
   def ai_available?
-    effective_type = family&.effective_assistant_type || "builtin"
-    return false if effective_type == "mcp_only"
     return true unless Rails.application.config.app_mode.self_hosted?
 
-    case effective_type
-    when "external"
-      Assistant::External.available_for?(self)
-    else
-      openai_configured? || anthropic_configured?
-    end
+    openai_configured? || anthropic_configured?
   end
 
   def openai_configured?
@@ -288,11 +242,6 @@ class User < ApplicationRecord
 
   def ai_enabled?
     ai_enabled && ai_available?
-  end
-
-  def self.default_ui_layout
-    layout = Rails.application.config.x.ui&.default_layout || "dashboard"
-    layout.in?(%w[intro dashboard]) ? layout : "dashboard"
   end
 
   # SSO-only users have OIDC identities but no local password.
@@ -317,15 +266,6 @@ class User < ApplicationRecord
   before_destroy :ensure_not_last_super_admin_on_destroy
 
   after_update_commit :purge_later, if: -> { saved_change_to_active?(from: true, to: false) }
-  after_update_commit :revoke_all_access_tokens, if: -> { saved_change_to_active?(from: true, to: false) }
-  # Runs inside the update's transaction, so the user row stays locked until
-  # commit. Every endpoint that issues a token from an existing credential
-  # (/api/v1/auth/refresh and Oauth::TokensController) takes the same lock
-  # first, so none can mint a token this sweep misses. The sweep after commit
-  # catches grants issued without that lock, such as an authorization code
-  # created by /oauth/authorize while the change was in flight.
-  after_update :revoke_oauth_access, if: :saved_change_to_password_digest?
-  after_update_commit :revoke_oauth_access, if: :saved_change_to_password_digest?
 
   def deactivate
     return true unless active?
@@ -394,17 +334,14 @@ class User < ApplicationRecord
   # provider+uid) are not gated on #active?, so they must be torn down here for
   # revocation to be immediate; the async purge would otherwise leave a window.
   def revoke_all_credentials!
-    revoke_oauth_tokens!
     sessions.destroy_all
-    api_keys.destroy_all
-    mobile_devices.destroy_all
     webauthn_credentials.destroy_all
     oidc_identities.destroy_all
   end
 
   # Raised by #with_active_lock! to reject session/token issuance for a
   # deactivated or concurrently-purged user. The one error contract every
-  # web/JSON/mobile/OAuth-adapter caller rescues, so a deactivation result
+  # caller rescues, so a deactivation result
   # can never be confused with an unrelated persistence failure.
   class InactiveError < StandardError; end
 
@@ -470,14 +407,7 @@ class User < ApplicationRecord
         account.update!(family: new_family)
       end
 
-      AccountStatement.where(account: accounts_to_move).update_all(family_id: new_family.id, updated_at: Time.current) if accounts_to_move.any?
-
       provider_items_to_move.each do |provider_item|
-        if provider_item.is_a?(FinancekitItem)
-          lineage_ids = provider_item.financekit_account_lineages.select(:id)
-          FinancekitAccountLineage.where(id: lineage_ids).update_all(family_id: new_family.id, updated_at: Time.current)
-          provider_item.financekit_conflicts.update_all(family_id: new_family.id, updated_at: Time.current)
-        end
         attrs = { family: new_family }
 
         # provider_items_for_transfer only returns items whose accounts all
@@ -501,15 +431,8 @@ class User < ApplicationRecord
         provider_items_for(account_provider.provider)
       end
     end.flatten.uniq
-    provider_items.concat(financekit_items)
-    provider_items.uniq!
 
     provider_items.each do |provider_item|
-      if provider_item.is_a?(FinancekitItem) && provider_item.user_id != id
-        errors.add(:base, :provider_item_has_other_accounts)
-        raise ActiveRecord::RecordInvalid, self
-      end
-
       linked_account_ids = provider_item.accounts.map(&:id)
       next if linked_account_ids.all? { |account_id| account_ids_to_move.include?(account_id) }
 
@@ -521,65 +444,11 @@ class User < ApplicationRecord
   end
 
   def provider_items_for(provider)
-    if provider.is_a?(FinancekitAccountLineage)
-      return provider.financekit_accounts.includes(:financekit_item).map(&:financekit_item).uniq
-    end
-
     item_association = provider.class.reflect_on_all_associations(:belongs_to).find do |association|
       association.name.to_s.end_with?("_item") && provider.respond_to?(association.name)
     end
 
     Array(provider.public_send(item_association.name)) if item_association
-  end
-
-  # Revokes every Doorkeeper access token issued to this user (mobile app and
-  # third-party OAuth clients; a revoked token's refresh token is refused too)
-  # and every authorization grant not yet exchanged for one. Returns the
-  # number of tokens and grants revoked.
-  def revoke_oauth_tokens!
-    now = Time.current
-    [
-      Doorkeeper::AccessToken.where(resource_owner_id: id, revoked_at: nil).update_all(revoked_at: now),
-      Doorkeeper::AccessGrant.where(resource_owner_id: id, revoked_at: nil).update_all(revoked_at: now)
-    ]
-  end
-
-  # Revokes mobile/third-party API access alongside the web-session
-  # invalidation above. Without this, a deactivated user's existing
-  # Doorkeeper tokens and API keys stay valid on the wire — currently
-  # harmless only because Api::V1::BaseController/McpController re-check
-  # active? on every request, but that's a second, independent safeguard,
-  # not a substitute for actually revoking the credentials. Also revokes
-  # unexchanged OAuth authorization grants — /oauth/token doesn't go
-  # through the cookie authenticator, so a still-valid grant issued right
-  # before deactivation could otherwise be exchanged for a fresh token
-  # afterward.
-  def revoke_all_access_tokens
-    tokens_revoked, grants_revoked = revoke_oauth_tokens!
-    keys_revoked = api_keys.active.visible.update_all(revoked_at: Time.current)
-
-    if tokens_revoked > 0 || grants_revoked > 0 || keys_revoked > 0
-      Rails.logger.warn(
-        "[AUTH] Revoked #{tokens_revoked} access token(s), #{grants_revoked} authorization grant(s), " \
-        "and #{keys_revoked} API key(s) for deactivated user_id=#{id}"
-      )
-    end
-  end
-
-  # A new password must lock out whoever signed in to the mobile app or an
-  # OAuth client with the old one: their access and refresh tokens would
-  # otherwise stay valid for up to 30 days and keep renewing. API keys are
-  # created deliberately for integrations and do not depend on the password,
-  # so they stay.
-  def revoke_oauth_access
-    tokens_revoked, grants_revoked = revoke_oauth_tokens!
-
-    if tokens_revoked > 0 || grants_revoked > 0
-      Rails.logger.info(
-        "[AUTH] Revoked #{tokens_revoked} access token(s) and #{grants_revoked} authorization grant(s) " \
-        "after password change for user_id=#{id}"
-      )
-    end
   end
 
   def password_fingerprint
@@ -708,59 +577,6 @@ class User < ApplicationRecord
     AccountOrder.find(default_account_order) || AccountOrder.default
   end
 
-  # Answers to onboarding's Tools/AI step: where the user is coming from and
-  # how they want AI. They don't import anything or configure a provider.
-  ONBOARDING_TOOLS = %w[
-    actual_budget banktivity copilot_money firefly_iii gnucash lunch_money maybe
-    monarch_money money_manager_ex moneywiz pocketsmith quicken_classic quicken_simplifi ynab other
-  ].freeze
-  ONBOARDING_NO_TOOLS = "nothing_yet".freeze
-  ONBOARDING_AI_MODES = %w[none builtin external].freeze
-  ONBOARDING_OTHER_TOOL_MAX_LENGTH = 80
-
-  def onboarding_tools
-    tools = preferences&.dig("onboarding_tools")
-    tools.is_a?(Array) ? tools : []
-  end
-
-  def onboarding_other_tool
-    preferences&.dig("onboarding_other_tool").presence
-  end
-
-  # The saved answer, unless the AI switch has changed since: then the switch wins, so
-  # resubmitting the step without touching it never turns AI (or household consent) on or off.
-  def onboarding_ai_mode
-    mode = preferences&.dig("onboarding_ai_mode")
-    current = ai_enabled ? "builtin" : "none"
-    return current unless ONBOARDING_AI_MODES.include?(mode)
-
-    (mode != "none") == ai_enabled ? mode : current
-  end
-
-  # "Nothing yet" excludes every other tool and unknown values are dropped.
-  # Built-in and external AI enable this user's AI features; only no AI turns them off.
-  # The household's assistant settings still select the conversation backend.
-  # For an admin that switch is also the household's AI consent (Family#ai_consented?).
-  # Guests always have AI on, so they aren't asked.
-  # rendered_ai_mode is the choice the page showed: when the user left it as it was,
-  # the AI switch stays as it is now, even if it changed after the page rendered.
-  def save_onboarding_tools_and_ai(tools:, other_tool:, ai_mode:, rendered_ai_mode: nil)
-    chosen = Array(tools).map(&:to_s)
-    chosen = chosen.include?(ONBOARDING_NO_TOOLS) ? [ ONBOARDING_NO_TOOLS ] : chosen & ONBOARDING_TOOLS
-    other = other_tool.to_s.strip.first(ONBOARDING_OTHER_TOOL_MAX_LENGTH).presence if chosen.include?("other")
-    mode = ONBOARDING_AI_MODES.include?(ai_mode.to_s) ? ai_mode.to_s : "none"
-
-    transaction do
-      with_locked_preferences do |prefs|
-        prefs["onboarding_tools"] = chosen
-        prefs["onboarding_ai_mode"] = mode unless guest?
-        other ? prefs["onboarding_other_tool"] = other : prefs.delete("onboarding_other_tool")
-      end
-      attributes = { set_onboarding_goals_at: Time.current, onboarded_at: Time.current }
-      attributes[:ai_enabled] = mode != "none" unless guest? || mode == rendered_ai_mode.to_s
-      update!(attributes)
-    end
-  end
 
   # Whether the activity feed of a linked account always lists the balance
   # updates its syncs leave behind (see Account#hides_balance_updates_by_default?).
@@ -774,17 +590,6 @@ class User < ApplicationRecord
   def update_show_balance_updates(value)
     shown = ActiveModel::Type::Boolean.new.cast(value) == true
     with_locked_preferences { |prefs| prefs["show_balance_updates"] = shown }
-  end
-
-  # The stored hash Portfolio::AllocationTargets reads, or nil when none is set.
-  def portfolio_allocation_targets
-    stored = preferences&.dig("portfolio_allocation_targets")
-    stored.is_a?(Hash) ? stored : nil
-  end
-
-  # Called by Portfolio::AllocationTargets#save_for once the targets are valid.
-  def update_portfolio_allocation_targets(targets)
-    with_locked_preferences { |prefs| prefs["portfolio_allocation_targets"] = targets }
   end
 
   MANUAL_ACCOUNT_ORDER_LIMIT = 500
@@ -834,47 +639,6 @@ class User < ApplicationRecord
     account
   end
 
-  # Release highlight ("What's new" popup) tracking. Account-level so every
-  # device the user signs in from stays in sync.
-  def last_seen_release_tag
-    preferences&.[]("last_seen_release_tag")
-  end
-
-  def release_seen?(tag)
-    tag == last_seen_release_tag || Array(preferences&.[]("seen_release_tags")).include?(tag)
-  end
-
-  def mark_release_seen!(tag)
-    parsed_release_tag_version!(tag)
-
-    with_lock do
-      # Acknowledgement is about identity, not version precedence: hotfix tags
-      # sort before their base release, and users can switch release channels.
-      # Merge after reloading under the lock so stale tabs cannot lose tags.
-      seen_tags = Array(preferences&.[]("seen_release_tags"))
-      legacy_tag = last_seen_release_tag
-      seen_tags += [ legacy_tag ] if parsed_release_tag_version(legacy_tag)
-      seen_tags = (seen_tags + [ tag ]).uniq
-
-      update!(preferences: (preferences || {}).merge(
-        "seen_release_tags" => seen_tags,
-        "last_seen_release_tag" => tag
-      ))
-    end
-  end
-
-  def parsed_release_tag_version!(tag)
-    raise ArgumentError, "invalid release tag" unless tag.to_s.match?(/\Av\d+\.\d+\.\d+(?:[-+.][0-9A-Za-z.-]+)?\z/)
-
-    Calver.from_release_tag(tag).version
-  end
-
-  def parsed_release_tag_version(tag)
-    parsed_release_tag_version!(tag)
-  rescue ArgumentError
-    nil
-  end
-
   # Dashboard preferences management
   def dashboard_section_collapsed?(section_key)
     preferences&.dig("collapsed_sections", section_key) == true
@@ -903,14 +667,6 @@ class User < ApplicationRecord
     preferences&.dig("dashboard_section_layout", section_key, "height")
   end
 
-  CASHFLOW_SANKEY_GROUPINGS = IncomeStatement::CashFlowGraph::GROUPINGS.keys.freeze
-
-  # Preview cash-flow Sankey: flows by category (default) or through each account.
-  def cashflow_sankey_group_by
-    group_by = preferences&.dig("cashflow_sankey_group_by")
-    CASHFLOW_SANKEY_GROUPINGS.include?(group_by) ? group_by : "category"
-  end
-
   # Per-widget column-span override ("single" | "full"); nil = use default.
   def dashboard_section_width(section_key)
     preferences&.dig("dashboard_section_layout", section_key, "col_span")
@@ -937,106 +693,8 @@ class User < ApplicationRecord
     end
   end
 
-  # Section preferences for the pages built on the Reports section
-  # framework (Reports, the portfolio hub). Each page is a namespace; its
-  # order lives under "<namespace>_section_order" and its collapsed set under
-  # "<namespace>_collapsed_sections", so two pages never read or write each
-  # other's keys. Reports' original keys are the "reports" namespace, so
-  # nothing already stored changes meaning. Each namespace maps to its
-  # default order; the portfolio's is read from its registry so the two
-  # lists cannot drift.
-  SECTION_DEFAULT_ORDERS = {
-    "reports" => %w[trends_insights transactions_breakdown].freeze,
-    "portfolio" => Portfolio::SectionRegistry::KEYS
-  }.freeze
-
-  def section_order(namespace)
-    prefix = section_namespace!(namespace)
-    stored = preferences&.[]("#{prefix}_section_order")
-    stored.is_a?(Array) ? stored.map(&:to_s).uniq : SECTION_DEFAULT_ORDERS.fetch(prefix).dup
-  end
-
-  def section_collapsed?(namespace, section_key)
-    prefix = section_namespace!(namespace)
-    collapsed = preferences&.[]("#{prefix}_collapsed_sections")
-    collapsed.is_a?(Hash) && collapsed[section_key] == true
-  end
-
-  # `order` replaces the namespace's order; `collapsed` merges into the
-  # namespace's collapsed set (one key per toggle, so quick successive
-  # toggles keep each other's state). The namespace decides which keys are
-  # written: a caller cannot reach another page's keys through this method.
-  # Only an array of keys (deduplicated) and a hash of key => flag are stored;
-  # any other shape is dropped, since the readers index into them.
-  def update_section_preferences(namespace, order: nil, collapsed: nil)
-    prefix = section_namespace!(namespace)
-    prefs = {}
-    prefs["#{prefix}_section_order"] = order.map(&:to_s).uniq if order.is_a?(Array)
-    collapsed = collapsed.to_unsafe_h if collapsed.respond_to?(:to_unsafe_h)
-    if collapsed.is_a?(Hash)
-      prefs["#{prefix}_collapsed_sections"] = collapsed.to_h { |key, flag| [ key.to_s, ActiveModel::Type::Boolean.new.cast(flag) == true ] }
-    end
-    return true if prefs.empty?
-
-    with_locked_preferences do |updated_prefs|
-      prefs.each do |key, value|
-        if value.is_a?(Hash)
-          stored = updated_prefs[key]
-          updated_prefs[key] = (stored.is_a?(Hash) ? stored : {}).merge(value)
-        else
-          updated_prefs[key] = value
-        end
-      end
-    end
-  end
-
-  # The portfolio X-ray's settings, as Portfolio::XRay::Settings stores them.
-  def portfolio_x_ray_preferences
-    stored = preferences&.[]("portfolio_x_ray")
-    stored.is_a?(Hash) ? stored : {}
-  end
-
-  # Yields the stored settings, re-read under the row lock, and saves what
-  # the block returns, so a save from a stale user keeps another's change.
-  def update_portfolio_x_ray_preferences
-    with_locked_preferences do |prefs|
-      stored = prefs["portfolio_x_ray"]
-      prefs["portfolio_x_ray"] = yield(stored.is_a?(Hash) ? stored : {})
-    end
-  end
-
   TRANSACTIONS_PER_PAGE_OPTIONS = [ 10, 20, 30, 50, 100 ].freeze
 
-  # Reports preferences management
-  def reports_section_collapsed?(section_key)
-    section_collapsed?("reports", section_key)
-  end
-
-  def reports_section_order
-    section_order("reports")
-  end
-
-  REPORTS_BIGGEST_EXPENSES_LIMITS = [ 5, 10, 25 ].freeze
-  DEFAULT_REPORTS_BIGGEST_EXPENSES_LIMIT = 10
-
-  def reports_biggest_expenses_limit
-    stored = preferences&.[]("reports_biggest_expenses_limit")
-    REPORTS_BIGGEST_EXPENSES_LIMITS.include?(stored) ? stored : DEFAULT_REPORTS_BIGGEST_EXPENSES_LIMIT
-  end
-
-  def update_reports_preferences(prefs)
-    return false unless update_section_preferences(
-      "reports",
-      order: prefs["reports_section_order"],
-      collapsed: prefs["reports_collapsed_sections"]
-    )
-
-    # A limit outside the offered choices is dropped, like any other bad value.
-    limit = Integer(prefs["reports_biggest_expenses_limit"].to_s, exception: false)
-    return true unless REPORTS_BIGGEST_EXPENSES_LIMITS.include?(limit)
-
-    with_locked_preferences { |updated_prefs| updated_prefs["reports_biggest_expenses_limit"] = limit }
-  end
 
   # Transactions preferences management
   def show_split_grouped?
@@ -1094,19 +752,8 @@ class User < ApplicationRecord
     preferences&.dig("disable_modal_click_outside") == true
   end
 
-  def push_budget_warnings_enabled?
-    preferences&.dig("push_budget_warnings_enabled") == true
-  end
-
   def preview_features_enabled?
     preferences&.dig("preview_features_enabled") == true
-  end
-
-  # The experimental Sankey comparison chart (and its feedback prompt) is
-  # opt-in on top of preview features, so a user can keep preview features
-  # enabled without a second chart rendering underneath the cash flow widget.
-  def cashflow_preview_enabled?
-    preferences&.dig("cashflow_preview_enabled") == true
   end
 
   def net_cash_account_ids
@@ -1114,43 +761,6 @@ class User < ApplicationRecord
   end
 
   private
-    def apply_ui_layout_defaults
-      self.ui_layout = (ui_layout.presence || self.class.default_ui_layout)
-    end
-
-    def apply_role_based_ui_defaults
-      if ui_layout_intro?
-        if guest?
-          self.show_sidebar = false
-          self.show_ai_sidebar = false
-          self.ai_enabled = true
-        else
-          self.ui_layout = "dashboard"
-        end
-      elsif guest?
-        self.ui_layout = "intro"
-        self.show_sidebar = false
-        self.show_ai_sidebar = false
-        self.ai_enabled = true
-      end
-
-      if leaving_guest_role?
-        self.show_sidebar = true unless show_sidebar
-        self.show_ai_sidebar = true unless show_ai_sidebar
-      end
-
-      if new_record? && member? && !ai_available?
-        self.show_ai_sidebar = false
-      end
-    end
-
-    def leaving_guest_role?
-      return false unless will_save_change_to_role?
-
-      previous_role, new_role = role_change_to_be_saved
-      previous_role == "guest" && new_role != "guest"
-    end
-
     def skip_password_validation?
       skip_password_validation == true
     end
@@ -1193,15 +803,9 @@ class User < ApplicationRecord
     end
 
     def default_dashboard_section_order
-      %w[insights_feed cashflow_sankey outflows_donut net_worth_chart balance_sheet]
+      %w[cashflow_sankey outflows_donut net_worth_chart balance_sheet]
     end
 
-    def section_namespace!(namespace)
-      namespace = namespace.to_s
-      raise ArgumentError, "unknown section namespace #{namespace.inspect}" unless SECTION_DEFAULT_ORDERS.key?(namespace)
-
-      namespace
-    end
     def ensure_valid_profile_image
       return unless profile_image.attached?
 

@@ -27,9 +27,9 @@ class Holding::MaterializerTest < ActiveSupport::TestCase
       entryable: Valuation.new(kind: "opening_anchor")
     )
 
-    coinstats_item = @family.coinstats_items.create!(name: "CoinStats", api_key: "test-key")
-    coinstats_account = coinstats_item.coinstats_accounts.create!(name: "Provider", currency: "USD")
-    account_provider = AccountProvider.create!(account: @account, provider: coinstats_account)
+    bank_item = create_enable_banking_item(family: @family)
+    bank_account = create_enable_banking_account(item: bank_item, name: "Provider", currency: "USD")
+    account_provider = AccountProvider.create!(account: @account, provider: bank_account)
 
     # The provider's last snapshot, before the split: 10 shares at $100 each.
     @account.holdings.create!(
@@ -208,12 +208,12 @@ class Holding::MaterializerTest < ActiveSupport::TestCase
   end
 
   test "preserves calculated history for provider-sourced holdings on reverse materialization" do
-    coinstats_item = @family.coinstats_items.create!(name: "CoinStats", api_key: "test-key")
-    coinstats_account = coinstats_item.coinstats_accounts.create!(
+    bank_item = create_enable_banking_item(family: @family)
+    bank_account = create_enable_banking_account(item: bank_item,
       name: "Brokerage",
       currency: "USD"
     )
-    account_provider = AccountProvider.create!(account: @account, provider: coinstats_account)
+    account_provider = AccountProvider.create!(account: @account, provider: bank_account)
 
     Holding.create!(
       account: @account,
@@ -240,12 +240,12 @@ class Holding::MaterializerTest < ActiveSupport::TestCase
   test "cleans up calculated current-day holdings when a provider snapshot exists in another currency" do
     ExchangeRate.create!(from_currency: "EUR", to_currency: "USD", date: Date.current, rate: 1.2)
 
-    coinstats_item = @family.coinstats_items.create!(name: "CoinStats", api_key: "test-key")
-    coinstats_account = coinstats_item.coinstats_accounts.create!(
+    bank_item = create_enable_banking_item(family: @family)
+    bank_account = create_enable_banking_account(item: bank_item,
       name: "Brokerage",
       currency: "USD"
     )
-    account_provider = AccountProvider.create!(account: @account, provider: coinstats_account)
+    account_provider = AccountProvider.create!(account: @account, provider: bank_account)
 
     Holding.create!(
       account: @account,
@@ -272,12 +272,12 @@ class Holding::MaterializerTest < ActiveSupport::TestCase
       ExchangeRate.create!(from_currency: "EUR", to_currency: "USD", date: date, rate: 1.2)
     end
 
-    coinstats_item = @family.coinstats_items.create!(name: "CoinStats", api_key: "test-key")
-    coinstats_account = coinstats_item.coinstats_accounts.create!(
+    bank_item = create_enable_banking_item(family: @family)
+    bank_account = create_enable_banking_account(item: bank_item,
       name: "Brokerage",
       currency: "USD"
     )
-    account_provider = AccountProvider.create!(account: @account, provider: coinstats_account)
+    account_provider = AccountProvider.create!(account: @account, provider: bank_account)
 
     [ Date.yesterday, Date.current ].each do |date|
       Holding.create!(
@@ -305,12 +305,12 @@ class Holding::MaterializerTest < ActiveSupport::TestCase
       ExchangeRate.create!(from_currency: "EUR", to_currency: "USD", date: date, rate: 1.2)
     end
 
-    coinstats_item = @family.coinstats_items.create!(name: "CoinStats", api_key: "test-key")
-    coinstats_account = coinstats_item.coinstats_accounts.create!(
+    bank_item = create_enable_banking_item(family: @family)
+    bank_account = create_enable_banking_account(item: bank_item,
       name: "Brokerage",
       currency: "USD"
     )
-    account_provider = AccountProvider.create!(account: @account, provider: coinstats_account)
+    account_provider = AccountProvider.create!(account: @account, provider: bank_account)
 
     provider_rows = { @aapl => [ Date.yesterday, Date.current ], @msft => [ Date.current ] }
     provider_rows.each do |security, dates|
@@ -346,9 +346,9 @@ class Holding::MaterializerTest < ActiveSupport::TestCase
   end
 
   test "carries forward provider cost_basis to calculated rows past the provider snapshot date" do
-    coinstats_item = @family.coinstats_items.create!(name: "CoinStats", api_key: "test-key")
-    coinstats_account = coinstats_item.coinstats_accounts.create!(name: "Brokerage", currency: "USD")
-    account_provider = AccountProvider.create!(account: @account, provider: coinstats_account)
+    bank_item = create_enable_banking_item(family: @family)
+    bank_account = create_enable_banking_account(item: bank_item, name: "Brokerage", currency: "USD")
+    account_provider = AccountProvider.create!(account: @account, provider: bank_account)
 
     # Provider snapshot two days ago with known cost basis, but no trades.
     # This mirrors IBKR Flex where the export ends on Friday but today is Sunday.
@@ -376,9 +376,9 @@ class Holding::MaterializerTest < ActiveSupport::TestCase
   end
 
   test "does not overwrite an existing calculated cost_basis with provider carry-forward" do
-    coinstats_item = @family.coinstats_items.create!(name: "CoinStats", api_key: "test-key")
-    coinstats_account = coinstats_item.coinstats_accounts.create!(name: "Brokerage", currency: "USD")
-    account_provider = AccountProvider.create!(account: @account, provider: coinstats_account)
+    bank_item = create_enable_banking_item(family: @family)
+    bank_account = create_enable_banking_account(item: bank_item, name: "Brokerage", currency: "USD")
+    account_provider = AccountProvider.create!(account: @account, provider: bank_account)
 
     Holding.create!(
       account: @account,
@@ -415,9 +415,9 @@ class Holding::MaterializerTest < ActiveSupport::TestCase
   end
 
   test "refreshes stale provider carry-forward when a newer provider snapshot arrives" do
-    coinstats_item = @family.coinstats_items.create!(name: "CoinStats", api_key: "test-key")
-    coinstats_account = coinstats_item.coinstats_accounts.create!(name: "Brokerage", currency: "USD")
-    account_provider = AccountProvider.create!(account: @account, provider: coinstats_account)
+    bank_item = create_enable_banking_item(family: @family)
+    bank_account = create_enable_banking_account(item: bank_item, name: "Brokerage", currency: "USD")
+    account_provider = AccountProvider.create!(account: @account, provider: bank_account)
 
     # With no entries, start_date = yesterday, so materializer only descends to
     # yesterday. Use an older date so the second snapshot doesn't land on a date
@@ -465,9 +465,9 @@ class Holding::MaterializerTest < ActiveSupport::TestCase
   end
 
   test "does not overwrite a zero-valued manual cost_basis with provider carry-forward" do
-    coinstats_item = @family.coinstats_items.create!(name: "CoinStats", api_key: "test-key")
-    coinstats_account = coinstats_item.coinstats_accounts.create!(name: "Brokerage", currency: "USD")
-    account_provider = AccountProvider.create!(account: @account, provider: coinstats_account)
+    bank_item = create_enable_banking_item(family: @family)
+    bank_account = create_enable_banking_account(item: bank_item, name: "Brokerage", currency: "USD")
+    account_provider = AccountProvider.create!(account: @account, provider: bank_account)
 
     Holding.create!(
       account: @account, security: @aapl,
@@ -497,9 +497,9 @@ class Holding::MaterializerTest < ActiveSupport::TestCase
     snap_date = 2.days.ago.to_date
     ExchangeRate.create!(from_currency: "EUR", to_currency: "USD", date: snap_date, rate: 1.2)
 
-    coinstats_item = @family.coinstats_items.create!(name: "CoinStats", api_key: "test-key")
-    coinstats_account = coinstats_item.coinstats_accounts.create!(name: "Brokerage", currency: "EUR")
-    account_provider = AccountProvider.create!(account: @account, provider: coinstats_account)
+    bank_item = create_enable_banking_item(family: @family)
+    bank_account = create_enable_banking_account(item: bank_item, name: "Brokerage", currency: "EUR")
+    account_provider = AccountProvider.create!(account: @account, provider: bank_account)
 
     Holding.create!(
       account: @account, security: @aapl,
@@ -521,9 +521,9 @@ class Holding::MaterializerTest < ActiveSupport::TestCase
     snap_date = 2.days.ago.to_date
     # No ExchangeRate created — EUR→USD conversion will raise Money::ConversionError
 
-    coinstats_item = @family.coinstats_items.create!(name: "CoinStats", api_key: "test-key")
-    coinstats_account = coinstats_item.coinstats_accounts.create!(name: "Brokerage", currency: "EUR")
-    account_provider = AccountProvider.create!(account: @account, provider: coinstats_account)
+    bank_item = create_enable_banking_item(family: @family)
+    bank_account = create_enable_banking_account(item: bank_item, name: "Brokerage", currency: "EUR")
+    account_provider = AccountProvider.create!(account: @account, provider: bank_account)
 
     Holding.create!(
       account: @account, security: @aapl,
@@ -545,12 +545,12 @@ class Holding::MaterializerTest < ActiveSupport::TestCase
   test "preserves same-day non-provider holdings for securities absent from the provider snapshot" do
     ExchangeRate.create!(from_currency: "EUR", to_currency: "USD", date: Date.current, rate: 1.2)
 
-    coinstats_item = @family.coinstats_items.create!(name: "CoinStats", api_key: "test-key")
-    coinstats_account = coinstats_item.coinstats_accounts.create!(
+    bank_item = create_enable_banking_item(family: @family)
+    bank_account = create_enable_banking_account(item: bank_item,
       name: "Brokerage",
       currency: "USD"
     )
-    account_provider = AccountProvider.create!(account: @account, provider: coinstats_account)
+    account_provider = AccountProvider.create!(account: @account, provider: bank_account)
 
     Holding.create!(
       account: @account,
@@ -1066,9 +1066,9 @@ class Holding::MaterializerTest < ActiveSupport::TestCase
       name: "Opening", date: 4.days.ago.to_date, amount: 20000, currency: "USD",
       entryable: Valuation.new(kind: "opening_anchor")
     )
-    coinstats_item = @family.coinstats_items.create!(name: "CoinStats", api_key: "test-key")
-    coinstats_account = coinstats_item.coinstats_accounts.create!(name: "Provider", currency: "USD")
-    account_provider = AccountProvider.create!(account: @account, provider: coinstats_account)
+    bank_item = create_enable_banking_item(family: @family)
+    bank_account = create_enable_banking_account(item: bank_item, name: "Provider", currency: "USD")
+    account_provider = AccountProvider.create!(account: @account, provider: bank_account)
     @account.holdings.create!(
       security: security, date: 3.days.ago.to_date, qty: 10, price: 200, amount: 2000,
       currency: "USD", cost_basis: 100, cost_basis_source: "provider", account_provider: account_provider

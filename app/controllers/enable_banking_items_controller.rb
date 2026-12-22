@@ -321,9 +321,7 @@ class EnableBankingItemsController < ApplicationController
     account_type_keys = {
       "depository" => "Depository",
       "credit_card" => "CreditCard",
-      "investment" => "Investment",
-      "loan" => "Loan",
-      "other_asset" => "OtherAsset"
+      "loan" => "Loan"
     }
 
     @account_type_options = [ [ t(".account_types.skip"), "skip" ] ] +
@@ -339,18 +337,9 @@ class EnableBankingItemsController < ApplicationController
         options: [],
         message: t(".subtype_messages.credit_card")
       },
-      "Investment" => {
-        label: t(".subtype_labels.investment"),
-        options: Investment.subtype_options_for_select
-      },
       "Loan" => {
         label: t(".subtype_labels.loan"),
         options: Loan.subtype_options_for_select
-      },
-      "OtherAsset" => {
-        label: nil,
-        options: [],
-        message: t(".subtype_messages.other_asset")
       }
     }
 
@@ -439,8 +428,8 @@ class EnableBankingItemsController < ApplicationController
     @account = Current.family.accounts.find(params[:account_id])
     enable_banking_account = EnableBankingAccount.find(params[:enable_banking_account_id])
 
-    # Guard: only manual accounts can be linked (no existing provider links or legacy IDs)
-    if @account.account_providers.any? || @account.plaid_account_id.present? || @account.simplefin_account_id.present?
+    # Guard: only manual accounts can be linked (no existing provider link)
+    if @account.linked?
       flash[:alert] = t("enable_banking_items.link_existing_account.errors.only_manual")
       if turbo_frame_request?
         return render turbo_stream: Array(flash_notification_stream_items)

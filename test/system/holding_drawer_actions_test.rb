@@ -31,7 +31,7 @@ class HoldingDrawerActionsTest < ApplicationSystemTestCase
   end
 
   test "resetting a remapped security asks first and keeps the mapping when cancelled" do
-    @holding.account.update!(plaid_account: plaid_accounts(:one))
+    @holding.account.account_providers.create!(provider: create_enable_banking_account(item: enable_banking_items(:one)))
     @holding.update!(security: securities(:msft), provider_security: securities(:aapl), security_locked: true)
 
     visit holding_path(@holding)

@@ -18,10 +18,6 @@ class Settings::HostingsControllerTest < ActionDispatch::IntegrationTest
 
     @provider.stubs(:health_status).returns(:healthy)
     Provider::Registry.stubs(:get_provider).with(:yahoo_finance).returns(@provider)
-    Provider::Registry.stubs(:get_provider).with(:rentcast).returns(nil)
-    Provider::Registry.stubs(:get_provider).with(:realie).returns(nil)
-    Provider::Registry.stubs(:get_provider).with(:chimnie).returns(nil)
-    Provider::Registry.stubs(:get_provider).with(:terrascoutx).returns(nil)
     @provider.stubs(:usage).returns(provider_success_response(
       OpenStruct.new(
         used: 10,
@@ -36,8 +32,8 @@ class Settings::HostingsControllerTest < ActionDispatch::IntegrationTest
     @categorization_env&.each { |name, value| ENV[name] = value if value }
     # These tests persist global Setting.* values; reset them so state can't
     # leak into later (order-dependent) tests.
-    %i[anthropic_access_token anthropic_base_url anthropic_model jev_api_key jev_endpoint jev_model categorization_provider llm_provider twelve_data_api_key openai_access_token openai_request_timeout ai_response_timeout ai_health_probe_timeout external_assistant_url external_assistant_token external_assistant_model external_assistant_agent_id rentcast_api_key realie_api_key chimnie_api_key terrascoutx_api_key demo_family_refresh_enabled demo_family_refresh_family_id
-       web_push_vapid_public_key web_push_vapid_private_key web_push_vapid_subject market_data_sync_enabled market_data_sync_time market_data_sync_timezone page_cache_days page_cache_max_mb page_cache_cooldown_minutes plaid_transactions_refresh_mode].each do |key|
+    %i[anthropic_access_token anthropic_base_url anthropic_model jev_api_key jev_endpoint jev_model categorization_provider llm_provider twelve_data_api_key openai_access_token openai_request_timeout
+       market_data_sync_enabled market_data_sync_time market_data_sync_timezone page_cache_days page_cache_max_mb page_cache_cooldown_minutes].each do |key|
       Setting.public_send("#{key}=", nil)
     end
   end
@@ -72,31 +68,6 @@ class Settings::HostingsControllerTest < ActionDispatch::IntegrationTest
     end
   end
 
-  test "a family admin can still change their own family's assistant type" do
-    with_self_hosting do
-      sign_in users(:empty)
-
-      patch settings_hosting_url, params: { family: { assistant_type: "external" } }
-
-      assert_redirected_to settings_hosting_url
-      assert_equal "external", users(:empty).family.reload.assistant_type
-    end
-  end
-
-  test "a family admin cannot disconnect the instance's external assistant" do
-    Setting.external_assistant_url = "https://agent.example/v1"
-
-    with_self_hosting do
-      sign_in users(:empty)
-
-      delete disconnect_external_assistant_settings_hosting_url
-
-      assert_redirected_to settings_hosting_url
-      assert_equal I18n.t("settings.hostings.not_authorized"), flash[:alert]
-      assert_equal "https://agent.example/v1", Setting.external_assistant_url
-    end
-  end
-
   test "a family admin sees why instance-wide settings are not offered" do
     with_self_hosting do
       sign_in users(:empty)
@@ -122,37 +93,6 @@ class Settings::HostingsControllerTest < ActionDispatch::IntegrationTest
 
       get settings_hosting_url
       refute_includes response.body, I18n.t("settings.hostings.show.instance_settings_restricted")
-    end
-  end
-
-  test "demo households preserve the real admin's provider controls but cannot use them" do
-    with_self_hosting do
-      real_admin = users(:empty)
-      Family.where.not(id: real_admin.family_id).each do |demo_family|
-        demo_family.start_subscription!(Subscription::DEMO_STRIPE_ID)
-      end
-      users(:family_admin).update!(role: :admin)
-      sign_in real_admin
-
-      get settings_hosting_url
-      assert_response :success
-      assert_select "input[name='setting[securities_providers][]']"
-      refute_includes response.body, I18n.t("settings.hostings.show.instance_settings_restricted")
-
-      patch settings_hosting_url, params: { setting: { twelve_data_api_key: "real-owner-key" } }
-      assert_redirected_to settings_hosting_url
-      assert_equal "real-owner-key", Setting.twelve_data_api_key
-
-      sign_in users(:family_admin)
-      get settings_hosting_url
-      assert_response :success
-      assert_select "input[name='setting[securities_providers][]']", count: 0
-      assert_includes response.body, I18n.t("settings.hostings.show.instance_settings_restricted")
-
-      patch settings_hosting_url, params: { setting: { twelve_data_api_key: "demo-key" } }
-      assert_redirected_to settings_hosting_url
-      assert_equal I18n.t("settings.hostings.not_authorized"), flash[:alert]
-      assert_equal "real-owner-key", Setting.twelve_data_api_key
     end
   end
 
@@ -274,115 +214,6 @@ class Settings::HostingsControllerTest < ActionDispatch::IntegrationTest
     end
   end
 
-  test "only a super admin can opt in and the selected family must own the demo email" do
-    # The configured demo email is already used by the new_email fixture.
-    demo_email = "disposable-demo@example.com"
-    Rails.application.stubs(:config_for).with(:demo).returns({ email: demo_email })
-
-    with_self_hosting do
-      patch settings_hosting_url, params: { setting: { demo_family_refresh_enabled: "1" } }
-      assert_not Setting.demo_family_refresh_enabled
-
-      sign_in users(:sure_support_staff)
-      patch settings_hosting_url, params: { setting: { demo_family_refresh_enabled: "1" } }
-      assert_response :unprocessable_entity
-      assert_not Setting.demo_family_refresh_enabled
-
-      family = families(:dylan_family)
-      patch settings_hosting_url, params: { setting: { demo_family_refresh_family_id: family.id } }
-      assert_response :unprocessable_entity
-
-      demo_family = Family.create!(name: "Disposable Demo")
-      demo_family.users.create!(first_name: "Demo", last_name: "Owner", email: demo_email, password: "Password123!", role: :admin)
-      patch settings_hosting_url, params: { setting: { demo_family_refresh_family_id: demo_family.id } }
-      assert_redirected_to settings_hosting_path
-      patch settings_hosting_url, params: { setting: { demo_family_refresh_enabled: "1" } }
-      assert Setting.demo_family_refresh_enabled
-    end
-  end
-
-  test "demo family selection excludes non-admin email owners and cannot be cleared while enabled" do
-    demo_email = "demo-selection@example.com"
-    Rails.application.stubs(:config_for).with(:demo).returns({ email: demo_email })
-    demo_family = Family.create!(name: "Demo Selection")
-    demo_user = demo_family.users.create!(first_name: "Demo", last_name: "Member", email: demo_email, password: "Password123!", role: :member)
-    sign_in users(:sure_support_staff)
-
-    with_self_hosting do
-      get settings_hosting_url
-      assert_response :success
-      assert_select "option[value='#{demo_family.id}']", count: 0
-
-      patch settings_hosting_url, params: { setting: { demo_family_refresh_family_id: demo_family.id } }
-      assert_response :unprocessable_entity
-      assert_nil Setting.demo_family_refresh_family_id
-
-      demo_user.update!(role: :super_admin)
-      get settings_hosting_url
-      assert_select "option[value='#{demo_family.id}']", count: 0
-      demo_user.update!(role: :admin)
-      other_admin = demo_family.users.create!(first_name: "Instance", last_name: "Admin", email: "instance-admin@example.com", password: "Password123!", role: :super_admin)
-      get settings_hosting_url
-      assert_select "option[value='#{demo_family.id}']", count: 0
-      other_admin.update!(role: :member)
-      get settings_hosting_url
-      assert_select "option[value='#{demo_family.id}']", count: 1
-      patch settings_hosting_url, params: { setting: { demo_family_refresh_family_id: demo_family.id } }
-      assert_redirected_to settings_hosting_path
-      patch settings_hosting_url, params: { setting: { demo_family_refresh_enabled: "1" } }
-      assert Setting.demo_family_refresh_enabled
-
-      patch settings_hosting_url, params: { setting: { demo_family_refresh_family_id: "" } }
-      assert_response :unprocessable_entity
-      assert_equal demo_family.id.to_s, Setting.demo_family_refresh_family_id
-      assert Setting.demo_family_refresh_enabled
-
-      patch settings_hosting_url, params: { setting: { demo_family_refresh_family_id: "", demo_family_refresh_enabled: "0" } }
-      assert_redirected_to settings_hosting_path
-      assert_nil Setting.demo_family_refresh_family_id
-      assert_not Setting.demo_family_refresh_enabled
-    end
-  end
-
-  test "an admin can put prompt work before background AI work, and back" do
-    @provider.stubs(:usage).returns(@usage_response)
-
-    with_self_hosting do
-      get settings_hosting_url
-      assert_select "input[type=checkbox][name='setting[ai_local_chat_first]']"
-
-      patch settings_hosting_url, params: { setting: { ai_local_chat_first: "1" } }
-      assert Setting.ai_local_chat_first
-
-      patch settings_hosting_url, params: { setting: { ai_local_chat_first: "0" } }
-      assert_not Setting.ai_local_chat_first
-    end
-  end
-
-  test "can update rentcast api key when self hosting is enabled" do
-    with_self_hosting do
-      patch settings_hosting_url, params: { setting: { rentcast_api_key: "rentcast-token" } }
-
-      assert_equal "rentcast-token", Setting.rentcast_api_key
-    end
-  end
-
-  test "can update realie api key when self hosting is enabled" do
-    with_self_hosting do
-      patch settings_hosting_url, params: { setting: { realie_api_key: "realie-token" } }
-
-      assert_equal "realie-token", Setting.realie_api_key
-    end
-  end
-
-  test "can update chimnie api key when self hosting is enabled" do
-    with_self_hosting do
-      patch settings_hosting_url, params: { setting: { chimnie_api_key: "chimnie-token" } }
-
-      assert_equal "chimnie-token", Setting.chimnie_api_key
-    end
-  end
-
   test "clear cache texts promise reloaded market data only when a provider is configured" do
     with_self_hosting do
       ExchangeRate.stubs(:provider).returns(@provider)
@@ -467,11 +298,81 @@ class Settings::HostingsControllerTest < ActionDispatch::IntegrationTest
     Setting.exchange_rate_provider = nil
   end
 
-  test "can update terrascoutx api key when self hosting is enabled" do
+  test "a pasted pair whose keys do not match is rejected" do
     with_self_hosting do
-      patch settings_hosting_url, params: { setting: { terrascoutx_api_key: "terrascoutx-token" } }
+      key_a = WebPush.generate_key
+      key_b = WebPush.generate_key
 
-      assert_equal "terrascoutx-token", Setting.terrascoutx_api_key
+      patch settings_hosting_url, params: { setting: {
+        web_push_vapid_public_key: key_a.public_key,
+        web_push_vapid_private_key: key_b.private_key
+      } }
+
+      assert_response :unprocessable_entity
+      assert_nil Setting.web_push_vapid_public_key
+      assert_nil Setting.web_push_vapid_private_key
+    end
+  end
+
+  test "a mismatched replacement key remains in the form until the matching key is submitted" do
+    with_self_hosting do
+      old_pair = WebPush.generate_key
+      new_pair = WebPush.generate_key
+      Setting.web_push_vapid_public_key = old_pair.public_key
+      Setting.web_push_vapid_private_key = old_pair.private_key
+
+      patch settings_hosting_url, params: { setting: {
+        web_push_vapid_public_key: new_pair.public_key,
+        web_push_vapid_public_key_rendered: old_pair.public_key,
+        web_push_vapid_private_key: "********",
+        web_push_vapid_private_key_rendered: "********"
+      } }
+
+      assert_response :unprocessable_entity
+      assert_equal old_pair.public_key, Setting.web_push_vapid_public_key
+      assert_equal old_pair.private_key, Setting.web_push_vapid_private_key
+      assert_select "input[name='setting[web_push_vapid_public_key]'][value='#{new_pair.public_key}']"
+      assert_select "input[name='setting[web_push_vapid_private_key]'][value='********']"
+
+      patch settings_hosting_url, params: { setting: {
+        web_push_vapid_public_key: new_pair.public_key,
+        web_push_vapid_public_key_rendered: old_pair.public_key,
+        web_push_vapid_private_key: new_pair.private_key,
+        web_push_vapid_private_key_rendered: "********"
+      } }
+
+      assert_response :redirect
+      assert_equal new_pair.public_key, Setting.web_push_vapid_public_key
+      assert_equal new_pair.private_key, Setting.web_push_vapid_private_key
+    end
+  end
+
+  test "a mismatched key submission preserves the contact URI for correction" do
+    with_self_hosting do
+      key_a = WebPush.generate_key
+      key_b = WebPush.generate_key
+
+      patch settings_hosting_url, params: { setting: {
+        web_push_vapid_public_key: key_a.public_key,
+        web_push_vapid_private_key: key_b.private_key,
+        web_push_vapid_subject: "mailto:ops@example.test"
+      } }
+
+      assert_response :unprocessable_entity
+      assert_select "input[name='setting[web_push_vapid_subject]'][value='mailto:ops@example.test']"
+      assert_nil Setting.web_push_vapid_subject
+    end
+  end
+
+  test "key updates and generation share a transaction-scoped lock" do
+    with_self_hosting do
+      lock_sql = "SELECT pg_advisory_xact_lock(hashtext('sure:web-push-vapid-settings'))"
+      Setting.connection.expects(:select_value).with(lock_sql).twice.returns(nil)
+
+      patch settings_hosting_url, params: { setting: { web_push_vapid_subject: "mailto:ops@example.test" } }
+      post generate_web_push_keys_settings_hosting_url
+
+      assert_response :redirect
     end
   end
 
@@ -549,505 +450,6 @@ class Settings::HostingsControllerTest < ActionDispatch::IntegrationTest
 
         assert_includes response.body, "Yahoo Finance is temporarily rate limiting requests."
         assert_not_includes response.body, "translation missing"
-      end
-    end
-  end
-
-  test "generates a browser push key pair that makes web push configured" do
-    with_self_hosting do
-      assert_not WebPush::Client.configured?
-
-      post generate_web_push_keys_settings_hosting_url
-
-      assert_redirected_to settings_hosting_url
-      assert Setting.web_push_vapid_public_key.present?
-      assert Setting.web_push_vapid_private_key.present?
-      assert Setting.web_push_vapid_subject.present?
-      assert WebPush::Client.configured?
-    end
-  end
-
-  test "generating push keys keeps an existing subject" do
-    with_self_hosting do
-      Setting.web_push_vapid_subject = "mailto:ops@example.test"
-
-      post generate_web_push_keys_settings_hosting_url
-
-      assert_equal "mailto:ops@example.test", Setting.web_push_vapid_subject
-    end
-  end
-
-  test "generating push keys is refused when environment variables hold the keys" do
-    with_self_hosting do
-      ClimateControl.modify(WEB_PUSH_VAPID_PUBLIC_KEY: "env-public") do
-        post generate_web_push_keys_settings_hosting_url
-
-        assert_redirected_to settings_hosting_url
-        assert_equal I18n.t("settings.hostings.generate_web_push_keys.env_configured"), flash[:alert]
-        assert_nil Setting.web_push_vapid_private_key
-      end
-    end
-  end
-
-  test "generating push keys requires self hosting" do
-    post generate_web_push_keys_settings_hosting_url
-    assert_response :forbidden
-    assert_nil Setting.web_push_vapid_public_key
-  end
-
-  test "can save pasted push keys and encrypts the private key" do
-    with_self_hosting do
-      key = WebPush.generate_key
-      patch settings_hosting_url, params: { setting: {
-        web_push_vapid_public_key: key.public_key,
-        web_push_vapid_private_key: key.private_key,
-        web_push_vapid_subject: "mailto:ops@example.test"
-      } }
-
-      assert_equal key.private_key, Setting.web_push_vapid_private_key
-      # .value strips the YAML encoding, so this fails unless the stored value
-      # is actual ciphertext rather than the plaintext key.
-      assert_not_equal key.private_key, Setting.find_by(var: "web_push_vapid_private_key").value
-      assert WebPush::Client.configured?
-
-      patch settings_hosting_url, params: { setting: { web_push_vapid_private_key: "********" } }
-      assert_equal key.private_key, Setting.web_push_vapid_private_key
-    end
-  end
-
-  test "generating push keys requires an instance settings manager" do
-    with_self_hosting do
-      User.any_instance.stubs(:manages_instance_settings?).returns(false)
-
-      post generate_web_push_keys_settings_hosting_url
-
-      assert_redirected_to settings_hosting_url
-      assert_equal I18n.t("settings.hostings.not_authorized"), flash[:alert]
-      assert_nil Setting.web_push_vapid_public_key
-      assert_nil Setting.web_push_vapid_private_key
-    end
-  end
-
-  test "a stale form does not overwrite a regenerated public key" do
-    with_self_hosting do
-      old_key = WebPush.generate_key
-      Setting.web_push_vapid_public_key = old_key.public_key
-      Setting.web_push_vapid_private_key = old_key.private_key
-
-      post generate_web_push_keys_settings_hosting_url
-      new_public = Setting.web_push_vapid_public_key
-      assert_not_equal old_key.public_key, new_public
-
-      patch settings_hosting_url, params: { setting: {
-        web_push_vapid_public_key: old_key.public_key,
-        web_push_vapid_public_key_rendered: old_key.public_key,
-        web_push_vapid_private_key: "********",
-        web_push_vapid_subject: "mailto:ops@example.test"
-      } }
-
-      assert_equal new_public, Setting.web_push_vapid_public_key
-      assert_equal "mailto:ops@example.test", Setting.web_push_vapid_subject
-    end
-  end
-
-  test "an edited public key is saved even when the rendered key is echoed" do
-    with_self_hosting do
-      key = WebPush.generate_key
-      patch settings_hosting_url, params: { setting: {
-        web_push_vapid_public_key: key.public_key,
-        web_push_vapid_public_key_rendered: ""
-      } }
-
-      assert_equal key.public_key, Setting.web_push_vapid_public_key
-    end
-  end
-
-  test "a stale blank private key does not clear a generated key" do
-    with_self_hosting do
-      post generate_web_push_keys_settings_hosting_url
-      generated = Setting.web_push_vapid_private_key
-      assert generated.present?
-
-      # A tab rendered before setup echoes the blank its private key field showed.
-      patch settings_hosting_url, params: { setting: {
-        web_push_vapid_private_key: "",
-        web_push_vapid_private_key_rendered: ""
-      } }
-
-      assert_equal generated, Setting.web_push_vapid_private_key
-    end
-  end
-
-  test "an admin can still clear a stored private key intentionally" do
-    with_self_hosting do
-      post generate_web_push_keys_settings_hosting_url
-      assert Setting.web_push_vapid_private_key.present?
-
-      # The field rendered the "********" placeholder; clearing it is an edit.
-      patch settings_hosting_url, params: { setting: {
-        web_push_vapid_private_key: "",
-        web_push_vapid_private_key_rendered: "********"
-      } }
-
-      assert_nil Setting.web_push_vapid_private_key
-    end
-  end
-
-  test "a pasted pair whose keys do not match is rejected" do
-    with_self_hosting do
-      key_a = WebPush.generate_key
-      key_b = WebPush.generate_key
-
-      patch settings_hosting_url, params: { setting: {
-        web_push_vapid_public_key: key_a.public_key,
-        web_push_vapid_private_key: key_b.private_key
-      } }
-
-      assert_response :unprocessable_entity
-      assert_nil Setting.web_push_vapid_public_key
-      assert_nil Setting.web_push_vapid_private_key
-    end
-  end
-
-  test "web push pair validation ignores a stale shared settings cache" do
-    with_self_hosting do
-      key_a = WebPush.generate_key
-      key_b = WebPush.generate_key
-      Setting.web_push_vapid_public_key = key_a.public_key
-      Setting.web_push_vapid_private_key = key_a.private_key
-      assert_equal key_a.public_key, Setting.web_push_vapid_public_key # Warm shared settings cache.
-
-      # Simulate another worker committing a new public key while this process
-      # still holds the old rails-settings-cached snapshot. update_columns
-      # bypasses the model's after_commit cache invalidation, while the stub
-      # represents this worker's stale cached getter.
-      Setting.unscoped.find_by!(var: "web_push_vapid_public_key")
-        .update_columns(value: key_b.public_key)
-      Setting.stubs(:web_push_vapid_public_key).returns(key_a.public_key)
-      assert_equal key_b.public_key, Setting.unscoped.find_by!(var: "web_push_vapid_public_key").value
-      assert_equal key_a.public_key, Setting.web_push_vapid_public_key
-
-      patch settings_hosting_url, params: { setting: {
-        web_push_vapid_private_key: key_a.private_key,
-        web_push_vapid_private_key_rendered: "********"
-      } }
-
-      assert_response :unprocessable_entity
-      assert_equal key_b.public_key, Setting.unscoped.find_by!(var: "web_push_vapid_public_key").value
-      private_value = Setting.unscoped.find_by!(var: "web_push_vapid_private_key").value
-      assert_equal key_a.private_key, Setting.send(:decrypt_setting, private_value)
-    end
-  end
-
-  test "a private key from a stale form cannot be paired with a key saved since" do
-    with_self_hosting do
-      key_a = WebPush.generate_key
-      # Admin A pastes a public key; each blur saves in its own request.
-      patch settings_hosting_url, params: { setting: {
-        web_push_vapid_public_key: key_a.public_key,
-        web_push_vapid_public_key_rendered: ""
-      } }
-      assert_equal key_a.public_key, Setting.web_push_vapid_public_key
-
-      # Another tab regenerates the pair before A's private key blur lands.
-      post generate_web_push_keys_settings_hosting_url
-      new_public = Setting.web_push_vapid_public_key
-      new_private = Setting.web_push_vapid_private_key
-      assert_not_equal key_a.public_key, new_public
-
-      # A's stale form submits its edited private key; its unchanged public
-      # key is skipped by the rendered-value guard, so only the pair check
-      # can stop the mismatch.
-      patch settings_hosting_url, params: { setting: {
-        web_push_vapid_public_key: key_a.public_key,
-        web_push_vapid_public_key_rendered: key_a.public_key,
-        web_push_vapid_private_key: key_a.private_key,
-        web_push_vapid_private_key_rendered: ""
-      } }
-
-      assert_response :unprocessable_entity
-      assert_equal new_public, Setting.web_push_vapid_public_key
-      assert_equal new_private, Setting.web_push_vapid_private_key
-    end
-  end
-
-  test "a malformed private key is rejected" do
-    with_self_hosting do
-      post generate_web_push_keys_settings_hosting_url
-      stored_private = Setting.web_push_vapid_private_key
-
-      patch settings_hosting_url, params: { setting: {
-        web_push_vapid_private_key: "not-a-real-key",
-        web_push_vapid_private_key_rendered: "********"
-      } }
-
-      assert_response :unprocessable_entity
-      assert_equal stored_private, Setting.web_push_vapid_private_key
-    end
-  end
-
-  test "a malformed private key is rejected when no public key is configured" do
-    with_self_hosting do
-      patch settings_hosting_url, params: { setting: { web_push_vapid_private_key: "not-a-real-key" } }
-
-      assert_response :unprocessable_entity
-      assert_nil Setting.web_push_vapid_public_key
-      assert_nil Setting.web_push_vapid_private_key
-      assert_select "input[name='setting[web_push_vapid_private_key]'][value='']"
-    end
-  end
-
-  test "an environment public key takes precedence when validating a saved private key" do
-    with_self_hosting do
-      stored_pair = WebPush.generate_key
-      env_pair = WebPush.generate_key
-      Setting.web_push_vapid_public_key = stored_pair.public_key
-      Setting.web_push_vapid_private_key = stored_pair.private_key
-
-      ClimateControl.modify(WEB_PUSH_VAPID_PUBLIC_KEY: env_pair.public_key) do
-        patch settings_hosting_url, params: { setting: {
-          web_push_vapid_private_key: env_pair.private_key,
-          web_push_vapid_private_key_rendered: "********"
-        } }
-      end
-
-      assert_response :redirect
-      assert_equal stored_pair.public_key, Setting.web_push_vapid_public_key
-      assert_equal env_pair.private_key, Setting.web_push_vapid_private_key
-    end
-  end
-
-  test "an unrelated update does not validate an unchanged mismatched push pair" do
-    with_self_hosting do
-      key_a = WebPush.generate_key
-      key_b = WebPush.generate_key
-      Setting.web_push_vapid_public_key = key_a.public_key
-      Setting.web_push_vapid_private_key = key_b.private_key
-
-      patch settings_hosting_url, params: { setting: { twelve_data_api_key: "new-provider-token" } }
-
-      assert_response :redirect
-      assert_equal "new-provider-token", Setting.twelve_data_api_key
-      assert_equal key_a.public_key, Setting.web_push_vapid_public_key
-      assert_equal key_b.private_key, Setting.web_push_vapid_private_key
-    end
-  end
-
-  test "a mismatched replacement key remains in the form until the matching key is submitted" do
-    with_self_hosting do
-      old_pair = WebPush.generate_key
-      new_pair = WebPush.generate_key
-      Setting.web_push_vapid_public_key = old_pair.public_key
-      Setting.web_push_vapid_private_key = old_pair.private_key
-
-      patch settings_hosting_url, params: { setting: {
-        web_push_vapid_public_key: new_pair.public_key,
-        web_push_vapid_public_key_rendered: old_pair.public_key,
-        web_push_vapid_private_key: "********",
-        web_push_vapid_private_key_rendered: "********"
-      } }
-
-      assert_response :unprocessable_entity
-      assert_equal old_pair.public_key, Setting.web_push_vapid_public_key
-      assert_equal old_pair.private_key, Setting.web_push_vapid_private_key
-      assert_select "input[name='setting[web_push_vapid_public_key]'][value='#{new_pair.public_key}']"
-      assert_select "input[name='setting[web_push_vapid_private_key]'][value='********']"
-
-      patch settings_hosting_url, params: { setting: {
-        web_push_vapid_public_key: new_pair.public_key,
-        web_push_vapid_public_key_rendered: old_pair.public_key,
-        web_push_vapid_private_key: new_pair.private_key,
-        web_push_vapid_private_key_rendered: "********"
-      } }
-
-      assert_response :redirect
-      assert_equal new_pair.public_key, Setting.web_push_vapid_public_key
-      assert_equal new_pair.private_key, Setting.web_push_vapid_private_key
-    end
-  end
-
-  test "a mismatched key submission preserves the contact URI for correction" do
-    with_self_hosting do
-      key_a = WebPush.generate_key
-      key_b = WebPush.generate_key
-
-      patch settings_hosting_url, params: { setting: {
-        web_push_vapid_public_key: key_a.public_key,
-        web_push_vapid_private_key: key_b.private_key,
-        web_push_vapid_subject: "mailto:ops@example.test"
-      } }
-
-      assert_response :unprocessable_entity
-      assert_select "input[name='setting[web_push_vapid_subject]'][value='mailto:ops@example.test']"
-      assert_nil Setting.web_push_vapid_subject
-    end
-  end
-
-  test "a one-byte private scalar is accepted by the derivation helper" do
-    controller = Settings::HostingsController.new
-    group = OpenSSL::PKey::EC::Group.new("prime256v1")
-    scalar = OpenSSL::BN.new("\x01".b, 2)
-    private_key = Base64.urlsafe_encode64("\x01".b, padding: false)
-    public_point = group.generator.mul(scalar).to_octet_string(:uncompressed)
-    expected = Base64.urlsafe_encode64(public_point, padding: false)
-
-    assert_equal expected, controller.send(:web_push_derived_public_key, private_key)
-  end
-
-  test "a valid private scalar shorter than 32 bytes can be saved with its public key" do
-    with_self_hosting do
-      group = OpenSSL::PKey::EC::Group.new("prime256v1")
-      scalar_bytes = "\x01".b
-      scalar = OpenSSL::BN.new(scalar_bytes, 2)
-      public_point = group.generator.mul(scalar).to_octet_string(:uncompressed)
-      public_key = Base64.urlsafe_encode64(public_point, padding: false)
-      private_key = Base64.urlsafe_encode64(scalar_bytes, padding: false)
-
-      patch settings_hosting_url, params: { setting: {
-        web_push_vapid_public_key: public_key,
-        web_push_vapid_private_key: private_key
-      } }
-
-      assert_response :redirect
-      assert_equal public_key, Setting.web_push_vapid_public_key
-      assert_equal private_key, Setting.web_push_vapid_private_key
-    end
-  end
-
-  test "key updates and generation share a transaction-scoped lock" do
-    with_self_hosting do
-      lock_sql = "SELECT pg_advisory_xact_lock(hashtext('sure:web-push-vapid-settings'))"
-      Setting.connection.expects(:select_value).with(lock_sql).twice.returns(nil)
-
-      patch settings_hosting_url, params: { setting: { web_push_vapid_subject: "mailto:ops@example.test" } }
-      post generate_web_push_keys_settings_hosting_url
-
-      assert_response :redirect
-    end
-  end
-
-  test "a stale blank subject does not clear a generated subject" do
-    with_self_hosting do
-      post generate_web_push_keys_settings_hosting_url
-      generated_subject = Setting.web_push_vapid_subject
-      assert generated_subject.present?
-
-      patch settings_hosting_url, params: { setting: {
-        web_push_vapid_subject: "",
-        web_push_vapid_subject_rendered: ""
-      } }
-
-      assert_equal generated_subject, Setting.web_push_vapid_subject
-    end
-  end
-
-  test "an admin can still edit and clear the subject" do
-    with_self_hosting do
-      Setting.web_push_vapid_subject = "mailto:stored@example.test"
-
-      patch settings_hosting_url, params: { setting: {
-        web_push_vapid_subject: "mailto:ops@example.test",
-        web_push_vapid_subject_rendered: "mailto:stored@example.test"
-      } }
-      assert_equal "mailto:ops@example.test", Setting.web_push_vapid_subject
-
-      patch settings_hosting_url, params: { setting: {
-        web_push_vapid_subject: "",
-        web_push_vapid_subject_rendered: "mailto:ops@example.test"
-      } }
-      assert_nil Setting.web_push_vapid_subject
-    end
-  end
-
-  test "settings page renders push settings and env vars override stored values" do
-    with_self_hosting do
-      get settings_hosting_url
-      assert_select "input[name='setting[web_push_vapid_private_key]']"
-
-      Setting.web_push_vapid_subject = "mailto:stored@example.test"
-      ClimateControl.modify(WEB_PUSH_VAPID_SUBJECT: "mailto:env@example.test") do
-        assert_equal "mailto:env@example.test", WebPush::Client.vapid[:subject]
-      end
-      assert_equal "mailto:stored@example.test", WebPush::Client.vapid[:subject]
-    end
-  end
-
-  test "an invalid browser push contact URI is rejected and preserved for correction" do
-    with_self_hosting do
-      Setting.web_push_vapid_subject = "mailto:ops@example.test"
-
-      [ "ops@example.test", "http://sure.example.test", "https://user:pass@sure.example.test" ].each do |invalid|
-        patch settings_hosting_url, params: { setting: {
-          web_push_vapid_subject: invalid,
-          web_push_vapid_subject_rendered: "mailto:ops@example.test"
-        } }
-
-        assert_response :unprocessable_entity
-        assert_equal I18n.t("settings.hostings.update.web_push_subject_invalid"), flash[:alert]
-        assert_select "input[name='setting[web_push_vapid_subject]'][value='#{invalid}']"
-        assert_equal "mailto:ops@example.test", Setting.web_push_vapid_subject
-      end
-    end
-  end
-
-  test "bogus padding on a pasted public key is rejected" do
-    with_self_hosting do
-      key = WebPush.generate_key
-
-      patch settings_hosting_url, params: { setting: {
-        web_push_vapid_public_key: "#{key.public_key}====",
-        web_push_vapid_private_key: key.private_key
-      } }
-
-      assert_response :unprocessable_entity
-      assert_nil Setting.web_push_vapid_public_key
-      assert_nil Setting.web_push_vapid_private_key
-    end
-  end
-
-  test "unrelated hosting updates do not acquire the web push advisory lock" do
-    with_self_hosting do
-      lock_sql = "SELECT pg_advisory_xact_lock(hashtext('sure:web-push-vapid-settings'))"
-      Setting.connection.expects(:select_value).with(lock_sql).never
-
-      patch settings_hosting_url, params: { setting: { twelve_data_api_key: "1234567890" } }
-
-      assert_response :redirect
-    end
-  end
-
-  test "generating push keys preserves a newly committed subject even when cache is stale" do
-    with_self_hosting do
-      Setting.web_push_vapid_subject = "mailto:stale@example.test"
-      Setting.unscoped.find_by!(var: "web_push_vapid_subject")
-        .update_columns(value: "mailto:db-fresh@example.test")
-      Setting.stubs(:web_push_vapid_subject).returns(nil)
-
-      post generate_web_push_keys_settings_hosting_url
-
-      assert_response :redirect
-      assert_equal "mailto:db-fresh@example.test", Setting.unscoped.find_by!(var: "web_push_vapid_subject").value
-    end
-  end
-
-  test "web push form arms replacement confirmation only when keys are stored and hides submit when all env vars are set" do
-    with_self_hosting do
-      get settings_hosting_url
-      assert_select "form[data-controller='web-push-settings']", count: 0
-      assert_select "button[type='submit']", text: I18n.t("settings.hostings.web_push_settings.save_keys")
-
-      post generate_web_push_keys_settings_hosting_url
-      get settings_hosting_url
-      assert_select "form[data-controller='web-push-settings'][data-web-push-settings-confirm-value]"
-
-      ClimateControl.modify(
-        WEB_PUSH_VAPID_PUBLIC_KEY: "env-public",
-        WEB_PUSH_VAPID_PRIVATE_KEY: "env-private",
-        WEB_PUSH_VAPID_SUBJECT: "mailto:env@example.test"
-      ) do
-        get settings_hosting_url
-        assert_select "form[data-controller='web-push-settings']", count: 0
-        assert_select "button[type='submit']", text: I18n.t("settings.hostings.web_push_settings.save_keys"), count: 0
       end
     end
   end
@@ -1594,199 +996,6 @@ class Settings::HostingsControllerTest < ActionDispatch::IntegrationTest
     assert_not Balance.exists?(account_balance.id)
   end
 
-  test "super admin can reset market data for the whole instance" do
-    sign_in users(:sure_support_staff)
-    MarketDataResetJob.stubs(:guard_key).returns("market_data_reset_job:test:#{SecureRandom.hex(8)}")
-
-    with_self_hosting do
-      assert_enqueued_with(job: MarketDataResetJob) do
-        delete reset_market_data_settings_hosting_url
-      end
-    end
-
-    assert_redirected_to settings_hosting_url
-    assert_equal I18n.t("settings.hostings.reset_market_data.market_data_reset"), flash[:notice]
-  ensure
-    Sidekiq.redis { |conn| conn.call("DEL", MarketDataResetJob.guard_key) }
-  end
-
-  test "a second market data reset is not queued while one is pending" do
-    sign_in users(:sure_support_staff)
-    MarketDataResetJob.stubs(:enqueue_once).returns(:already_queued)
-
-    with_self_hosting do
-      delete reset_market_data_settings_hosting_url
-    end
-
-    assert_redirected_to settings_hosting_url
-    assert_equal I18n.t("settings.hostings.reset_market_data.market_data_reset_already_queued"), flash[:notice]
-  end
-
-  test "a market data reset that cannot be queued says so" do
-    sign_in users(:sure_support_staff)
-    MarketDataResetJob.stubs(:enqueue_once).returns(:failed)
-
-    with_self_hosting do
-      delete reset_market_data_settings_hosting_url
-    end
-
-    assert_redirected_to settings_hosting_url
-    assert_equal I18n.t("settings.hostings.reset_market_data.market_data_reset_failed"), flash[:alert]
-  end
-
-  test "family admin cannot reset market data for the whole instance" do
-    users(:family_admin).update!(role: :admin)
-
-    with_self_hosting do
-      assert_no_enqueued_jobs only: MarketDataResetJob do
-        delete reset_market_data_settings_hosting_url
-      end
-    end
-
-    assert_redirected_to settings_hosting_url
-    assert_equal I18n.t("settings.hostings.not_authorized"), flash[:alert]
-  end
-
-  test "only super admins see the market data reset" do
-    users(:family_admin).update!(role: :admin)
-
-    with_self_hosting do
-      get settings_hosting_url
-      assert_response :success
-      assert_select "form[action='#{reset_market_data_settings_hosting_path}']", count: 0
-      assert_select "form[action='#{clear_cache_settings_hosting_path}']", count: 1
-
-      sign_in users(:sure_support_staff)
-      get settings_hosting_url
-      assert_response :success
-      assert_select "form[action='#{reset_market_data_settings_hosting_path}']", count: 1
-    end
-  end
-
-  test "can update assistant type to external" do
-    with_self_hosting do
-      assert_equal "builtin", users(:family_admin).family.assistant_type
-
-      patch settings_hosting_url, params: { family: { assistant_type: "external" } }
-
-      assert_redirected_to settings_hosting_url
-      assert_equal "external", users(:family_admin).family.reload.assistant_type
-    end
-  end
-
-  test "ignores invalid assistant type values" do
-    with_self_hosting do
-      patch settings_hosting_url, params: { family: { assistant_type: "hacked" } }
-
-      assert_redirected_to settings_hosting_url
-      assert_equal "builtin", users(:family_admin).family.reload.assistant_type
-    end
-  end
-
-  test "ignores assistant type update when ASSISTANT_TYPE env is set" do
-    with_self_hosting do
-      with_env_overrides("ASSISTANT_TYPE" => "external") do
-        patch settings_hosting_url, params: { family: { assistant_type: "external" } }
-
-        assert_redirected_to settings_hosting_url
-        # DB value should NOT change when env override is active
-        assert_equal "builtin", users(:family_admin).family.reload.assistant_type
-      end
-    end
-  end
-
-  test "can turn the in-app assistant off" do
-    with_self_hosting do
-      patch settings_hosting_url, params: { family: { assistant_type: "mcp_only" } }
-
-      assert_redirected_to settings_hosting_url
-      assert_equal "mcp_only", users(:family_admin).family.reload.assistant_type
-
-      get settings_hosting_url
-      assert_response :success
-      assert_select "select[name='family[assistant_type]'] option[value='mcp_only'][selected]"
-    end
-  end
-
-  test "can update external assistant settings" do
-    with_self_hosting do
-      Assistant::External::ModelCatalog.any_instance.stubs(:models).returns([
-        { id: "openclaw/finance-bot", label: "finance-bot (openclaw/finance-bot)" }
-      ])
-      patch settings_hosting_url, params: { setting: {
-        external_assistant_url: "https://agent.example.com/v1/chat/completions",
-        external_assistant_token: "my-secret-token",
-        external_assistant_model: "openclaw/finance-bot"
-      } }
-
-      assert_redirected_to settings_hosting_url
-      assert_equal "https://agent.example.com/v1/chat/completions", Setting.external_assistant_url
-      assert_equal "my-secret-token", Setting.external_assistant_token
-      assert_equal "openclaw/finance-bot", Setting.external_assistant_model
-    end
-  ensure
-    Setting.external_assistant_url = nil
-    Setting.external_assistant_token = nil
-    Setting.external_assistant_model = nil
-  end
-
-  test "external assistant panel is hidden for builtin and shown for external" do
-    with_self_hosting do
-      get settings_hosting_url
-      assert_response :success
-      assert_select "[data-testid='external-assistant-info']", count: 0
-
-      users(:family_admin).family.update!(assistant_type: "external")
-      Assistant::External::ModelCatalog.any_instance.stubs(:models).returns([])
-
-      get settings_hosting_url
-      assert_response :success
-      assert_select "[data-testid='external-assistant-info']", count: 1
-    end
-  end
-
-  test "external agent dropdown uses discovered model ids" do
-    with_self_hosting do
-      users(:family_admin).family.update!(assistant_type: "external")
-      Setting.external_assistant_url = "https://agent.example.com/v1/chat/completions"
-      Setting.external_assistant_token = "secret"
-      Setting.external_assistant_model = "openclaw/research"
-      Assistant::External::ModelCatalog.any_instance.stubs(:models).returns([
-        { id: "openclaw/main", label: "main (openclaw/main)" },
-        { id: "openclaw/research", label: "research (openclaw/research)" }
-      ])
-
-      get settings_hosting_url
-
-      assert_response :success
-      assert_select "select[name='setting[external_assistant_model]'][aria-required='true']" do
-        assert_select "option[value='']", count: 0
-        assert_select "option[value='openclaw/main']", text: /main/
-        assert_select "option[selected][value='openclaw/research']", text: /research/
-      end
-    end
-  ensure
-    Setting.external_assistant_url = nil
-    Setting.external_assistant_token = nil
-    Setting.external_assistant_model = nil
-  end
-
-  test "rejects an external agent not returned by discovery" do
-    with_self_hosting do
-      Setting.external_assistant_url = "https://agent.example.com/v1/chat/completions"
-      Setting.external_assistant_token = "secret"
-      Assistant::External::ModelCatalog.any_instance.stubs(:models).returns([
-        { id: "openclaw/main", label: "main (openclaw/main)" }
-      ])
-
-      patch settings_hosting_url, params: { setting: { external_assistant_model: "openclaw/missing" } }
-
-      assert_response :unprocessable_entity
-      assert_nil Setting.external_assistant_model
-      assert_equal "Select an agent returned by the configured endpoint.", flash[:alert]
-    end
-  end
-
   test "validation error page keeps the discovered agent options" do
     with_self_hosting do
       with_env_overrides("EXTERNAL_ASSISTANT_URL" => nil, "EXTERNAL_ASSISTANT_TOKEN" => nil, "EXTERNAL_ASSISTANT_MODEL" => nil) do
@@ -1806,33 +1015,6 @@ class Settings::HostingsControllerTest < ActionDispatch::IntegrationTest
           assert_select "option[selected][value='openclaw/main']"
           assert_select "option[value='openclaw/research']"
         end
-      end
-    end
-  ensure
-    Setting.external_assistant_url = nil
-    Setting.external_assistant_token = nil
-    Setting.external_assistant_model = nil
-  end
-
-  test "rejected external assistant changes leave stored settings untouched" do
-    with_self_hosting do
-      with_env_overrides("EXTERNAL_ASSISTANT_URL" => nil, "EXTERNAL_ASSISTANT_TOKEN" => nil, "EXTERNAL_ASSISTANT_MODEL" => nil) do
-        Setting.external_assistant_url = "https://old.example.com/v1/chat/completions"
-        Setting.external_assistant_token = "old-secret"
-        Setting.external_assistant_model = "openclaw/main"
-        Assistant::External::ModelCatalog.any_instance.stubs(:models)
-          .raises(Assistant::External::ModelCatalog::Error, "Agent discovery returned HTTP 401.")
-
-        patch settings_hosting_url, params: { setting: {
-          external_assistant_url: "https://new.example.com/v1/chat/completions",
-          external_assistant_token: "new-secret",
-          external_assistant_model: "openclaw/main"
-        } }
-
-        assert_response :unprocessable_entity
-        assert_equal "https://old.example.com/v1/chat/completions", Setting.external_assistant_url
-        assert_equal "old-secret", Setting.external_assistant_token
-        assert_equal "openclaw/main", Setting.external_assistant_model
       end
     end
   ensure
@@ -1902,53 +1084,6 @@ class Settings::HostingsControllerTest < ActionDispatch::IntegrationTest
     end
   ensure
     Setting.external_assistant_token = nil
-  end
-
-  # Regression: issue #2465 symptom for the external assistant token.
-  test "can clear external assistant token by submitting a blank value" do
-    with_self_hosting do
-      Setting.external_assistant_token = "real-secret"
-
-      patch settings_hosting_url, params: { setting: { external_assistant_token: "" } }
-
-      assert_nil Setting.external_assistant_token
-    end
-  ensure
-    Setting.external_assistant_token = nil
-  end
-
-  test "disconnect external assistant clears settings and resets type" do
-    with_self_hosting do
-      with_env_overrides("EXTERNAL_ASSISTANT_URL" => nil, "EXTERNAL_ASSISTANT_TOKEN" => nil) do
-        Setting.external_assistant_url = "https://agent.example.com/v1/chat"
-        Setting.external_assistant_token = "token"
-        Setting.external_assistant_agent_id = "finance-bot"
-        users(:family_admin).family.update!(assistant_type: "external")
-
-        delete disconnect_external_assistant_settings_hosting_url
-
-        assert_redirected_to settings_hosting_url
-        # Force cache refresh so configured? reads fresh DB state after
-        # the disconnect action cleared the settings within its own request.
-        Setting.clear_cache
-        assert_not Assistant::External.configured?
-        assert_equal "builtin", users(:family_admin).family.reload.assistant_type
-      end
-    end
-  ensure
-    Setting.external_assistant_url = nil
-    Setting.external_assistant_token = nil
-    Setting.external_assistant_model = nil
-  end
-
-  test "disconnect external assistant requires admin" do
-    with_self_hosting do
-      sign_in users(:family_member)
-      delete disconnect_external_assistant_settings_hosting_url
-
-      assert_redirected_to settings_hosting_url
-      assert_equal I18n.t("settings.hostings.not_authorized"), flash[:alert]
-    end
   end
 
   test "accepts valid llm budget overrides and blanks clear them" do
@@ -2245,158 +1380,7 @@ class Settings::HostingsControllerTest < ActionDispatch::IntegrationTest
 
   # --- Securities provider toggle ---
 
-  test "can update securities providers" do
-    with_self_hosting do
-      patch settings_hosting_url, params: { setting: { securities_providers: [ "twelve_data", "yahoo_finance" ] } }
-
-      assert_redirected_to settings_hosting_url
-      assert_equal "twelve_data,yahoo_finance", Setting.securities_providers
-    end
-  ensure
-    Setting.securities_providers = ""
-  end
-
-  test "filters out invalid provider names" do
-    with_self_hosting do
-      patch settings_hosting_url, params: { setting: { securities_providers: [ "twelve_data", "fake_provider", "hacked" ] } }
-
-      assert_redirected_to settings_hosting_url
-      # Only valid providers are stored
-      enabled = Setting.enabled_securities_providers
-      assert_includes enabled, "twelve_data"
-      refute_includes enabled, "fake_provider"
-      refute_includes enabled, "hacked"
-    end
-  ensure
-    Setting.securities_providers = ""
-  end
-
-  test "removing a provider marks linked securities offline" do
-    with_self_hosting do
-      security = Security.create!(ticker: "CSPX", exchange_operating_mic: "XLON", price_provider: "tiingo", offline: false)
-
-      # First enable tiingo
-      Setting.securities_providers = "twelve_data,tiingo"
-
-      # Then remove tiingo
-      patch settings_hosting_url, params: { setting: { securities_providers: [ "twelve_data" ] } }
-
-      security.reload
-      assert security.offline?, "Security should be marked offline when its provider is removed"
-      assert_equal "provider_disabled", security.offline_reason
-    end
-  ensure
-    Setting.securities_providers = ""
-  end
-
-  test "re-adding a provider brings securities back online" do
-    with_self_hosting do
-      security = Security.create!(
-        ticker: "CSPX2", exchange_operating_mic: "XLON",
-        price_provider: "tiingo", offline: true, offline_reason: "provider_disabled"
-      )
-
-      # Start without tiingo
-      Setting.securities_providers = "twelve_data"
-
-      # Re-add tiingo
-      patch settings_hosting_url, params: { setting: { securities_providers: [ "twelve_data", "tiingo" ] } }
-
-      security.reload
-      refute security.offline?, "Security should come back online when its provider is re-added"
-      assert_nil security.offline_reason
-    end
-  ensure
-    Setting.securities_providers = ""
-  end
-
-  test "unchecking every securities provider does not re-enable twelve_data via the legacy fallback" do
-    with_self_hosting do
-      # Start from the out-of-the-box default (only twelve_data enabled)
-      assert_equal [ "twelve_data" ], Setting.enabled_securities_providers
-
-      patch settings_hosting_url, params: { setting: { securities_providers: [] } }
-
-      assert_redirected_to settings_hosting_url
-      assert_equal [], Setting.enabled_securities_providers
-    end
-  ensure
-    # Explicitly restore the real default value rather than assigning nil —
-    # rails-settings-cached's cache layer doesn't reliably invalidate on
-    # delete within a single test process, so a later test can still read
-    # back the just-deleted blank override instead of falling through to
-    # the field's default.
-    Setting.securities_providers = ""
-    Setting.securities_provider = "twelve_data"
-  end
-
   # --- T-Invest visibility (issue #3089) ---
-
-  test "hides T-Invest settings when neither tinkoff_invest nor moex_public is enabled" do
-    with_self_hosting do
-      patch settings_hosting_url, params: { setting: { securities_providers: [ "twelve_data" ] } }
-
-      get settings_hosting_url
-
-      assert_response :success
-      # "T-Invest (T-Bank)" also appears as a checkbox label in the always-rendered
-      # securities checklist, so assert on the settings block's own field instead.
-      assert_select "input[name='setting[tinkoff_invest_api_key]']", false
-    end
-  ensure
-    Setting.securities_providers = ""
-  end
-
-  test "shows T-Invest settings when tinkoff_invest is enabled, without the moex-only notice" do
-    with_self_hosting do
-      patch settings_hosting_url, params: { setting: { securities_providers: [ "tinkoff_invest" ] } }
-
-      get settings_hosting_url
-
-      assert_response :success
-      assert_select "input[name='setting[tinkoff_invest_api_key]']"
-      assert_not_includes response.body, I18n.t("settings.hostings.tinkoff_invest_settings.moex_only_notice")
-    end
-  ensure
-    Setting.securities_providers = ""
-  end
-
-  test "shows T-Invest settings with the moex-only notice when moex_public is enabled, even without tinkoff_invest" do
-    with_self_hosting do
-      patch settings_hosting_url, params: { setting: { securities_providers: [ "moex_public" ] } }
-
-      notices = {
-        en: "Not enabled for prices above — T-Invest is used to fetch brand logos for all your securities whenever a token is configured, independent of the checkbox above.",
-        de: "Oben nicht für Kursdaten aktiviert – sobald ein Token eingerichtet ist, ruft T-Invest unabhängig vom obigen Kontrollkästchen Logos für alle deine Wertpapiere ab."
-      }
-      notices.each do |locale, notice|
-        get settings_hosting_url(locale: locale)
-
-        assert_response :success
-        assert_select "input[name='setting[tinkoff_invest_api_key]']"
-        assert_includes response.body, notice
-        assert_equal notice, I18n.t("settings.hostings.tinkoff_invest_settings.moex_only_notice", locale: locale, fallback: false, raise: true)
-      end
-    end
-  ensure
-    Setting.securities_providers = ""
-  end
-
-  test "shows T-Invest settings when a token is already configured, even with neither checkbox enabled" do
-    with_self_hosting do
-      Setting.tinkoff_invest_api_key = "some-token"
-      patch settings_hosting_url, params: { setting: { securities_providers: [ "twelve_data" ] } }
-
-      get settings_hosting_url
-
-      assert_response :success
-      assert_select "input[name='setting[tinkoff_invest_api_key]']"
-      assert_includes response.body, I18n.t("settings.hostings.tinkoff_invest_settings.moex_only_notice")
-    end
-  ensure
-    Setting.securities_providers = ""
-    Setting.tinkoff_invest_api_key = nil
-  end
 
   # The cron job lives under one global key in the shared Redis, so these
   # tests stub Sidekiq::Cron instead: parallel workers creating and deleting
@@ -2465,27 +1449,6 @@ class Settings::HostingsControllerTest < ActionDispatch::IntegrationTest
       assert_equal "Settings::HostingsController", entry.source
       assert_equal users(:family_admin), entry.user
       assert_equal "cron create failed", entry.metadata["exception_message"]
-    end
-  end
-
-  test "updates plaid_transactions_refresh_mode setting and ignores invalid modes" do
-    with_env_overrides("PLAID_TRANSACTIONS_REFRESH_MODE" => nil) do
-      with_self_hosting do
-        assert_equal "manual", Setting.plaid_transactions_refresh_mode_in_effect
-
-        patch settings_hosting_url, params: { setting: { plaid_transactions_refresh_mode: "never" } }
-        assert_redirected_to settings_hosting_path
-        assert_equal "never", Setting.plaid_transactions_refresh_mode
-
-        patch settings_hosting_url, params: { setting: { plaid_transactions_refresh_mode: "all" } }
-        assert_redirected_to settings_hosting_path
-        assert_equal "all", Setting.plaid_transactions_refresh_mode
-
-        patch settings_hosting_url, params: { setting: { plaid_transactions_refresh_mode: "bogus" } }
-        assert_redirected_to settings_hosting_path
-        assert_equal I18n.t("settings.hostings.update.invalid_plaid_refresh_mode"), flash[:alert]
-        assert_equal "all", Setting.plaid_transactions_refresh_mode
-      end
     end
   end
 

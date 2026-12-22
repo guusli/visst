@@ -29,18 +29,9 @@ class Entry < ApplicationRecord
 
   belongs_to :account
   belongs_to :transfer, optional: true
-  belongs_to :import, optional: true
   belongs_to :parent_entry, class_name: "Entry", optional: true
-  belongs_to :reconciled_by_statement, class_name: "AccountStatement", optional: true
-
-  # Mirrors chk_entries_reconciled_at_present_when_statement_set so a direct
-  # assignment surfaces a validation error rather than a StatementInvalid.
-  validates :reconciled_at, presence: true, if: -> { reconciled_by_statement_id.present? }
 
   has_many :child_entries, class_name: "Entry", foreign_key: :parent_entry_id, dependent: :destroy
-  # Read side only, so a transaction can say which bills it paid. The foreign key
-  # already nullifies on delete, so this adds no lifecycle behaviour.
-  has_many :recurring_allocations, dependent: nil, inverse_of: :entry
 
   delegated_type :entryable, types: Entryable::TYPES, dependent: :destroy, inverse_of: :entry
   accepts_nested_attributes_for :entryable
@@ -142,7 +133,6 @@ class Entry < ApplicationRecord
   # toggle on manual accounts).
   scope :statement_reconciled, -> { where.not(reconciled_at: nil) }
   scope :statement_unreconciled, -> { where(reconciled_at: nil) }
-  scope :reconciled_by_statement, ->(statement) { where(reconciled_by_statement_id: statement) }
 
   # Pending transaction scopes - check Transaction.extra for provider pending flags
   # Works with any provider that stores pending status in extra["provider_name"]["pending"]
@@ -553,10 +543,6 @@ class Entry < ApplicationRecord
     category.present? && category.any_locale_display_name_matches?(normalized)
   end
 
-  def balance_trend(entries, balances)
-    Balance::TrendCalculator.new(self, entries, balances).trend
-  end
-
   def linked?
     external_id.present?
   end
@@ -602,13 +588,12 @@ class Entry < ApplicationRecord
     reconciled_at.present?
   end
 
-  # @param statement [AccountStatement, nil] the statement providing the evidence
-  def mark_reconciled!(statement: nil, at: Time.current)
-    update!(reconciled_at: at, reconciled_by_statement: statement)
+  def mark_reconciled!(at: Time.current)
+    update!(reconciled_at: at)
   end
 
   def unmark_reconciled!
-    update!(reconciled_at: nil, reconciled_by_statement: nil)
+    update!(reconciled_at: nil)
   end
 
   # Checks if entry should be protected from provider sync overwrites.
@@ -801,7 +786,6 @@ class Entry < ApplicationRecord
           amount: split_attrs[:amount],
           currency: currency,
           notes: split_attrs[:notes],
-          import: import,
           import_locked: import_locked,
           excluded: TRUTHY_VALUES.include?(split_attrs[:excluded]),
           entryable: child_transaction

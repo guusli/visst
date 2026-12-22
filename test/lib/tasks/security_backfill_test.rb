@@ -102,7 +102,7 @@ class SecurityBackfillTest < ActiveSupport::TestCase
   # A plaintext column next to already-encrypted payloads on the same row must
   # still be converted.
   test "backfill encrypts a plaintext SnapTrade account number" do
-    account = snaptrade_accounts(:fidelity_401k)
+    account = create_enable_banking_account(item: enable_banking_items(:one))
     ActiveRecord::Base.connection.execute(ActiveRecord::Base.sanitize_sql([
       "UPDATE snaptrade_accounts SET account_number = ? WHERE id = ?", "5544332211", account.id ]))
 
@@ -357,7 +357,7 @@ class SecurityBackfillTest < ActiveSupport::TestCase
   # get marked "backfill complete" while that column was still readable-but-raw -
   # and once support_unencrypted_data turns off, reads of it raise.
   test "backfills SnaptradeAccount#raw_balances_payload" do
-    account = snaptrade_accounts(:fidelity_401k)
+    account = create_enable_banking_account(item: enable_banking_items(:one))
     ActiveRecord::Base.connection.execute(ActiveRecord::Base.sanitize_sql([
       "UPDATE snaptrade_accounts SET raw_balances_payload = ?::jsonb WHERE id = ?",
       [ { "currency" => "USD", "cash" => 1500.0 } ].to_json, account.id ]))

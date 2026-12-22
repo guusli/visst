@@ -33,7 +33,6 @@ class MerchantsController < ApplicationController
 
     @split_parents = load_split_parents
     @split_parent_entry_ids = Entry.split_parent_ids_among(@transactions.map { |t| t.entry.id })
-    @projected_recurring = []
   end
 
   def clear_filter

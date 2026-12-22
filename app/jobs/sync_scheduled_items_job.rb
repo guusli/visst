@@ -23,7 +23,7 @@ class SyncScheduledItemsJob < ApplicationJob
       if item.nil?
         schedule.destroy!
       elsif item.class.syncable.exists?(item.id)
-        sync(item)
+        item.sync_later
       end
     rescue => e
       capture_failure(schedule, item, e)
@@ -31,17 +31,6 @@ class SyncScheduledItemsJob < ApplicationJob
   end
 
   private
-    # Only call Plaid's billable `/transactions/refresh` endpoint on scheduled
-    # syncs when explicitly opted in; otherwise rely on cursor-based
-    # `/transactions/sync` via `sync_later`.
-    def sync(item)
-      if item.respond_to?(:sync_later_with_provider_refresh) && Setting.plaid_auto_refresh_transactions_enabled?
-        item.sync_later_with_provider_refresh(automatic: true)
-      else
-        item.sync_later
-      end
-    end
-
     def capture_failure(schedule, item, error)
       Rails.logger.error("[SyncScheduledItemsJob] Failed to sync #{schedule.syncable_type} #{schedule.syncable_id}: #{error.message}")
 

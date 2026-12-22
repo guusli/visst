@@ -22,6 +22,8 @@ en:
         page_title: Preferences
         timezone: Timezone
         translations_notice: Please note, we are still working on translations for various languages.
+        ai_enabled: AI categorization
+        ai_enabled_hint: Let AI suggest categories for your transactions. Names, notes, amounts, merchants and category names are sent to the AI model set up for this app.
         rule_suggestions: "Rule suggestions"
         rule_suggestions_hint: "Offer to create a rule after you change a transaction's category"
         budget_title: Budget

@@ -71,7 +71,7 @@ class HoldingTest < ActiveSupport::TestCase
 
   test "a holding with no exchange rate does not shrink the other holdings' weights" do
     # Only a provider snapshot lists holdings in other currencies.
-    provider = AccountProvider.create!(account: @account, provider: plaid_accounts(:one))
+    provider = AccountProvider.create!(account: @account, provider: create_enable_banking_account(item: enable_banking_items(:one)))
     @account.holdings.update_all(account_provider_id: provider.id)
     @account.holdings.create!(security: Security.create!(ticker: "7203", name: "Toyota"), date: Date.current, qty: 1, price: 1_000_000, amount: 1_000_000,
                               currency: "JPY", account_provider_id: provider.id)

@@ -37,7 +37,7 @@
           <%= render DS::Link.new(
             text: t("accounts.sidebar.new_asset"),
             variant: "ghost",
-            href: new_account_path(step: "method_select", classification: "asset"),
+            href: new_enable_banking_item_path,
             icon: "plus",
             frame: :modal,
             class: "flex-1 justify-start"
@@ -69,7 +69,7 @@
           <%= render DS::Link.new(
               text: t("accounts.sidebar.new_debt"),
               variant: "ghost",
-              href: new_account_path(step: "method_select", classification: "liability"),
+              href: new_enable_banking_item_path,
               icon: "plus",
               frame: :modal,
               class: "flex-1 justify-start"
@@ -101,7 +101,7 @@
           <%= render DS::Link.new(
               text: t("accounts.sidebar.new_account"),
               variant: "ghost",
-              href: new_account_path(step: "method_select"),
+              href: new_enable_banking_item_path,
               icon: "plus",
               frame: :modal,
               class: "flex-1 justify-start"

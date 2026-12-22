@@ -7,8 +7,8 @@ class Account::LinkableTest < ActiveSupport::TestCase
   end
 
   test "linked? returns true when account has providers" do
-    plaid_account = plaid_accounts(:one)
-    AccountProvider.create!(account: @account, provider: plaid_account)
+    bank_account = enable_banking_accounts(:one)
+    AccountProvider.create!(account: @account, provider: bank_account)
 
     assert @account.linked?
   end
@@ -18,8 +18,8 @@ class Account::LinkableTest < ActiveSupport::TestCase
   end
 
   test "providers returns all provider adapters" do
-    plaid_account = plaid_accounts(:one)
-    AccountProvider.create!(account: @account, provider: plaid_account)
+    bank_account = enable_banking_accounts(:one)
+    AccountProvider.create!(account: @account, provider: bank_account)
 
     providers = @account.providers
     assert_equal 1, providers.count
@@ -27,46 +27,46 @@ class Account::LinkableTest < ActiveSupport::TestCase
   end
 
   test "provider_for returns specific provider adapter" do
-    plaid_account = plaid_accounts(:one)
-    AccountProvider.create!(account: @account, provider: plaid_account)
+    bank_account = enable_banking_accounts(:one)
+    AccountProvider.create!(account: @account, provider: bank_account)
 
-    adapter = @account.provider_for("PlaidAccount")
+    adapter = @account.provider_for("EnableBankingAccount")
     assert_kind_of Provider::PlaidAdapter, adapter
   end
 
   test "linked_to? checks if account is linked to specific provider type" do
-    plaid_account = plaid_accounts(:one)
-    AccountProvider.create!(account: @account, provider: plaid_account)
+    bank_account = enable_banking_accounts(:one)
+    AccountProvider.create!(account: @account, provider: bank_account)
 
-    assert @account.linked_to?("PlaidAccount")
+    assert @account.linked_to?("EnableBankingAccount")
     refute @account.linked_to?("SimplefinAccount")
   end
 
   test "linked_to? uses preloaded account_providers without querying" do
-    plaid_account = plaid_accounts(:one)
-    AccountProvider.create!(account: @account, provider: plaid_account)
+    bank_account = enable_banking_accounts(:one)
+    AccountProvider.create!(account: @account, provider: bank_account)
 
     account = Account.includes(:account_providers).find(@account.id)
 
     assert_queries_count(0) do
-      assert account.linked_to?("PlaidAccount")
+      assert account.linked_to?("EnableBankingAccount")
       refute account.linked_to?("SimplefinAccount")
-      assert account.linked_to?(%w[SimplefinAccount PlaidAccount])
+      assert account.linked_to?(%w[SimplefinAccount EnableBankingAccount])
     end
   end
 
   test "linked_to? accepts an array of provider types when not preloaded" do
-    plaid_account = plaid_accounts(:one)
-    AccountProvider.create!(account: @account, provider: plaid_account)
+    bank_account = enable_banking_accounts(:one)
+    AccountProvider.create!(account: @account, provider: bank_account)
 
-    assert @account.reload.linked_to?(%w[SimplefinAccount PlaidAccount])
+    assert @account.reload.linked_to?(%w[SimplefinAccount EnableBankingAccount])
     refute @account.linked_to?(%w[SimplefinAccount UpAccount])
   end
 
   test "supports_category_matcher? uses preloaded account_providers without querying" do
-    AccountProvider.create!(account: @account, provider: plaid_accounts(:one))
+    AccountProvider.create!(account: @account, provider: create_enable_banking_account(item: enable_banking_items(:one)))
 
-    account = Account.includes(:account_providers, :plaid_account).find(@account.id)
+    account = Account.includes(:account_providers, :bank_account).find(@account.id)
 
     assert_queries_count(0) do
       assert account.supports_category_matcher?
@@ -74,15 +74,15 @@ class Account::LinkableTest < ActiveSupport::TestCase
   end
 
   test "supports_category_matcher? returns true for Plaid-linked accounts" do
-    plaid_account = plaid_accounts(:one)
-    AccountProvider.create!(account: @account, provider: plaid_account)
+    bank_account = enable_banking_accounts(:one)
+    AccountProvider.create!(account: @account, provider: bank_account)
 
     assert @account.supports_category_matcher?
   end
 
   test "supports_category_matcher? returns true for legacy plaid_account_id links" do
-    plaid_account = plaid_accounts(:one)
-    @account.update!(plaid_account: plaid_account)
+    bank_account = enable_banking_accounts(:one)
+    @account.update!(plaid_account: bank_account)
 
     assert @account.supports_category_matcher?
   end
@@ -134,16 +134,16 @@ class Account::LinkableTest < ActiveSupport::TestCase
   end
 
   test "can_delete_holdings? returns false when any provider disallows deletion" do
-    plaid_account = plaid_accounts(:one)
-    AccountProvider.create!(account: @account, provider: plaid_account)
+    bank_account = enable_banking_accounts(:one)
+    AccountProvider.create!(account: @account, provider: bank_account)
 
     # PlaidAdapter.can_delete_holdings? returns false by default
     refute @account.can_delete_holdings?
   end
 
   test "can_delete_holdings? returns true only when all providers allow deletion" do
-    plaid_account = plaid_accounts(:one)
-    AccountProvider.create!(account: @account, provider: plaid_account)
+    bank_account = enable_banking_accounts(:one)
+    AccountProvider.create!(account: @account, provider: bank_account)
 
     # Stub all providers to return true
     @account.providers.each do |provider|
@@ -157,15 +157,15 @@ class Account::LinkableTest < ActiveSupport::TestCase
   # all three link types so a future schema or `linked?` change breaks the
   # test instead of silently diverging (e.g. wrong sparkline aggregation).
   test "linked scope matches accounts linked via account_providers" do
-    plaid_account = plaid_accounts(:one)
-    AccountProvider.create!(account: @account, provider: plaid_account)
+    bank_account = enable_banking_accounts(:one)
+    AccountProvider.create!(account: @account, provider: bank_account)
 
     assert_includes Account.linked, @account
   end
 
   test "linked scope matches accounts with legacy plaid_account_id" do
-    plaid_account = plaid_accounts(:one)
-    @account.update!(plaid_account: plaid_account)
+    bank_account = enable_banking_accounts(:one)
+    @account.update!(plaid_account: bank_account)
 
     assert_includes Account.linked, @account
   end

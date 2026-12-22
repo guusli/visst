@@ -1,24 +1,14 @@
 module ApplicationHelper
   include Pagy::Frontend
 
-  # Whether an AI feature (a key in Ai::Routes::MATRIX) can run for the current family and user,
-  # so a view shows its AI affordance only then.
-  def ai_feature_available?(feature)
-    Ai.available?(feature, family: Current.family, user: Current.user)
-  end
-
-  # Whether the member's own AI switch is all that stands between them and the feature.
+  # Whether this user's own AI switch is all that stands between them and the
+  # feature: a family admin's switch is also the family's consent (Family#ai_consented?).
   def ai_feature_needs_user_switch?(feature)
-    Ai.availability(feature, family: Current.family, user: Current.user).reason == :user_disabled
-  end
-
-  # A stored failure is a router reason or a fixed code, never provider text.
-  # The reason gets the same sentence the guard would have shown.
-  def ai_failure_message(suggestion)
-    reason = suggestion.error.to_s
-    return Ai::Availability.unavailable(:bill_setup, reason).message_for(Current.user) if I18n.exists?("ai.availability.#{reason}.member", :en)
-
-    t("shared.ai_suggestion_failure.generation_failed")
+    case Ai.availability(feature, family: Current.family, user: Current.user).reason
+    when :user_disabled then true
+    when :no_family_consent then Current.user&.admin? == true
+    else false
+    end
   end
 
   def product_name
@@ -38,14 +28,6 @@ module ApplicationHelper
   def styled_form_with(**options, &block)
     options[:builder] = StyledFormBuilder
     form_with(**options, &block)
-  end
-
-  # Masks a sensitive identifier (IBAN, account number, ...) down to its last
-  # 4 characters for display, e.g. "•••1234". Returns nil for blank input.
-  def mask_last4(value)
-    return nil if value.blank?
-
-    "•••#{value.to_s.last(4)}"
   end
 
   # Locale-aware ordinal label for integers.
@@ -94,12 +76,6 @@ module ApplicationHelper
     icon "chevron-right", size: "sm", class: "[details[open]>summary_&]:rotate-90 motion-safe:transition-transform motion-safe:duration-150"
   end
 
-  # Convert alpha (0-1) to 8-digit hex (00-FF)
-  def hex_with_alpha(hex, alpha)
-    alpha_hex = (alpha * 255).round.to_s(16).rjust(2, "0")
-    "#{hex}#{alpha_hex}"
-  end
-
   def title(page_title)
     content_for(:title) { page_title }
   end
@@ -114,80 +90,6 @@ module ApplicationHelper
 
   def page_active?(path)
     current_page?(path) || (request.path.start_with?(path) && path != "/")
-  end
-
-  # Wraps a nav-item hash so a single call performs both halves of a
-  # preview-gated entry: returns `nil` for users without the flag (so the
-  # entry never reaches the rendered nav), and stamps `preview: true` on
-  # the hash for users with the flag (so the partial paints the violet
-  # dot on the icon). Use inside an `Array#compact` nav-items list.
-  def preview_gated_nav_item(item)
-    return nil unless preview_features_enabled?
-    item.merge(preview: true)
-  end
-
-  # Bills is only meaningful while recurring detection is on, since a family that has
-  # turned it off has nothing to list. Returns nil so the entry drops out of the
-  # `Array#compact` nav list entirely rather than leading to an empty page. The
-  # subsystem also ships as a preview feature, so the entry is preview-gated on
-  # top: hidden without the flag, violet-dotted with it.
-  def bills_nav_item
-    return nil if Current.family.nil? || Current.family.recurring_transactions_disabled?
-
-    preview_gated_nav_item(
-      {
-        name: t("layouts.application.nav.bills"),
-        path: bills_path,
-        icon: "receipt",
-        icon_custom: false,
-        active: page_active?(bills_path)
-      }
-    )
-  end
-
-  # Budgets and Goals share one nav slot. Preview users get the "Plan" hub
-  # entry fronting both (it stays lit while browsing either subpage, since
-  # page_active? is a path-prefix match and /budgets · /goals don't share
-  # the /plan prefix). Everyone else gets exactly the pre-Plan Budgets
-  # entry — Goals was already hidden without the flag, so their nav is
-  # unchanged.
-  def plan_nav_item
-    if preview_features_enabled?
-      {
-        name: t("layouts.application.nav.plan"),
-        path: plan_path,
-        icon: "compass",
-        icon_custom: false,
-        active: page_active?(plan_path) || page_active?(budgets_path) || page_active?(goals_path),
-        preview: true
-      }
-    else
-      {
-        name: t("layouts.application.nav.budgets"),
-        path: budgets_path,
-        icon: "map",
-        icon_custom: false,
-        active: page_active?(budgets_path)
-      }
-    end
-  end
-
-  # The family-wide investment hub. Preview-gated (hidden entirely without the
-  # flag) and desktop-only: the bottom bar already carries five entries at the
-  # width it has, and the hub is a wide, multi-section page. `desktop_only`
-  # is filtered out of the mobile bar in the layout, the mirror of the
-  # `mobile_only` flag the Assistant entry uses.
-  def portfolio_nav_item
-    preview_gated_nav_item(
-      {
-        name: t("layouts.application.nav.portfolio"),
-        path: portfolio_path,
-        icon: "briefcase",
-        icon_custom: false,
-        active: page_active?(portfolio_path),
-        desktop_only: true
-      }
-    )
   end
 
   # Wrapper around I18n.l to support custom date formats
@@ -245,30 +147,6 @@ module ApplicationHelper
     "#{currency.name} (#{currency.iso_code})"
   end
 
-  def show_super_admin_bar?
-    if params[:admin].present?
-      cookies.permanent[:admin] = params[:admin]
-    end
-
-    cookies[:admin] == "true"
-  end
-
-  def sidekiq_web_available?
-    named_routes = Rails.application.routes.named_routes
-    named_routes.route_defined?(:sidekiq_web_path) || named_routes.route_defined?(:sidekiq_web_url)
-  end
-
-  def assistant_icon
-    type = Current.family&.effective_assistant_type || "builtin"
-    type == "external" ? "claw" : "ai"
-  end
-
-  def default_ai_model
-    # Always return a valid model, never nil or empty
-    # Delegates to Chat.default_model for consistency
-    Chat.default_model
-  end
-
   # Renders Markdown text using Redcarpet
   def markdown(text)
     return "" if text.blank?
@@ -316,13 +194,6 @@ module ApplicationHelper
     return callback_enable_banking_items_url if Rails.env.production?
 
     ENV.fetch("DEV_WEBHOOKS_URL", root_url).chomp("/") + "/enable_banking_items/callback"
-  end
-
-  # The redirect URI registered on the TrueLayer app. TRUELAYER_REDIRECT_URI
-  # overrides it for instances behind a proxy that doesn't forward the
-  # public host; it must exactly match one registered on the TrueLayer app.
-  def truelayer_callback_url
-    ENV["TRUELAYER_REDIRECT_URI"].presence || callback_truelayer_items_url
   end
 
   # Formats a holding quantity with adaptive precision based on the value size.

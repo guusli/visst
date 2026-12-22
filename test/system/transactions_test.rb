@@ -247,7 +247,7 @@ class TransactionsTest < ApplicationSystemTestCase
   test "keeps pending status beside the amount without crowding the name" do
     @user.update!(show_ai_sidebar: false)
     entry = create_transaction("Streaming subscription with a long merchant name", Date.current, 12.99)
-    entry.entryable.update!(extra: { "plaid" => { "pending" => true } })
+    entry.entryable.update!(extra: { "enable_banking" => { "pending" => true } })
     pending = "[title='#{I18n.t("transactions.transaction.pending_tooltip")}']"
 
     [ 390, 820, 1024, 1440 ].each do |width|
@@ -277,7 +277,7 @@ class TransactionsTest < ApplicationSystemTestCase
       assert_operator amount["height"], :<=, 24, "the amount should stay on one line at #{width}px"
     end
 
-    entry.entryable.update!(extra: { "plaid" => { "pending" => false } })
+    entry.entryable.update!(extra: { "enable_banking" => { "pending" => false } })
     visit transactions_url(per_page: @page_size)
     assert_no_selector "##{dom_id(entry)} #{pending}"
   end
@@ -285,7 +285,7 @@ class TransactionsTest < ApplicationSystemTestCase
   test "keeps pending amounts contained with both sidebars open" do
     @user.update!(show_ai_sidebar: true)
     entry = create_transaction("Pending payment", Date.current, 4321.09)
-    entry.entryable.update!(extra: { "plaid" => { "pending" => true } })
+    entry.entryable.update!(extra: { "enable_banking" => { "pending" => true } })
 
     [ 1100, 1280, 1440 ].each do |width|
       page.current_window.resize_to(width, 900)
@@ -402,7 +402,7 @@ class TransactionsTest < ApplicationSystemTestCase
     outflow = create_transaction("Bank of America online payment with a long bank descriptor", Date.current, 4321.09, tags: [ tags(:one), tags(:two) ])
     inflow = create_transaction("Payment received", Date.current, -4321.09, account: accounts(:credit_card))
     Transfer.create!(outflow_transaction: outflow.entryable, inflow_transaction: inflow.entryable)
-    outflow.entryable.update!(kind: "funds_movement", extra: { "plaid" => { "pending" => true }, "potential_posted_match" => { "entry_id" => inflow.id, "confidence" => "low" } })
+    outflow.entryable.update!(kind: "funds_movement", extra: { "enable_banking" => { "pending" => true }, "potential_posted_match" => { "entry_id" => inflow.id, "confidence" => "low" } })
     [ 820, 1024, 1440 ].each do |width|
       page.current_window.resize_to(width, 900)
       visit transactions_url(per_page: @page_size)

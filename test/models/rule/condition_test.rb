@@ -561,7 +561,7 @@ class Rule::ConditionTest < ActiveSupport::TestCase
   # against every unposted pending flag was never what a details rule meant.
   test "applies transaction_details condition without matching boolean or null literals" do
     entry = create_transaction(date: Date.current, account: @account, amount: 40, name: "Costco")
-    entry.transaction.update!(extra: { "plaid" => { "pending" => false, "payment_meta" => nil } })
+    entry.transaction.update!(extra: { "enable_banking" => { "pending" => false, "payment_meta" => nil } })
 
     assert_equal 0, details_matches("like", "false").count
     assert_equal 0, details_matches("like", "null").count

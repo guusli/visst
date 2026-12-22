@@ -519,8 +519,8 @@ class Holding::PortfolioCacheTest < ActiveSupport::TestCase
     Entry.delete_all
     Security::Price.create!(security: @security, date: 5.days.ago.to_date, price: 90, currency: "USD")
     @provider_link ||= begin
-      item = @account.family.coinstats_items.create!(name: "CoinStats", api_key: "test-key")
-      AccountProvider.create!(account: @account, provider: item.coinstats_accounts.create!(name: "Provider", currency: "USD"))
+      item = create_enable_banking_item(family: @account.family)
+      AccountProvider.create!(account: @account, provider: create_enable_banking_account(item: item, name: "Provider", currency: "USD"))
     end
     @account.holdings.create!(security: @security, date: 2.days.ago.to_date, qty: 0, price: 0, amount: 0, currency: "USD", account_provider: @provider_link)
     create_movement(@security, qty: 10, date: 1.day.ago.to_date)
@@ -610,8 +610,8 @@ class Holding::PortfolioCacheTest < ActiveSupport::TestCase
     # A holding the provider reported, not one a sync calculated
     def provider_holding(security, date:, price:, currency: "USD")
       @provider_link ||= begin
-        item = @account.family.coinstats_items.create!(name: "CoinStats", api_key: "test-key")
-        AccountProvider.create!(account: @account, provider: item.coinstats_accounts.create!(name: "Provider", currency: "USD"))
+        item = create_enable_banking_item(family: @account.family)
+        AccountProvider.create!(account: @account, provider: create_enable_banking_account(item: item, name: "Provider", currency: "USD"))
       end
       @account.holdings.create!(security: security, date: date, qty: 1, price: price, amount: price, currency: currency, account_provider: @provider_link)
     end

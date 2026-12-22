@@ -29,7 +29,7 @@ class Trade < ApplicationRecord
   INTERNAL_MOVEMENT_LABELS = %w[Transfer Sweep\ In Sweep\ Out].freeze
 
   # The labels that only say which side of the trade it is.
-  SIDE_LABELS = Trade::CreateForm::SECURITY_TRADE_LABELS.values_at("buy", "sell").freeze
+  SIDE_LABELS = %w[Buy Sell].freeze
 
   # Kept as the provider-facing label for direct wallet transfers. Cost-basis
   # calculations use INTERNAL_MOVEMENT_LABELS so API-created sweeps follow the
@@ -320,7 +320,7 @@ class Trade < ApplicationRecord
   def label_for_side(sell:)
     return investment_activity_label if investment_activity_label.present? && SIDE_LABELS.exclude?(investment_activity_label)
 
-    Trade::CreateForm::SECURITY_TRADE_LABELS[sell ? "sell" : "buy"]
+    sell ? "Sell" : "Buy"
   end
 
   private

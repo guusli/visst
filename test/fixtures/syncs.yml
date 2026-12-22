@@ -4,8 +4,8 @@ account:
   status: completed
   completed_at: <%= Time.now %>
 
-plaid_item:
-  syncable_type: PlaidItem
+enable_banking_item:
+  syncable_type: EnableBankingItem
   syncable: one
   status: completed
   completed_at: <%= Time.now %>

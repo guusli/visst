@@ -24,23 +24,10 @@
     <% end %>
 
     <%= turbo_frame_tag "modal" %>
-    <%# A controller can open the drawer on arrival by setting @drawer_src
-        (bills#show visited directly renders a bills view around the bill),
-        whichever template renders the page. %>
-    <% if @drawer_src %>
-      <%= turbo_frame_tag "drawer", src: @drawer_src, refresh: :morph %>
-    <% else %>
-      <%= turbo_frame_tag "drawer" %>
-    <% end %>
+    <%= turbo_frame_tag "drawer" %>
 
     <%# Custom overrides for browser's confirm API  %>
     <%= render "layouts/shared/confirm_dialog" %>
-
-    <% super_admin_bar_visible = Current.true_user&.super_admin? && show_super_admin_bar? %>
-    <% approval_bar_visible = Current.true_user&.impersonated_support_sessions&.initiated&.any? %>
-
-    <%= render "impersonation_sessions/super_admin_bar" if super_admin_bar_visible %>
-    <%= render "impersonation_sessions/approval_bar" if approval_bar_visible %>
 
     <%# Only surface the Sidekiq nudge to operators who can act on it. The
         Redis round-trip and banner render are both skipped for non-super-admins
@@ -54,17 +41,7 @@
           </div>
         <% end %>
       <% else %>
-        <%# Stack below any sticky impersonation bars instead of hard-coding
-            80px (`top-20`). Each bar is ~60px tall (`py-4` + content), so
-            adjust the fixed offset based on how many are visible. %>
-        <% banner_top_class = if super_admin_bar_visible && approval_bar_visible
-                               "top-36"
-                             elsif super_admin_bar_visible || approval_bar_visible
-                               "top-20"
-                             else
-                               "top-4"
-                             end %>
-        <div class="fixed z-40 <%= banner_top_class %> left-1/2 -translate-x-1/2 w-full max-w-2xl px-4">
+        <div class="fixed z-40 top-4 left-1/2 -translate-x-1/2 w-full max-w-2xl px-4">
           <%= render "shared/sidekiq_health_banner", health: current_sidekiq_health %>
         </div>
       <% end %>

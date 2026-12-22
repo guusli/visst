@@ -5,24 +5,14 @@ class TransfersController < ApplicationController
   # page reloads instead, as the stream would carry rows the page may not show.
   MAX_REDRAWN_PAIRED_ROWS = 10
 
-  before_action :set_transfer, only: %i[show destroy update update_tags mark_as_recurring]
-  before_action :set_accounts, only: %i[new create]
-
-  helper_method :new_transfer_idempotency_key
-
-  def new
-    @transfer = Transfer.new
-    @from_account_id = params[:from_account_id]
-    @tags = Current.family.tags.alphabetically
-  end
+  before_action :set_transfer, only: %i[show destroy update update_tags]
 
   def show
     @categories = Current.family.categories.alphabetically_by_hierarchy
     @tags = Current.family.tags.alphabetically
     assign_compact_row_context
 
-    # Whether the current user can hit `mark_as_recurring` (feature flag on)
-    # or switch the investment contribution: both need write access to BOTH
+    # Switching the investment contribution needs write access to BOTH
     # transfer endpoints. Gating the view controls on this avoids showing a
     # CTA that the controller would reject via `require_account_permission!`
     # for read-only sharers.
@@ -32,66 +22,7 @@ class TransfersController < ApplicationController
     @readable_account_ids = Account.accessible_by(Current.user).where(id: endpoint_ids).distinct.pluck(:id)
     writable_endpoint_count = Account.writable_by(Current.user).where(id: endpoint_ids).distinct.count
     both_endpoints_writable = endpoint_ids.size == 2 && writable_endpoint_count == 2
-    @can_mark_as_recurring_transfer = !Current.family.recurring_transactions_disabled? && both_endpoints_writable
     @can_switch_investment_contribution = both_endpoints_writable && @transfer.investment_contribution_switchable?
-  end
-
-  def create
-    # Validate user has write access to both accounts
-    source_account = accessible_accounts.find(transfer_params[:from_account_id])
-    destination_account = accessible_accounts.find(transfer_params[:to_account_id])
-
-    return unless require_account_permission!(source_account, redirect_path: transactions_path)
-    return unless require_account_permission!(destination_account, redirect_path: transactions_path)
-
-    @transfer = Transfer::Creator.new(
-      family: Current.family,
-      source_account_id: source_account.id,
-      destination_account_id: destination_account.id,
-      date: transfer_params[:date].present? ? Date.parse(transfer_params[:date]) : Date.current,
-      amount: transfer_params[:amount].to_d,
-      exchange_rate: transfer_params[:exchange_rate].presence&.to_d,
-      source_fee_amount: transfer_params[:source_fee_amount],
-      destination_fee_amount: transfer_params[:destination_fee_amount],
-      tag_ids: transfer_params[:tag_ids],
-      idempotency_key: submitted_idempotency_key
-    ).create
-
-    if @transfer.persisted?
-      success_message = "Transfer created"
-      respond_to do |format|
-        format.html { redirect_back_or_to transactions_path, notice: success_message }
-        format.turbo_stream { stream_redirect_back_or_to transactions_path, notice: success_message }
-      end
-    else
-      @from_account_id = transfer_params[:from_account_id]
-      @tags = Current.family.tags.alphabetically
-      render :new, status: :unprocessable_entity
-    end
-  rescue Money::ConversionError
-    @transfer ||= Transfer.new
-    @transfer.tag_ids = transfer_params[:tag_ids]
-    @transfer.errors.add(:base, t(".exchange_rate_unavailable"))
-    @from_account_id = transfer_params[:from_account_id]
-    set_accounts
-    @tags = Current.family.tags.alphabetically
-    render :new, status: :unprocessable_entity
-  rescue ArgumentError
-    @transfer ||= Transfer.new
-    @transfer.tag_ids = transfer_params[:tag_ids]
-    @transfer.errors.add(:date, t(".date_invalid"))
-    @from_account_id = transfer_params[:from_account_id]
-    set_accounts
-    @tags = Current.family.tags.alphabetically
-    render :new, status: :unprocessable_entity
-  rescue Transfer::Creator::StaleIdempotencyKeyError
-    @transfer ||= Transfer.new
-    @transfer.tag_ids = transfer_params[:tag_ids]
-    @transfer.errors.add(:base, t(".stale_form"))
-    @from_account_id = transfer_params[:from_account_id]
-    set_accounts
-    @tags = Current.family.tags.alphabetically
-    render :new, status: :unprocessable_entity
   end
 
   def update
@@ -177,64 +108,6 @@ class TransfersController < ApplicationController
     # Reject's order, so the two cannot deadlock on the row and the rejection.
     @transfer.with_lock { @transfer.reject! }
     redirect_back_or_to transactions_url, notice: t(".success")
-  end
-
-  def mark_as_recurring
-    if Current.family.recurring_transactions_disabled?
-      flash[:alert] = t("recurring_transactions.transfer_feature_disabled")
-      redirect_back_or_to transactions_path
-      return
-    end
-
-    source_account      = @transfer.from_account
-    destination_account = @transfer.to_account
-
-    if source_account.nil? || destination_account.nil?
-      flash[:alert] = t("recurring_transactions.unexpected_error")
-      redirect_back_or_to transactions_path
-      return
-    end
-
-    return unless require_account_permission!(source_account)
-    return unless require_account_permission!(destination_account)
-
-    if RecurringTransaction.transfer_series_for(@transfer)
-      flash[:alert] = t("recurring_transactions.transfer_already_exists")
-      respond_to do |format|
-        format.html { redirect_back_or_to transactions_path }
-      end
-      return
-    end
-
-    begin
-      RecurringTransaction.create_from_transfer(@transfer)
-      flash[:notice] = t("recurring_transactions.transfer_marked_as_recurring")
-      respond_to do |format|
-        format.html { redirect_back_or_to transactions_path }
-      end
-    rescue ActiveRecord::RecordInvalid, ActiveRecord::RecordNotUnique
-      # RecordNotUnique covers the race window between the series lookup and
-      # `create!` (the partial unique index protects us at the DB level). When
-      # the colliding series is the one we were creating, a concurrent request
-      # won the insert, which is the same outcome as marking it twice.
-      flash[:alert] = if RecurringTransaction.transfer_series_for(@transfer)
-        t("recurring_transactions.transfer_already_exists")
-      else
-        t("recurring_transactions.transfer_creation_failed")
-      end
-      respond_to do |format|
-        format.html { redirect_back_or_to transactions_path }
-      end
-    rescue StandardError => e
-      Rails.logger.error(
-        "transfers#mark_as_recurring failed: #{e.class} #{e.message} " \
-        "(transfer=#{@transfer&.id} family=#{Current.family&.id} user=#{Current.user&.id})"
-      )
-      flash[:alert] = t("recurring_transactions.unexpected_error")
-      respond_to do |format|
-        format.html { redirect_back_or_to transactions_path }
-      end
-    end
   end
 
   private
@@ -374,37 +247,6 @@ class TransfersController < ApplicationController
       return endpoints.first unless writable_endpoint
 
       fee_accounts.find { |account| !writable_ids.include?(account.id) } || writable_endpoint
-    end
-
-    def transfer_params
-      params.require(:transfer).permit(:from_account_id, :to_account_id, :amount, :date, :name, :excluded, :exchange_rate, :source_fee_amount, :destination_fee_amount, tag_ids: [])
-    end
-
-    # Anti-double-submit token: a random UUID rendered fresh on every "new
-    # transfer" form load, echoed back on submit, only ever trusted to look
-    # like something we could have generated (see
-    # Transfer::Creator#find_existing_transfer for how it's used to
-    # de-duplicate).
-    UUID_FORMAT = /\A[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\z/i
-    private_constant :UUID_FORMAT
-
-    def submitted_idempotency_key
-      key = params.dig(:transfer, :idempotency_key)
-      key if key.is_a?(String) && key.match?(UUID_FORMAT)
-    end
-
-    def new_transfer_idempotency_key
-      @new_transfer_idempotency_key ||= submitted_idempotency_key || SecureRandom.uuid
-    end
-
-    def set_accounts
-      @accounts = accessible_accounts
-        .active
-        .alphabetically
-        .includes(
-          :account_providers,
-          logo_attachment: :blob
-        )
     end
 
     def transfer_update_params

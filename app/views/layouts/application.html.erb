@@ -1,25 +1,8 @@
-<% intro_mode = Current.user&.ui_layout_intro? %>
-<% home_path = intro_mode ? chats_path : root_path %>
-<%# Assistant type "mcp_only" removes every chat surface. MCP is unaffected. %>
-<% assistant_enabled = Current.family.assistant_enabled? %>
-<% mobile_nav_items = if intro_mode
-  [
-    { name: t(".nav.home"), path: chats_path, icon: "home", icon_custom: false, active: page_active?(chats_path) },
-    { name: "Intro", path: intro_path, icon: "sparkles", icon_custom: false, active: page_active?(intro_path) }
-  ]
-else
-  [
-    { name: t(".nav.home"), path: root_path, icon: "pie-chart", icon_custom: false, active: page_active?(root_path) },
-    { name: t(".nav.transactions"), path: transactions_path, icon: "credit-card", icon_custom: false, active: page_active?(transactions_path) },
-    bills_nav_item,
-    { name: t(".nav.reports"), path: reports_path, icon: "chart-bar", icon_custom: false, active: page_active?(reports_path) },
-    plan_nav_item,
-    portfolio_nav_item,
-    ({ name: t(".nav.assistant"), path: chats_path, icon: "icon-assistant", icon_custom: true, active: page_active?(chats_path), mobile_only: true } if assistant_enabled)
-  ].compact
-end %>
+<% nav_items = [
+  { name: t(".nav.home"), path: root_path, icon: "pie-chart", icon_custom: false, active: page_active?(root_path) },
+  { name: t(".nav.transactions"), path: transactions_path, icon: "credit-card", icon_custom: false, active: page_active?(transactions_path) }
+] %>
 
-<% desktop_nav_items = mobile_nav_items.reject { |item| item[:mobile_only] } %>
 <% expanded_sidebar_class = "w-full" %>
 <% collapsed_sidebar_class = "w-0 overflow-hidden" %>
 
@@ -36,11 +19,9 @@ end %>
     <div
       class="hidden fixed inset-0 bg-surface z-20 h-full w-full pt-[calc(env(safe-area-inset-top)+0.75rem)] pr-3 pb-[calc(env(safe-area-inset-bottom)+0.75rem)] pl-3 overflow-y-auto transition-all duration-300"
       data-app-layout-target="mobileSidebar">
-      <% unless intro_mode %>
-        <div class="mb-2">
-          <%= icon("x", as_button: true, data: { action: "app-layout#closeMobileSidebar" }) %>
-        </div>
-      <% end %>
+      <div class="mb-2">
+        <%= icon("x", as_button: true, data: { action: "app-layout#closeMobileSidebar" }) %>
+      </div>
 
       <%= render(
         "accounts/account_sidebar_tabs",
@@ -52,15 +33,9 @@ end %>
 
     <%# MOBILE - Top nav %>
     <nav class="lg:hidden relative flex justify-between items-center p-3 pt-[calc(env(safe-area-inset-top)+0.75rem)]">
-      <% if intro_mode %>
-      <% else %>
-        <div class="flex items-center gap-1">
-          <%= icon("panel-left", as_button: true, data: { action: "app-layout#openMobileSidebar"}) %>
-          <%= render "layouts/shared/insights_button" %>
-        </div>
-      <% end %>
+      <%= icon("panel-left", as_button: true, data: { action: "app-layout#openMobileSidebar"}) %>
 
-      <%= link_to home_path, class: "absolute left-1/2 -translate-x-1/2" do %>
+      <%= link_to root_path, class: "absolute left-1/2 -translate-x-1/2" do %>
         <%= image_tag "logomark-color.svg", class: "w-9 h-9 mx-auto" %>
       <% end %>
 
@@ -75,7 +50,7 @@ end %>
           <%= icon("eye-off", size: "sm", data: { privacy_mode_target: "iconOff" }) %>
           <%= icon("eye", size: "sm", class: "hidden", data: { privacy_mode_target: "iconOn" }) %>
         </button>
-        <%= render "users/user_menu", user: Current.user, placement: "bottom-end", offset: 12, intro_mode: intro_mode %>
+        <%= render "users/user_menu", user: Current.user, placement: "bottom-end", offset: 12 %>
       </div>
     </nav>
 
@@ -83,13 +58,13 @@ end %>
     <div class="hidden lg:block border-r border-divider">
       <nav class="h-full flex flex-col shrink-0 w-[84px] py-4">
         <div class="pl-2 mb-3">
-          <%= link_to home_path, class: "block" do %>
+          <%= link_to root_path, class: "block" do %>
             <%= image_tag "logomark-color.svg", class: "w-9 h-9 mx-auto" %>
           <% end %>
         </div>
 
         <ul class="space-y-0.5">
-          <% desktop_nav_items.reject { |item| item[:mobile_only] }.each do |nav_item| %>
+          <% nav_items.each do |nav_item| %>
             <li>
               <%= render "layouts/shared/nav_item", **nav_item %>
             </li>
@@ -97,14 +72,7 @@ end %>
         </ul>
 
         <div class="pl-2 mt-auto mx-auto flex flex-col gap-2">
-          <%= render DS::Link.new(
-            variant: "icon",
-            icon: "message-circle-question",
-            href: "https://discord.gg/36ZGBsxYEK",
-            target: "_blank"
-          ) %>
-
-          <%= render "users/user_menu", user: Current.user, intro_mode: intro_mode %>
+          <%= render "users/user_menu", user: Current.user %>
         </div>
       </nav>
     </div>
@@ -127,27 +95,6 @@ end %>
           <div class="grow">
             <%= render "accounts/account_sidebar_tabs", family: Current.family, active_tab: @account_group_tab %>
           </div>
-
-          <% if Current.family.trialing? && !self_hosted? %>
-            <div class="px-4 py-3 space-y-4 bg-container shadow-border-xs rounded-xl">
-              <div class="flex items-start justify-between">
-                <div>
-                  <p class="text-sm font-medium text-primary"><%= t("layouts.trial.open_demo") %></p>
-                  <p class="text-sm text-secondary"><%= t("layouts.trial.data_deleted_in_days", days: Current.family.days_left_in_trial) %></p>
-                </div>
-
-                <%= render DS::Link.new(
-                  text: t("layouts.trial.contribute"),
-                  href: upgrade_subscription_path,
-                ) %>
-              </div>
-
-              <div class="flex items-center gap-0.5 h-1.5">
-                <div class="h-full bg-warning rounded-full" style="width: <%= Current.family.percentage_of_trial_completed %>%"></div>
-                <div class="h-full bg-surface-inset rounded-full" style="width: <%= Current.family.percentage_of_trial_remaining %>%"></div>
-              </div>
-            </div>
-          <% end %>
         <% end %>
       </div>
     <% end %>
@@ -159,38 +106,30 @@ end %>
         down to the padding's end (its negative margin takes nothing from the
         layout) and keeps the end of the page reachable. %>
     <%= tag.main id: "main", class: class_names("grow overflow-y-auto px-3 lg:px-10 w-full mx-auto pb-[calc(5rem+env(safe-area-inset-bottom))] lg:pb-0 after:block after:content-[''] after:h-[calc(5rem+env(safe-area-inset-bottom))] after:-mb-[calc(5rem+env(safe-area-inset-bottom))] lg:after:hidden"), data: { app_layout_target: "content", viewport_target: "content", notification_tray_target: "main" } do %>
-      <% unless intro_mode %>
-        <div class="hidden lg:flex gap-2 items-center justify-between mb-6 sticky top-0 z-10 -mx-3 lg:-mx-10 px-3 lg:px-10 py-4 bg-surface border-b border-tertiary">
-          <div class="flex items-center gap-2">
-            <%= icon("panel-left", as_button: true, data: { action: "app-layout#toggleLeftSidebar" }) %>
+      <div class="hidden lg:flex gap-2 items-center justify-between mb-6 sticky top-0 z-10 -mx-3 lg:-mx-10 px-3 lg:px-10 py-4 bg-surface border-b border-tertiary">
+        <div class="flex items-center gap-2">
+          <%= icon("panel-left", as_button: true, data: { action: "app-layout#toggleLeftSidebar" }) %>
 
-            <% if content_for?(:breadcrumbs) %>
-              <%= yield :breadcrumbs %>
-            <% else %>
-              <%= render "layouts/shared/breadcrumbs", breadcrumbs: breadcrumbs %>
-            <% end %>
-          </div>
-
-          <div class="flex items-center gap-2">
-            <%= render "layouts/shared/insights_button" %>
-
-            <button type="button"
-                    class="inline-flex items-center justify-center w-9 h-9 pointer-coarse:w-11 pointer-coarse:h-11 rounded-lg text-secondary hover:text-primary hover:bg-container-inset-hover transition-colors focus-ring"
-                    data-action="click->privacy-mode#toggle"
-                    data-privacy-mode-target="toggle"
-                    title="<%= t("layouts.application.privacy_mode") %>"
-                    aria-label="<%= t("layouts.application.privacy_mode") %>"
-                    aria-pressed="false">
-              <%= icon("eye-off", size: "sm", data: { privacy_mode_target: "iconOff" }) %>
-              <%= icon("eye", size: "sm", class: "hidden", data: { privacy_mode_target: "iconOn" }) %>
-            </button>
-
-            <% if assistant_enabled %>
-              <%= icon("panel-right", as_button: true, data: { action: "app-layout#toggleRightSidebar" }) %>
-            <% end %>
-          </div>
+          <% if content_for?(:breadcrumbs) %>
+            <%= yield :breadcrumbs %>
+          <% else %>
+            <%= render "layouts/shared/breadcrumbs", breadcrumbs: breadcrumbs %>
+          <% end %>
         </div>
-      <% end %>
+
+        <div class="flex items-center gap-2">
+          <button type="button"
+                  class="inline-flex items-center justify-center w-9 h-9 pointer-coarse:w-11 pointer-coarse:h-11 rounded-lg text-secondary hover:text-primary hover:bg-container-inset-hover transition-colors focus-ring"
+                  data-action="click->privacy-mode#toggle"
+                  data-privacy-mode-target="toggle"
+                  title="<%= t("layouts.application.privacy_mode") %>"
+                  aria-label="<%= t("layouts.application.privacy_mode") %>"
+                  aria-pressed="false">
+            <%= icon("eye-off", size: "sm", data: { privacy_mode_target: "iconOff" }) %>
+            <%= icon("eye", size: "sm", class: "hidden", data: { privacy_mode_target: "iconOn" }) %>
+          </button>
+        </div>
+      </div>
 
       <%= yield :system_alerts %>
 
@@ -201,46 +140,11 @@ end %>
       <%= yield %>
     <% end %>
 
-    <% if assistant_enabled %>
-      <%# DESKTOP - Right sidebar %>
-      <%= tag.div class: class_names(
-            "hidden lg:block relative h-full shrink-0 transition-[width] duration-300 border-divider",
-            Current.user.show_ai_sidebar? ? [expanded_sidebar_class, "border-l"] : [collapsed_sidebar_class, "border-l-0"],
-          ),
-          style: "max-width: var(--right-sidebar-width, 400px)",
-          inert: !Current.user.show_ai_sidebar?,
-          data: { app_layout_target: "rightSidebar", sidebar_resize_target: "rightSidebar" } do %>
-        <%= render "layouts/shared/sidebar_resize_handle", side: "right" %>
-        <%= tag.div id: "chat-container", class: "relative h-full px-4 overflow-y-auto", data: { controller: "chat hotkey", chat_response_timeout_value: Chat.response_timeout_ms, turbo_permanent: true } do %>
-          <div class="flex flex-col h-full justify-between shrink-0">
-            <%= turbo_frame_tag chat_frame, src: chat_view_path(@chat), loading: "lazy", class: "h-full" do %>
-              <div class="flex justify-center items-center h-full">
-                <%= icon("loader-circle", class: "animate-spin") %>
-              </div>
-            <% end %>
-          </div>
-
-          <% unless Current.user.ai_enabled? %>
-            <div class="absolute backdrop-blur-lg inset-0 h-full w-full flex flex-col justify-center items-center px-4">
-              <%= render "chats/ai_consent" %>
-            </div>
-          <% end %>
-        <% end %>
-      <% end %>
-    <% end %>
-
     <%# MOBILE - Bottom Nav %>
     <%= tag.nav class: "lg:hidden fixed bottom-0 left-0 right-0 bg-surface z-10 border-t border-tertiary flex justify-around pb-[env(safe-area-inset-bottom)]",
       data: { viewport_target: "bottomNav" } do %>
-      <% mobile_nav_items.reject { |item| item[:desktop_only] }.each do |nav_item| %>
+      <% nav_items.each do |nav_item| %>
         <%= render "layouts/shared/nav_item", **nav_item %>
-      <% end %>
-    <% end %>
-    <%# "What's new" release highlight: one dialog per deployed release,
-        shown on first interaction and tracked per account. %>
-    <% unless intro_mode %>
-      <% if (tag = pending_release_tag) %>
-        <%= render "layouts/shared/release_highlight", tag: tag %>
       <% end %>
     <% end %>
 <%# Preserve the account sidebar's group open/closed state across Turbo Drive navigations so the sidebar height stays stable and the scroll position is not clamped to the top. See the inline script below for details. %>

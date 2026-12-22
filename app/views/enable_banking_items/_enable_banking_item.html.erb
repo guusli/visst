@@ -1,6 +1,6 @@
 <%# locals: (enable_banking_item:, visible_accounts:) %>
 
-<% whole_connection_visible = ProviderItem::CardComponent.whole_connection_visible?(enable_banking_item, visible_accounts) %>
+<% whole_connection_visible = whole_connection_visible?(enable_banking_item, visible_accounts) %>
 
 <%= tag.div id: dom_id(enable_banking_item) do %>
   <%= render DS::Disclosure.new(variant: :card, open: true) do |disclosure| %>

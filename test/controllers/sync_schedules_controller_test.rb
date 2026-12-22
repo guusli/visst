@@ -3,8 +3,8 @@ require "test_helper"
 class SyncSchedulesControllerTest < ActionDispatch::IntegrationTest
   setup do
     sign_in @user = users(:family_admin)
-    @item = plaid_items(:one)
-    @target = { syncable_type: "PlaidItem", syncable_id: @item.id }
+    @item = enable_banking_items(:one)
+    @target = { syncable_type: "EnableBankingItem", syncable_id: @item.id }
   end
 
   test "the accounts page offers the schedule from a connection's menu" do
@@ -123,9 +123,9 @@ class SyncSchedulesControllerTest < ActionDispatch::IntegrationTest
   end
 
   test "a connection of another family is not found" do
-    other = PlaidItem.create!(family: families(:empty), plaid_id: "item_other", access_token: "token", name: "Elsewhere")
+    other = create_enable_banking_item(family: families(:empty))
 
-    get edit_sync_schedule_url(syncable_type: "PlaidItem", syncable_id: other.id)
+    get edit_sync_schedule_url(syncable_type: "EnableBankingItem", syncable_id: other.id)
 
     assert_response :not_found
   end

@@ -3,7 +3,7 @@ import { markLayoutAnimating } from "utils/layout_animating";
 
 // Connects to data-controller="dialog"
 export default class extends Controller {
-  static targets = ["leftSidebar", "rightSidebar", "mobileSidebar"];
+  static targets = ["leftSidebar", "mobileSidebar"];
   static values = { userId: String };
   static classes = [
     "expandedSidebar",
@@ -23,28 +23,12 @@ export default class extends Controller {
   toggleLeftSidebar() {
     const isOpen = this.leftSidebarTarget.classList.contains("w-full");
     this.#updateUserPreference("show_sidebar", !isOpen);
-    this.#toggleSidebarWidth(this.leftSidebarTarget, isOpen, "left");
+    this.#toggleSidebarWidth(this.leftSidebarTarget, isOpen);
   }
 
-  toggleRightSidebar() {
-    const isOpen = this.rightSidebarTarget.classList.contains("w-full");
-    this.#updateUserPreference("show_ai_sidebar", !isOpen);
-    this.#toggleSidebarWidth(this.rightSidebarTarget, isOpen, "right");
-  }
-
-  // For actions that send content into the chat sidebar (quick prompts,
-  // AI review): make sure it is visible, and never close it.
-  openRightSidebar() {
-    const isOpen = this.rightSidebarTarget.classList.contains("w-full");
-    if (isOpen) return;
-
-    this.#updateUserPreference("show_ai_sidebar", true);
-    this.#toggleSidebarWidth(this.rightSidebarTarget, false, "right");
-  }
-
-  #toggleSidebarWidth(el, isCurrentlyOpen, side) {
-    const expandedClasses = side === "left" ? [...this.expandedSidebarClasses, "border-r"] : [...this.expandedSidebarClasses, "border-l"];
-    const collapsedClasses = side === "left" ? [...this.collapsedSidebarClasses, "border-r-0"] : [...this.collapsedSidebarClasses, "border-l-0"];
+  #toggleSidebarWidth(el, isCurrentlyOpen) {
+    const expandedClasses = [...this.expandedSidebarClasses, "border-r"];
+    const collapsedClasses = [...this.collapsedSidebarClasses, "border-r-0"];
 
     markLayoutAnimating(el);
 

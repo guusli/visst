@@ -363,7 +363,7 @@ class CreditCardTest < ActiveSupport::TestCase
     charge(account, Date.new(2026, 9, 10), 100)
 
     pending = charge(account, Date.new(2026, 9, 11), 500)
-    Transaction.find(pending.entryable_id).update!(extra: { "plaid" => { "pending" => true } })
+    Transaction.find(pending.entryable_id).update!(extra: { "enable_banking" => { "pending" => true } })
 
     # A split parent is replaced by its children, so the 300 stays in the
     # statement once and the parent row itself never counts.
@@ -1186,7 +1186,7 @@ class CreditCardTest < ActiveSupport::TestCase
   test "an earlier close with no balance record yet sets no deadline" do
     card = interest_card(close_day: 10, due_day: nil)
     card.update!(due_days_after_close: 45)
-    card.account.update!(plaid_account: plaid_accounts(:one))
+    card.account.account_providers.create!(provider: create_enable_banking_account(item: enable_banking_items(:one)))
     charge(card.account, Date.new(2026, 9, 20), 100)
 
     as_of = Date.new(2026, 10, 12)
@@ -1704,7 +1704,7 @@ class CreditCardTest < ActiveSupport::TestCase
   # balance record, not from an empty scope read as nothing owed.
   test "a linked card's closed bill with no earlier entry is read from its balance record" do
     card = interest_card(close_day: 10, due_day: 26)
-    card.account.update!(plaid_account: plaid_accounts(:one))
+    card.account.account_providers.create!(provider: create_enable_banking_account(item: enable_banking_items(:one)))
     charge(card.account, Date.new(2026, 10, 14), 100)
     card.account.balances.create!(date: Date.new(2026, 10, 10), balance: 1000, start_cash_balance: 1000, cash_balance: 1000, currency: "USD")
 
@@ -1719,7 +1719,7 @@ class CreditCardTest < ActiveSupport::TestCase
   # nor the interest claims it was paid.
   test "a linked card's closed bill with no earlier entry or record is unknown" do
     card = interest_card(close_day: 10, due_day: 26)
-    card.account.update!(plaid_account: plaid_accounts(:one))
+    card.account.account_providers.create!(provider: create_enable_banking_account(item: enable_banking_items(:one)))
     charge(card.account, Date.new(2026, 10, 14), 100)
 
     summary = card.statement_summary(as_of: Date.new(2026, 10, 16), viewer: users(:family_admin))
@@ -1733,7 +1733,7 @@ class CreditCardTest < ActiveSupport::TestCase
   # says a bill was owed or that it went unpaid.
   test "an unknown closed bill does not keep its passed due date" do
     card = interest_card(close_day: 10, due_day: 26)
-    card.account.update!(plaid_account: plaid_accounts(:one))
+    card.account.account_providers.create!(provider: create_enable_banking_account(item: enable_banking_items(:one)))
     charge(card.account, Date.new(2026, 10, 14), 100)
 
     summary = card.statement_summary(as_of: Date.new(2026, 10, 27), viewer: users(:family_admin))
@@ -1748,7 +1748,7 @@ class CreditCardTest < ActiveSupport::TestCase
   # stays, whatever is known about the bill.
   test "an unknown closed bill keeps its due date until it passes" do
     card = interest_card(close_day: 10, due_day: 26)
-    card.account.update!(plaid_account: plaid_accounts(:one))
+    card.account.account_providers.create!(provider: create_enable_banking_account(item: enable_banking_items(:one)))
     charge(card.account, Date.new(2026, 10, 14), 100)
 
     assert_equal Date.new(2026, 10, 26), card.statement_summary(as_of: Date.new(2026, 10, 16), viewer: users(:family_admin)).due_date
@@ -2055,7 +2055,7 @@ class CreditCardTest < ActiveSupport::TestCase
     card = interest_card(close_day: 10, due_day: 26)
     charge(card.account, Date.new(2026, 9, 20), 1000)
     charge(card.account, Date.new(2026, 10, 15), 100)
-    card.account.update!(plaid_account: plaid_accounts(:one))
+    card.account.account_providers.create!(provider: create_enable_banking_account(item: enable_banking_items(:one)))
     last_close = Date.new(2026, 10, 10)
     as_of = Date.new(2026, 10, 16)
 
@@ -2075,7 +2075,7 @@ class CreditCardTest < ActiveSupport::TestCase
     card = interest_card(close_day: 10, due_day: 26)
     charge(card.account, Date.new(2026, 9, 20), 1000)
     charge(card.account, Date.new(2026, 10, 15), 100)
-    card.account.update!(plaid_account: plaid_accounts(:one))
+    card.account.account_providers.create!(provider: create_enable_banking_account(item: enable_banking_items(:one)))
 
     card.account.sync_later(window_start_date: Date.new(2026, 10, 17))
 
@@ -3621,7 +3621,7 @@ class CreditCardTest < ActiveSupport::TestCase
     end
 
     def plaid_card_account(plaid_id)
-      plaid_items(:one).plaid_accounts.create!(
+      enable_banking_items(:one).plaid_accounts.create!(
         name: "Plaid Card", plaid_id: plaid_id, plaid_type: "credit", plaid_subtype: "credit card", currency: "USD", current_balance: 1000
       )
     end
@@ -3681,7 +3681,7 @@ class CreditCardTest < ActiveSupport::TestCase
     def linked_card_with_printed_gap(opening_on: Date.new(2026, 10, 10))
       card = statement_card(close_day: 10, due_day: 26)
       card.update!(apr: 12)
-      card.account.update!(plaid_account: plaid_accounts(:one))
+      card.account.account_providers.create!(provider: create_enable_banking_account(item: enable_banking_items(:one)))
       card.account.entries.create!(
         name: "Opening balance", date: opening_on, amount: 200, currency: "USD",
         entryable: Valuation.new(kind: "opening_anchor")

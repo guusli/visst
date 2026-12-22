@@ -1,6 +1,8 @@
 class PagesController < ApplicationController
   include Periodable
 
+  CASHFLOW_INVESTED_COLOR = "#0d9488".freeze
+
   # Per-widget dashboard layout guardrails. Deterministic defaults the masonry
   # packer reads; users may override a grow widget's height via presets.
   #   col_span:   "single" | "full" (full spans both columns in 2-col mode)
@@ -8,17 +10,11 @@ class PagesController < ApplicationController
   #               false for content-sized widgets (tables, stat grids)
   #   min_height: floor in px
   DASHBOARD_SECTION_LAYOUTS = {
-    # Width-toggleable but full by default: the feed is much shorter than any
-    # other single-width widget, so defaulting to half leaves a grid hole the
-    # masonry can't backfill (dense placement needs a later card short enough
-    # to fit beside it, and none is). Users who pair it manually can go half.
-    "insights_feed"      => { col_span: "full",   grow: false, min_height: 0, width_toggle: true },
     "cashflow_sankey"    => { col_span: "full",   grow: false, min_height: 384, width_toggle: true },
     "money_flow"         => { col_span: "single", grow: false, min_height: 0,   width_toggle: true },
     "spending_trend"     => { col_span: "single", grow: true,  min_height: 208, width_toggle: true },
     "outflows_donut"     => { col_span: "single", grow: false, min_height: 0 },
     "cashflow_donut"     => { col_span: "single", grow: false, min_height: 0 },
-    "investment_summary" => { col_span: "single", grow: false, min_height: 0, width_toggle: true },
     "net_worth_chart"    => { col_span: "single", grow: true,  min_height: 208, width_toggle: true },
     "balance_sheet"      => { col_span: "single", grow: false, min_height: 0, width_toggle: true }
   }.freeze
@@ -41,15 +37,9 @@ class PagesController < ApplicationController
   DEFAULT_HEIGHT_PRESET = "auto"
 
   skip_authentication only: %i[redis_configuration_error privacy terms]
-  before_action :ensure_intro_guest!, only: :intro
 
   def dashboard
-    if Current.user&.ui_layout_intro?
-      redirect_to chats_path and return
-    end
-
     @balance_sheet = Current.family.balance_sheet
-    @investment_statement = Current.family.investment_statement
     @accounts = Current.user.accessible_accounts.visible.with_attached_logo
 
     @dashboard_view_params = dashboard_view_params
@@ -59,10 +49,6 @@ class PagesController < ApplicationController
     @just_shown_section = params[:shown_section]
 
     @breadcrumbs = [ [ t("breadcrumbs.home"), root_path ], [ t("breadcrumbs.dashboard"), nil ] ]
-  end
-
-  def intro
-    @breadcrumbs = [ [ t("breadcrumbs.home"), chats_path ], [ t("breadcrumbs.intro"), nil ] ]
   end
 
   def update_preferences
@@ -97,29 +83,6 @@ class PagesController < ApplicationController
     redirect_to root_path(view_params.merge(customize: true, **changed)), status: :see_other
   end
 
-  def changelog
-    @breadcrumbs = [ [ t("breadcrumbs.home"), root_path ], [ t("breadcrumbs.changelog"), nil ] ]
-    @release_notes = github_provider.fetch_latest_release_notes
-
-    # Fallback if no release notes are available
-    if @release_notes.nil?
-      @release_notes = {
-        avatar: "https://github.com/we-promise.png",
-        username: "we-promise",
-        name: t("pages.release_notes_unavailable.name"),
-        published_at: Date.current,
-        body: t("pages.release_notes_unavailable.body_html")
-      }
-    end
-
-    render layout: "settings"
-  end
-
-  def feedback
-    @breadcrumbs = [ [ t("breadcrumbs.home"), root_path ], [ t("breadcrumbs.feedback"), nil ] ]
-    render layout: "settings"
-  end
-
   def redis_configuration_error
     render layout: "blank"
   end
@@ -139,9 +102,7 @@ class PagesController < ApplicationController
         permitted["collapsed_sections"] = prefs[:collapsed_sections].to_unsafe_h if prefs[:collapsed_sections].respond_to?(:to_unsafe_h)
         permitted["section_order"] = prefs[:section_order] if prefs[:section_order].is_a?(Array)
         permitted["dashboard_section_layout"] = prefs[:dashboard_section_layout].to_unsafe_h if prefs[:dashboard_section_layout].respond_to?(:to_unsafe_h)
-        permitted["cashflow_sankey_group_by"] = prefs[:cashflow_sankey_group_by] if User::CASHFLOW_SANKEY_GROUPINGS.include?(prefs[:cashflow_sankey_group_by])
         permitted["net_cash_account_ids"] = prefs[:net_cash_account_ids].compact_blank if prefs[:net_cash_account_ids].is_a?(Array)
-        permitted["cashflow_preview_enabled"] = ActiveModel::Type::Boolean.new.cast(prefs[:cashflow_preview_enabled]) if prefs.key?(:cashflow_preview_enabled)
       end
     end
 
@@ -172,7 +133,6 @@ class PagesController < ApplicationController
     # called and its queries never run.
     def dashboard_section_builders
       {
-        "insights_feed" => -> { insights_feed_section },
         "cashflow_sankey" => -> {
           {
             key: "cashflow_sankey",
@@ -249,17 +209,6 @@ class PagesController < ApplicationController
             collapsible: true
           }
         },
-        "investment_summary" => -> {
-          {
-            key: "investment_summary",
-            title: "pages.dashboard.investment_summary.title",
-            partial: "pages/dashboard/investment_summary",
-            layout: section_layout("investment_summary"),
-            locals: { investment_statement: @investment_statement, period: @period },
-            visible: investment_summary_available?,
-            collapsible: true
-          }
-        },
         "net_worth_chart" => -> {
           {
             key: "net_worth_chart",
@@ -287,23 +236,9 @@ class PagesController < ApplicationController
 
     # Just enough for the hidden list, without running the widget's queries.
     # Widgets whose data depends on the period stay on offer, since another
-    # period may have something to show. Without investment accounts the
-    # investment summary never has anything to show, and without insights
-    # neither does the feed.
+    # period may have something to show.
     def hidden_dashboard_section(key)
-      return nil if key == "insights_feed" && !preview_features_enabled?
-
-      visible = case key
-      when "investment_summary" then investment_summary_available?
-      when "insights_feed" then Current.family.insights.visible.exists?
-      else @accounts.any?
-      end
-
-      { key: key, title: "pages.dashboard.#{key}.title", visible: visible }
-    end
-
-    def investment_summary_available?
-      @accounts.any? && @investment_statement.investment_accounts.any?
+      { key: key, title: "pages.dashboard.#{key}.title", visible: @accounts.any? }
     end
 
     # Use IncomeStatement for all cashflow data (now includes categorized trades)
@@ -325,25 +260,6 @@ class PagesController < ApplicationController
       )
     end
 
-    # Preview-gated, and omitted from the section list entirely rather than
-    # left in it with `visible: false`. Dropping it here means the two
-    # downstream behaviors fall out for free: the saved-order lookup finds
-    # nothing to map, and the insights_feed unshift special-case never fires.
-    def insights_feed_section
-      return nil unless preview_features_enabled?
-
-      insights = Current.family.insights.visible.ordered.limit(Insight::FEED_LIMIT)
-      {
-        key: "insights_feed",
-        title: "pages.dashboard.insights_feed.title",
-        partial: "pages/dashboard/insights_feed",
-        layout: section_layout("insights_feed"),
-        locals: { insights: insights },
-        visible: insights.any?,
-        collapsible: true
-      }
-    end
-
     def build_dashboard_sections
       hidden_keys = Current.user.dashboard_hidden_sections
       builders = dashboard_section_builders
@@ -359,15 +275,11 @@ class PagesController < ApplicationController
     end
 
     # The order the dashboard lays its widgets out in: the user's saved order,
-    # then any widget missing from it (future-proofing). The insights feed
-    # leads instead of appending: it's a proactive surface, and appending
-    # would bury it below the fold for every family with a saved order. Users
-    # can still drag it back down — that choice persists.
+    # then any widget missing from it (future-proofing).
     def ordered_dashboard_section_keys
       keys = dashboard_section_builders.keys
       saved = Current.user.dashboard_section_order & keys
-      unsaved = keys - saved
-      (unsaved & %w[insights_feed]) + saved + (unsaved - %w[insights_feed])
+      saved + (keys - saved)
     end
 
     # Resolves a section's layout guardrails, applying the user's height preset
@@ -384,10 +296,6 @@ class PagesController < ApplicationController
       end
 
       base.merge(col_span: col_span, height_preset: preset, height_px: DASHBOARD_HEIGHT_PRESETS.fetch(preset))
-    end
-
-    def github_provider
-      Provider::Registry.get_provider(:github)
     end
 
     def build_cashflow_sankey_data(net_totals, income_totals, expense_totals, currency, invested_total: nil)
@@ -407,7 +315,7 @@ class PagesController < ApplicationController
       total_invested = invested_total&.amount.to_f.round(2)
 
       # Central Cash Flow node, sized to whichever side is larger so a deficit
-      # (outflows above income) still balances, as IncomeStatement::Sankey does
+      # (outflows above income) still balances
       capacity = [ total_income, (total_expense + total_invested).round(2) ].max
       cash_flow_idx = add_node.call("cash_flow_node", "Cash Flow", capacity, 100.0, "var(--color-success)")
 
@@ -441,8 +349,8 @@ class PagesController < ApplicationController
       # Money moved into investments, for a family that does not count it as spending
       if total_invested.positive?
         percentage = capacity.zero? ? 0 : (total_invested / capacity * 100).round(1)
-        idx = add_node.call("invested_node", t("pages.dashboard.cashflow_preview.node_labels.invested"), total_invested, percentage, IncomeStatement::Sankey::INVESTED_COLOR)
-        links << { source: cash_flow_idx, target: idx, value: total_invested, color: IncomeStatement::Sankey::INVESTED_COLOR, percentage: percentage }
+        idx = add_node.call("invested_node", t("pages.dashboard.cashflow_preview.node_labels.invested"), total_invested, percentage, CASHFLOW_INVESTED_COLOR)
+        links << { source: cash_flow_idx, target: idx, value: total_invested, color: CASHFLOW_INVESTED_COLOR, percentage: percentage }
       end
 
       # Surplus/Deficit
@@ -944,9 +852,4 @@ class PagesController < ApplicationController
       }
     end
 
-    def ensure_intro_guest!
-      return if Current.user&.guest?
-
-      redirect_to root_path, alert: t("pages.intro.not_authorized", default: "Intro is only available to guest users.")
-    end
 end

@@ -47,22 +47,20 @@ module AiTestHelper
         Ai::Config::Model.new(endpoint: agent, name: "openclaw/main")
       ]
       routes = {
-        chat: %w[openai/gpt-4.1-mini agent/openclaw/main], bill_setup: %w[openai/gpt-4.1-mini],
-        extract_pdf: %w[openai/gpt-4.1-mini], embed: %w[embed/nomic-embed-text], categorize: %w[openai/gpt-4.1-mini],
-        shadow_categorize: %w[jev/jev-latest], detect_merchants: %w[openai/gpt-4.1-mini],
+        categorize: %w[openai/gpt-4.1-mini], shadow_categorize: %w[jev/jev-latest], detect_merchants: %w[openai/gpt-4.1-mini],
         enhance_merchants: %w[openai/gpt-4.1-mini]
       }
-      build_ai_config(models, routes, vector_store_backend: :pgvector)
+      build_ai_config(models, routes)
     end
   end
 
   # routes: feature => ["endpoint/model", ...], resolved against `models`.
-  def self.build_ai_config(models, routes, vector_store_backend: nil)
+  def self.build_ai_config(models, routes)
     lookup = models.index_by { "#{_1.endpoint.name}/#{_1.name}" }
     built = routes.to_h do |feature, names|
       [ feature, names.map { |name| Ai::Route.new(feature:, model: lookup.fetch(name)) } ]
     end
-    Ai::Config.new(endpoints: models.map(&:endpoint).uniq, models:, routes: built, vector_store_backend:)
+    Ai::Config.new(endpoints: models.map(&:endpoint).uniq, models:, routes: built)
   end
 
   module ClassMethods
@@ -167,7 +165,7 @@ module AiTestHelper
   # On a `judge` route the request is a JudgeRequest, answered by item id (FakeTransport#run_judge):
   #   stub_ai(:categorize) { |request| request.states.keys.index_with { { category: "Groceries" } } }
   #   requests = stub_ai(:categorize, returns: { categorizations: [ ... ] })
-  #   stub_ai(:bill_setup, raises: Ai::Error::Timeout)
+  #   stub_ai(:detect_merchants, raises: Ai::Error::Timeout)
   #   stub_ai { |request| request.model.endpoint.name == "gpu" ? raise(Ai::Error::InvalidOutput) : { ... } }
   def stub_ai(feature = nil, returns: nil, raises: nil, &block)
     requests = []
@@ -190,10 +188,10 @@ module AiTestHelper
   # use_ai_routes and use_ai_model_settings.
   #   use_ai_routes
   #   use_ai_routes(categorize: %w[gpu/qwen3-8b openai/gpt-4.1-mini])
-  #   use_ai_routes(chat: [])   # chat :not_configured, everything else routed
-  def use_ai_routes(vector_store_backend: :pgvector, **routes)
+  #   use_ai_routes(categorize: [])   # categorize :not_configured, everything else routed
+  def use_ai_routes(**routes)
     base = ai_test_config
-    use_ai_test_config(base.models, route_names(base).merge(routes), vector_store_backend:)
+    use_ai_test_config(base.models, route_names(base).merge(routes))
   end
 
   # Changes the test setup's models for the rest of the test, for budgets and the like, keeping the
@@ -202,7 +200,7 @@ module AiTestHelper
   #   use_ai_model_settings("gpu/qwen3-8b", batch_size: 2)
   def use_ai_model_settings(model = nil, **attributes)
     base = ai_test_config
-    use_ai_test_config(changed_models(base, model, attributes), route_names(base), vector_store_backend: base.vector_store_backend)
+    use_ai_test_config(changed_models(base, model, attributes), route_names(base))
   end
 
   # No AI configured for the rest of the test: every feature is :not_configured.
@@ -213,8 +211,8 @@ module AiTestHelper
 
   def ai_test_config = @ai_test_config || AiTestHelper.test_config
 
-  def use_ai_test_config(models, routes, vector_store_backend:)
-    @ai_test_config = Ai::Config.override = AiTestHelper.build_ai_config(models, routes, vector_store_backend:)
+  def use_ai_test_config(models, routes)
+    @ai_test_config = Ai::Config.override = AiTestHelper.build_ai_config(models, routes)
   end
 
   def route_names(config) = config.routes.transform_values { |list| list.map { "#{_1.endpoint.name}/#{_1.model.name}" } }

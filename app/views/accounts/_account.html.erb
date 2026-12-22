@@ -1,7 +1,5 @@
 <%# locals: (account:, return_to: nil) %>
 
-<% is_default = Current.user&.default_account_id == account.id %>
-
 <%= turbo_frame_tag dom_id(account) do %>
   <div class="relative p-4 flex items-center justify-between gap-3 group/account hover:bg-surface-hover"
        <% unless account.pending_deletion? %>
@@ -43,9 +41,6 @@
           <% if account.long_subtype_label %>
             <p class="text-sm text-secondary truncate"><%= account.long_subtype_label %></p>
           <% end %>
-          <% if account.supports_default? && is_default %>
-            <p class="text-xs text-secondary opacity-50"><%= t("accounts.account.default_label") %></p>
-          <% end %>
           <% if account.institution_name.present? %>
             <p class="sm:hidden text-sm text-secondary truncate"><%= account.institution_name %></p>
           <% end %>
@@ -79,20 +74,9 @@
           <% menu.with_item(variant: "link", text: t("accounts.account.sharing"), href: account_sharing_path(account), icon: "users", data: { turbo_frame: :modal }) %>
 
           <% if Current.user&.admin? %>
-            <% if !account.linked? && %w[Depository CreditCard Investment Crypto].include?(account.accountable_type) %>
+            <% if !account.linked? && %w[Depository CreditCard].include?(account.accountable_type) %>
               <% menu.with_item(variant: "link", text: t("accounts.account.link_provider"), href: select_provider_account_path(account), icon: "link", data: { turbo_frame: :modal }) %>
             <% elsif account.linked? %>
-              <%# Same-provider relink (e.g., card-replacement fraud). Only surfaced for
-                 SimpleFIN-linked accounts today; other providers can be added later. %>
-              <% if account.linked_to?("SimplefinAccount") %>
-                <% menu.with_item(
-                  variant: "link",
-                  text: t("accounts.account.change_simplefin_account"),
-                  href: select_existing_account_simplefin_items_path(account_id: account.id),
-                  icon: "arrow-left-right",
-                  data: { turbo_frame: :modal }
-                ) %>
-              <% end %>
               <% menu.with_item(variant: "link", text: t("accounts.account.unlink_provider"), href: confirm_unlink_account_path(account), icon: "unlink", data: { turbo_frame: :modal }) %>
             <% end %>
           <% end %>
@@ -111,12 +95,6 @@
             <% else %>
               <% menu.with_item(variant: "button", text: t("accounts.account.exclude_from_reports"), href: toggle_exclude_from_reports_account_path(account), method: :patch, icon: "eye-off", data: { turbo_frame: :_top }) %>
             <% end %>
-          <% end %>
-
-          <% if is_default %>
-            <% menu.with_item(variant: "button", text: t("accounts.account.remove_default"), href: remove_default_account_path(account), method: :patch, icon: "star-off", data: { turbo_frame: :_top }) %>
-          <% elsif account.eligible_for_transaction_default? %>
-            <% menu.with_item(variant: "button", text: t("accounts.account.set_default"), href: set_default_account_path(account), method: :patch, icon: "star", data: { turbo_frame: :_top }) %>
           <% end %>
 
           <% if account.owned_by?(Current.user) && !account.linked? %>

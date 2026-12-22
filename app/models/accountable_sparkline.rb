@@ -1,6 +1,6 @@
 # The sidebar sparkline of one account group, over the accounts the current user sees there.
 class AccountableSparkline
-  IDENTITY_COLUMNS = [ :id, :plaid_account_id, :simplefin_account_id, Arel.sql("account_providers.id") ].freeze
+  IDENTITY_COLUMNS = [ :id, Arel.sql("account_providers.id") ].freeze
 
   # #version of several groups, reading their account rows in one query.
   def self.versions(accountables)
@@ -86,8 +86,8 @@ class AccountableSparkline
     def requires_normalized_aggregation?
       return false unless %w[Investment Crypto].include?(@accountable.name)
 
-      account_identity_rows.any? do |_account_id, plaid_account_id, simplefin_account_id, account_provider_id|
-        plaid_account_id.present? || simplefin_account_id.present? || account_provider_id.present?
+      account_identity_rows.any? do |_account_id, account_provider_id|
+        account_provider_id.present?
       end
     end
 

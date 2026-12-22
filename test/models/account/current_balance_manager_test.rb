@@ -6,10 +6,10 @@ class Account::CurrentBalanceManagerTest < ActiveSupport::TestCase
     @linked_account = accounts(:connected)
 
     # Create account_provider to make the account actually linked
-    # (The fixture has plaid_account but that's the legacy association)
+    # (The fixture has bank_account but that's the legacy association)
     @linked_account.account_providers.find_or_create_by!(
-      provider_type: "PlaidAccount",
-      provider_id: plaid_accounts(:one).id
+      provider_type: "EnableBankingAccount",
+      provider_id: enable_banking_accounts(:one).id
     )
 
     # The reuse of an explained anchor is gated on BALANCE_REUSE_EXPLAINED_ANCHOR (default off).
@@ -592,7 +592,7 @@ class Account::CurrentBalanceManagerTest < ActiveSupport::TestCase
 
   test "does not move a stale anchor forward on an investment account" do
     investment = accounts(:investment)
-    investment.update!(plaid_account: plaid_accounts(:one))
+    investment.account_providers.create!(provider: create_enable_banking_account(item: enable_banking_items(:one)))
     assert investment.linked?
 
     day_one = Date.current
@@ -751,7 +751,7 @@ class Account::CurrentBalanceManagerTest < ActiveSupport::TestCase
         date: day_one,
         name: "Late payment",
         source: "plaid",
-        extra: { "plaid" => { "pending" => false } }
+        extra: { "enable_banking" => { "pending" => false } }
       )
 
       assert Account::CurrentBalanceManager.new(@linked_account).set_current_balance(980).success?
@@ -779,7 +779,7 @@ class Account::CurrentBalanceManagerTest < ActiveSupport::TestCase
       date: day_one,
       name: "Pending card payment",
       source: "plaid",
-      extra: { "plaid" => { "pending" => true } }
+      extra: { "enable_banking" => { "pending" => true } }
     )
     assert pending.transaction.pending?
 
@@ -795,7 +795,7 @@ class Account::CurrentBalanceManagerTest < ActiveSupport::TestCase
         name: "Posted card payment",
         source: "plaid",
         pending_transaction_id: "pending-400",
-        extra: { "plaid" => { "pending" => false, "pending_transaction_id" => "pending-400" } }
+        extra: { "enable_banking" => { "pending" => false, "pending_transaction_id" => "pending-400" } }
       )
       assert_equal pending.id, claimed.id
       assert_not claimed.transaction.reload.pending?

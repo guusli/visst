@@ -6,12 +6,7 @@ class AccountProviderTest < ActiveSupport::TestCase
     @family = families(:dylan_family)
 
     # Create provider items
-    @plaid_item = PlaidItem.create!(
-      family: @family,
-      plaid_id: "test_plaid_item",
-      access_token: "test_token",
-      name: "Test Bank"
-    )
+    @bank_item = create_enable_banking_item(family: @family)
 
     @simplefin_item = SimplefinItem.create!(
       family: @family,
@@ -20,14 +15,7 @@ class AccountProviderTest < ActiveSupport::TestCase
     )
 
     # Create provider accounts
-    @plaid_account = PlaidAccount.create!(
-      plaid_item: @plaid_item,
-      name: "Plaid Checking",
-      plaid_id: "plaid_123",
-      plaid_type: "depository",
-      currency: "USD",
-      current_balance: 1000
-    )
+    @bank_account = create_enable_banking_account(item: @bank_item, name: "Plaid Checking", currency: "USD", current_balance: 1000)
 
     @simplefin_account = SimplefinAccount.create!(
       simplefin_item: @simplefin_item,
@@ -43,7 +31,7 @@ class AccountProviderTest < ActiveSupport::TestCase
     # Should be able to link both Plaid and SimpleFin to same account
     plaid_provider = AccountProvider.create!(
       account: @account,
-      provider: @plaid_account
+      provider: @bank_account
     )
 
     simplefin_provider = AccountProvider.create!(
@@ -57,23 +45,16 @@ class AccountProviderTest < ActiveSupport::TestCase
   end
 
   test "prevents duplicate provider type for same account" do
-    # Create first PlaidAccount link
+    # Create first EnableBankingAccount link
     AccountProvider.create!(
       account: @account,
-      provider: @plaid_account
+      provider: @bank_account
     )
 
-    # Create another PlaidAccount
-    another_plaid_account = PlaidAccount.create!(
-      plaid_item: @plaid_item,
-      name: "Another Plaid Account",
-      plaid_id: "plaid_456",
-      plaid_type: "savings",
-      currency: "USD",
-      current_balance: 5000
-    )
+    # Create another EnableBankingAccount
+    another_plaid_account = create_enable_banking_account(item: @bank_item, name: "Another Plaid Account", currency: "USD", current_balance: 5000)
 
-    # Should not be able to link another PlaidAccount to same account
+    # Should not be able to link another EnableBankingAccount to same account
     duplicate_provider = AccountProvider.new(
       account: @account,
       provider: another_plaid_account
@@ -87,7 +68,7 @@ class AccountProviderTest < ActiveSupport::TestCase
     # Link provider to first account
     AccountProvider.create!(
       account: @account,
-      provider: @plaid_account
+      provider: @bank_account
     )
 
     # Try to link same provider to another account
@@ -95,7 +76,7 @@ class AccountProviderTest < ActiveSupport::TestCase
 
     duplicate_link = AccountProvider.new(
       account: another_account,
-      provider: @plaid_account
+      provider: @bank_account
     )
 
     assert_not duplicate_link.valid?
@@ -105,7 +86,7 @@ class AccountProviderTest < ActiveSupport::TestCase
   test "adapter method returns correct adapter" do
     provider = AccountProvider.create!(
       account: @account,
-      provider: @plaid_account
+      provider: @bank_account
     )
 
     adapter = provider.adapter
@@ -118,7 +99,7 @@ class AccountProviderTest < ActiveSupport::TestCase
   test "provider_name delegates to adapter" do
     plaid_provider = AccountProvider.create!(
       account: @account,
-      provider: @plaid_account
+      provider: @bank_account
     )
 
     simplefin_provider = AccountProvider.create!(
@@ -133,28 +114,28 @@ class AccountProviderTest < ActiveSupport::TestCase
   test "destroying account_provider does not destroy non-coinstats provider accounts" do
     provider = AccountProvider.create!(
       account: @account,
-      provider: @plaid_account
+      provider: @bank_account
     )
 
-    plaid_account_id = @plaid_account.id
+    plaid_account_id = @bank_account.id
 
-    assert PlaidAccount.exists?(plaid_account_id)
+    assert EnableBankingAccount.exists?(plaid_account_id)
 
     provider.destroy!
 
     # Non-CoinStats provider accounts should remain (can enter "needs setup" state)
-    assert PlaidAccount.exists?(plaid_account_id)
+    assert EnableBankingAccount.exists?(plaid_account_id)
   end
 
   test "destroying account_provider destroys coinstats provider account" do
-    coinstats_item = CoinstatsItem.create!(
+    bank_item = CoinstatsItem.create!(
       family: @family,
       name: "Test CoinStats",
       api_key: "test_key"
     )
 
-    coinstats_account = CoinstatsAccount.create!(
-      coinstats_item: coinstats_item,
+    bank_account = CoinstatsAccount.create!(
+      bank_item: bank_item,
       name: "Test Wallet",
       currency: "USD",
       current_balance: 1000
@@ -162,10 +143,10 @@ class AccountProviderTest < ActiveSupport::TestCase
 
     provider = AccountProvider.create!(
       account: @account,
-      provider: coinstats_account
+      provider: bank_account
     )
 
-    coinstats_account_id = coinstats_account.id
+    coinstats_account_id = bank_account.id
 
     assert CoinstatsAccount.exists?(coinstats_account_id)
 

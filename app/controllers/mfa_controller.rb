@@ -1,5 +1,5 @@
 class MfaController < ApplicationController
-  include WebauthnRelyingParty, DemoMfaRestriction
+  include WebauthnRelyingParty
 
   layout :determine_layout
   skip_authentication only: [ :verify, :verify_code, :webauthn_options, :verify_webauthn ]
@@ -9,7 +9,6 @@ class MfaController < ApplicationController
   # protect. One predicate on purpose: passed as separate `only:` and `if:`
   # options, each would skip the check on its own.
   skip_forgery_protection if: :code_submit_without_pending_sign_in?
-  before_action :require_mfa_enrollment_allowed, only: [ :new, :create ]
   before_action :require_local_password, only: [ :new, :create, :disable ]
 
   def new
@@ -36,7 +35,7 @@ class MfaController < ApplicationController
     when :accepted
       ActiveRecord::Base.transaction do
         @backup_codes = Current.user.enable_mfa!
-        SecurityAuditLog.log_mfa_enabled!(user: Current.user, request: request, actor: Current.true_user)
+        SecurityAuditLog.log_mfa_enabled!(user: Current.user, request: request, actor: Current.user)
       end
       render :backup_codes
     when :replayed
@@ -165,7 +164,7 @@ class MfaController < ApplicationController
     # compromised) shouldn't stay on just because the audit write failed.
     # Mirrors Settings::ApiKeysController#destroy.
     begin
-      SecurityAuditLog.log_mfa_disabled!(user: Current.user, request: request, actor: Current.true_user)
+      SecurityAuditLog.log_mfa_disabled!(user: Current.user, request: request, actor: Current.user)
     rescue ActiveRecord::ActiveRecordError => e
       Rails.logger.error("[Mfa] Failed to write audit log for disabled MFA (user #{Current.user.id}): #{e.message}")
     end

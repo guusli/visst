@@ -41,7 +41,7 @@
       <%= render DS::Link.new(
         icon: "plus",
         text: t("pages.dashboard.new"),
-        href: new_account_path,
+        href: new_enable_banking_item_path,
         frame: :modal,
         class: "hidden lg:inline-flex"
       ) %>
@@ -49,7 +49,7 @@
       <%= render DS::Link.new(
           variant: "icon-inverse",
           icon: "plus",
-          href: new_account_path,
+          href: new_enable_banking_item_path,
           frame: :modal,
           class: "rounded-full lg:hidden"
         ) %>
@@ -261,14 +261,6 @@
         </div>
         <div class="py-4" data-dashboard-section-target="content">
           <%= render partial: section[:partial], locals: section[:locals] %>
-          <%# Preview features reveal the opt-in. The comparison chart itself
-              stays hidden until this user turns that preference on. %>
-          <% if section[:key] == "cashflow_sankey" && preview_features_enabled? %>
-            <%= render "pages/dashboard/cashflow_preview_opt_in" %>
-            <% if Current.user.cashflow_preview_enabled? %>
-              <%= render "pages/dashboard/cashflow_preview", period: @period, legacy_data: section[:locals][:sankey_data] %>
-            <% end %>
-          <% end %>
         </div>
       </section>
     <% end %>

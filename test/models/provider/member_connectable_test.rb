@@ -3,7 +3,7 @@ require "test_helper"
 class Provider::MemberConnectableTest < ActiveSupport::TestCase
   test "Plaid is member connectable" do
     assert Provider::PlaidAdapter.member_connectable?
-    assert_equal PlaidItem, Provider::PlaidAdapter.connection_item_class
+    assert_equal EnableBankingItem, Provider::PlaidAdapter.connection_item_class
   end
 
   test "SimpleFIN is not member connectable" do

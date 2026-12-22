@@ -34,7 +34,7 @@ class IncomeStatement::ScopedTransactionsQueryEquivalenceTest < ActiveSupport::T
     transfer.entryable.update!(investment_activity_label: "Transfer")
 
     pending = create_transaction(account: @checking, amount: 20, date: 5.days.ago.to_date)
-    pending.entryable.update!(extra: { "simplefin" => { "pending" => true } })
+    pending.entryable.update!(extra: { "enable_banking" => { "pending" => true } })
 
     create_transaction(account: @savings, amount: 75, date: 10.days.ago.to_date)
 

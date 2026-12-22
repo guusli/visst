@@ -120,7 +120,7 @@ class AccountsHelperTest < ActionView::TestCase
   end
 
   test "sidebar cache key changes when a provider link is removed" do
-    link = AccountProvider.create!(account: accounts(:depository), provider: plaid_accounts(:one))
+    link = AccountProvider.create!(account: accounts(:depository), provider: create_enable_banking_account(item: enable_banking_items(:one)))
     before = sidebar_key
 
     link.destroy!

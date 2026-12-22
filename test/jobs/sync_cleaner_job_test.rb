@@ -42,7 +42,7 @@ class SyncCleanerJobTest < ActiveSupport::TestCase
   end
 
   test "clears provider activity fetch flags stuck by lost job chains" do
-    stuck = snaptrade_accounts(:fidelity_401k)
+    stuck = create_enable_banking_account(item: enable_banking_items(:one))
     stuck.update_columns(activities_fetch_pending: true, updated_at: 7.hours.ago)
 
     SyncCleanerJob.perform_now
@@ -78,7 +78,7 @@ class SyncCleanerJobTest < ActiveSupport::TestCase
   end
 
   test "activity-flag sweep isolates a failing model so later models still run" do
-    snaptrade = snaptrade_accounts(:fidelity_401k)
+    snaptrade = create_enable_banking_account(item: enable_banking_items(:one))
     snaptrade.update_columns(activities_fetch_pending: true, updated_at: 7.hours.ago)
 
     questrade = questrade_accounts(:one)

@@ -5,13 +5,13 @@
 # login/link/unlink events and has a `provider` column these events have no
 # use for.
 #
-# Scope: API key create/revoke, MFA enable/disable, password changes and
+# Scope: MFA enable/disable, password changes and
 # WebAuthn credential add/remove. Deliberately not (yet) covering email
 # change, session revocation, backup-code consumption/regeneration or role
 # elevation (the latter is Rails.logger-only in Admin::UsersController) —
 # left out to keep this PR reviewable, not because they're lower value.
 #
-# Currently console-only: nothing in app/views or the API reads this table
+# Currently console-only: nothing in app/views reads this table
 # (same as SsoAuditLog). There's no retention/pruning job — rows are kept
 # indefinitely, including after the user they're about is deleted, which is
 # deliberate (see the FK comment in the migration) but still an open
@@ -41,8 +41,6 @@ class SecurityAuditLog < ApplicationRecord
   end
 
   EVENT_TYPES = %w[
-    api_key_created
-    api_key_revoked
     mfa_enabled
     mfa_disabled
     password_changed
@@ -57,36 +55,6 @@ class SecurityAuditLog < ApplicationRecord
   scope :by_event, ->(event) { where(event_type: event) }
 
   class << self
-    # actor is the user who performed the change when it wasn't the account
-    # owner themselves — an admin resetting another user's password from
-    # Admin::UsersController, or a super admin impersonating the account
-    # owner. Callers should pass `Current.true_user`, not `Current.user`:
-    # `Current.user` resolves to the impersonated user during impersonation,
-    # which would attribute the actor's own action to their victim. Omitted
-    # from metadata whenever actor == user, so genuinely self-service changes
-    # don't carry a redundant actor_user_id.
-    def log_api_key_created!(user:, api_key:, request:, actor: nil)
-      create!(
-        user: user,
-        user_email: user.email,
-        event_type: "api_key_created",
-        ip_address: request.remote_ip,
-        user_agent: request.user_agent&.truncate(500),
-        metadata: actor_metadata(actor, user, api_key_id: api_key.id, name: api_key.name, scopes: api_key.scopes)
-      )
-    end
-
-    def log_api_key_revoked!(user:, api_key:, request:, actor: nil)
-      create!(
-        user: user,
-        user_email: user.email,
-        event_type: "api_key_revoked",
-        ip_address: request.remote_ip,
-        user_agent: request.user_agent&.truncate(500),
-        metadata: actor_metadata(actor, user, api_key_id: api_key.id, name: api_key.name)
-      )
-    end
-
     def log_mfa_enabled!(user:, request:, actor: nil)
       create!(
         user: user,

@@ -99,7 +99,7 @@ class Account::RunningBalanceCalculatorTest < ActiveSupport::TestCase
     Balance::Materializer.new(account, strategy: :forward).materialize_balances
 
     entry_1 = account.entries.create!(name: "Coffee", date: date, amount: 100, currency: "USD", entryable: Transaction.new, created_at: Time.utc(date.year, date.month, date.day, 9, 0, 0))
-    pending_transaction = Transaction.new(extra: { "plaid" => { "pending" => true } })
+    pending_transaction = Transaction.new(extra: { "enable_banking" => { "pending" => true } })
     pending_entry = account.entries.create!(name: "Pending charge", date: date, amount: 25, currency: "USD", entryable: pending_transaction, created_at: Time.utc(date.year, date.month, date.day, 10, 0, 0))
 
     running_balances = Account::RunningBalanceCalculator.new([ entry_1, pending_entry ]).running_balances

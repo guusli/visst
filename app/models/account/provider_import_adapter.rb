@@ -308,19 +308,6 @@ class Account::ProviderImportAdapter
       entry.save!
       entry.transaction.save! if entry.transaction.changed?
 
-      # Auto-resolve any open Goal pledges on this account whose tolerance
-      # window matches the posted transaction. Idempotent via the partial-unique
-      # index on transactions.extra->'goal'->>'pledge_id'.
-      #
-      # Short-circuit when the account isn't linked to any goal: a 2k-row
-      # historical Plaid import on an unlinked account otherwise pays one
-      # SELECT per row. goal_accounts membership is stable across a sync
-      # batch, so memoize once per adapter instance (one query per account
-      # synced, not per transaction).
-      if !incoming_pending && account_linked_to_any_goal?
-        GoalPledge::Reconciler.new(entry).run
-      end
-
       # AFTER save: For NEW posted transactions, check for fuzzy matches to SUGGEST (not auto-claim)
       # This handles tip adjustments where auto-matching is too risky
       if is_new_posted && allow_heuristic_matching
@@ -782,14 +769,6 @@ class Account::ProviderImportAdapter
       )
 
       entry.save!
-
-      # Coins arriving in a wallet are its deposits (GoalPledge.deposit_trade?).
-      # After commit, because a wallet writes the trade inside its own
-      # transaction. A re-imported trade is skipped by the reconciler once
-      # stamped.
-      if GoalPledge.deposit_trade?(entry) && account_linked_to_any_goal?
-        GoalPledge::Reconciler.run_after_commit(entry)
-      end
 
       entry
     end
@@ -1279,14 +1258,6 @@ class Account::ProviderImportAdapter
       transaction_id = entry.transaction.id
       transfers = Transfer.eager_load(inflow_transaction: { entry: :account }, outflow_transaction: { entry: :account })
       transfers.where(inflow_transaction_id: transaction_id).or(transfers.where(outflow_transaction_id: transaction_id)).first
-    end
-
-    # Memoized per adapter instance (which is per-account). Membership in
-    # goal_accounts is stable across a sync batch.
-    def account_linked_to_any_goal?
-      return @account_linked_to_any_goal if defined?(@account_linked_to_any_goal)
-
-      @account_linked_to_any_goal = account.linked_to_goal?
     end
 
     # Writes provider-owned metadata onto the transaction.

@@ -165,4 +165,12 @@ module AccountsHelper
 
     options
   end
+
+  # The viewer may see the connection's account counts and the account names in
+  # its sync summary: anyone who sees every linked account, admin or not. Before
+  # any account is linked there are none to hide, and only an admin, who sets
+  # them up, gets the counts.
+  def whole_connection_visible?(item, visible_accounts)
+    item.accounts.any? ? visible_accounts.size == item.accounts.size : Current.user&.admin? == true
+  end
 end

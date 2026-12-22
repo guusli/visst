@@ -4,6 +4,8 @@ en:
     destroy:
       success: Your account has been deleted.
     update:
+      ai_disabled: AI is now off. Your transactions are no longer sent to an AI model.
+      ai_enabled: AI is now on. New bank transactions are categorized as they arrive.
       email_change_failed: Failed to change email address.
       email_change_initiated: Please check your new email address for confirmation
         instructions.

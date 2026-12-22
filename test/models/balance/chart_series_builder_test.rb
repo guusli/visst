@@ -718,8 +718,8 @@ class Balance::ChartSeriesBuilderTest < ActiveSupport::TestCase
     account = accounts(:investment)
     account.holdings.destroy_all
     security = securities(:aapl)
-    item = account.family.coinstats_items.create!(name: "CoinStats", api_key: "test-key")
-    provider = AccountProvider.create!(account: account, provider: item.coinstats_accounts.create!(name: "Provider", currency: "USD"))
+    item = create_enable_banking_item(family: account.family)
+    provider = AccountProvider.create!(account: account, provider: create_enable_banking_account(item: item, name: "Provider", currency: "USD"))
 
     create_holding(account: account, security: security, date: 2.days.ago.to_date, qty: 10, price: 100, cost_basis: 0)
       .update_columns(cost_basis_source: "calculated")
@@ -878,7 +878,7 @@ class Balance::ChartSeriesBuilderTest < ActiveSupport::TestCase
     account = accounts(:investment)
     account.holdings.destroy_all
     account.entries.destroy_all
-    link = AccountProvider.create!(account: account, provider: plaid_accounts(:one))
+    link = AccountProvider.create!(account: account, provider: create_enable_banking_account(item: enable_banking_items(:one)))
 
     [ [ securities(:aapl), Date.current, 10, 110, 90 ], [ securities(:msft), 2.days.ago.to_date, 5, 60, 50 ] ].each do |security, date, qty, price, basis|
       account.holdings.create!(
@@ -1004,7 +1004,7 @@ class Balance::ChartSeriesBuilderTest < ActiveSupport::TestCase
     account = accounts(:investment)
     account.holdings.destroy_all
     account.entries.destroy_all
-    link = AccountProvider.create!(account: account, provider: plaid_accounts(:one))
+    link = AccountProvider.create!(account: account, provider: create_enable_banking_account(item: enable_banking_items(:one)))
     aapl = securities(:aapl)
     msft = securities(:msft)
     [ aapl, msft ].each do |security|
@@ -1354,7 +1354,7 @@ class Balance::ChartSeriesBuilderTest < ActiveSupport::TestCase
     lay_balance account: account, date: @day_one, opening: 1_000, closing: 1_000
     deposit(account: account, date: @day_one + 1, amount: 300).update!(excluded: true)
     account.entries.create!(name: "Deposit", date: @day_one + 2, amount: -700, currency: "USD",
-                            entryable: Transaction.new(kind: "standard", extra: { "simplefin" => { "pending" => true } }))
+                            entryable: Transaction.new(kind: "standard", extra: { "enable_banking" => { "pending" => true } }))
 
     amounts = contributions_builder(account).net_contributions_series.values.map { |v| v.value.amount }
 
@@ -1532,8 +1532,8 @@ class Balance::ChartSeriesBuilderTest < ActiveSupport::TestCase
     end
 
     def link_provider(account, name: "Provider")
-      item = account.family.coinstats_items.create!(name: name, api_key: "test-key")
-      AccountProvider.create!(account: account, provider: item.coinstats_accounts.create!(name: name, currency: account.currency))
+      item = create_enable_banking_item(family: account.family)
+      AccountProvider.create!(account: account, provider: create_enable_banking_account(item: item, name: name, currency: account.currency))
     end
 
     def create_provider_holding(account:, link:, security:, date:, qty:, price:, cost_basis:)

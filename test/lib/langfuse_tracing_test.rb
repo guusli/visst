@@ -109,25 +109,6 @@ class LangfuseTracingTest < ActiveSupport::TestCase
     client&.shutdown
   end
 
-  # LangfuseTraceable, which chat's providers keep; the AI plumbing traces through
-  # Ai::Instrumentation::LangfuseSubscriber.
-  TracedThing = Class.new do
-    include LangfuseTraceable
-    public :create_langfuse_trace, :finish_langfuse_trace
-  end
-
-  test "a finished root records its error level and output" do
-    Rails.configuration.x.stubs(:langfuse).returns(@client)
-    with_env_overrides("LANGFUSE_PUBLIC_KEY" => "pk-test", "LANGFUSE_SECRET_KEY" => "sk-test") do
-      thing = TracedThing.new
-      thing.finish_langfuse_trace(trace: thing.create_langfuse_trace(name: "chat", input: {}), output: { error: "LLM unavailable" }, level: "ERROR")
-    end
-
-    span = @exporter.finished_spans.sole
-    assert_equal "ERROR", span.attributes["langfuse.observation.level"]
-    assert_equal({ "error" => "LLM unavailable" }, JSON.parse(span.attributes["langfuse.observation.output"]))
-  end
-
   test "shutdown flushes pending observations and a failed flush reports failure" do
     request = stub_request(:post, "https://langfuse.test/api/public/otel/v1/traces").to_return(status: 401)
     client = LangfuseTracing.new(public_key: "pk-test", secret_key: "sk-test", host: "https://langfuse.test")
@@ -137,13 +118,5 @@ class LangfuseTracingTest < ActiveSupport::TestCase
     client.trace(name: "second", input: "prompt").end(output: "response")
     client.shutdown
     assert_requested request, times: 2
-  end
-
-  test "a tracing finalization failure is logged, not raised" do
-    trace = mock
-    trace.expects(:end).raises(StandardError, "Tracing unavailable")
-    Rails.logger.expects(:warn).with("Langfuse trace finalization failed: StandardError: Tracing unavailable")
-
-    assert_nil TracedThing.new.finish_langfuse_trace(trace:, output: { error: "LLM unavailable" }, level: "ERROR")
   end
 end

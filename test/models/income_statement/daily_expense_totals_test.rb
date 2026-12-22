@@ -27,7 +27,7 @@ class IncomeStatement::DailyExpenseTotalsTest < ActiveSupport::TestCase
     create_transaction(account: @checking, amount: 40, date: Date.current, kind: "funds_movement")
     create_transaction(account: @checking, amount: 30, date: Date.current, kind: "cc_payment")
     pending_entry = create_transaction(account: @checking, amount: 20, date: Date.current)
-    pending_entry.entryable.update!(extra: { "simplefin" => { "pending" => true } })
+    pending_entry.entryable.update!(extra: { "enable_banking" => { "pending" => true } })
     create_transaction(account: @checking, amount: 10, date: Date.current)
 
     series = daily_series

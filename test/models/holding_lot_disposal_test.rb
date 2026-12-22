@@ -855,9 +855,9 @@ class HoldingLotDisposalTest < ActiveSupport::TestCase
     end
 
     def link_account
-      coinstats_item = @family.coinstats_items.create!(name: "CoinStats", api_key: "test-key")
-      coinstats_account = coinstats_item.coinstats_accounts.create!(name: "Provider", currency: "USD")
-      @account_provider = AccountProvider.create!(account: @account, provider: coinstats_account)
+      bank_item = create_enable_banking_item(family: @family)
+      bank_account = create_enable_banking_account(item: bank_item, name: "Provider", currency: "USD")
+      @account_provider = AccountProvider.create!(account: @account, provider: bank_account)
     end
 
     def priced_security(ticker, price)

@@ -2,7 +2,7 @@ require "test_helper"
 
 class SyncScheduleTest < ActiveSupport::TestCase
   setup do
-    @item = plaid_items(:one)
+    @item = enable_banking_items(:one)
   end
 
   test "only the offered intervals are accepted" do
@@ -35,7 +35,7 @@ class SyncScheduleTest < ActiveSupport::TestCase
   test "schedulable associations are the family's syncable item associations" do
     associations = SyncSchedule.schedulable_associations
 
-    assert_equal :plaid_items, associations["PlaidItem"]
+    assert_equal :plaid_items, associations["EnableBankingItem"]
     assert_equal :truelayer_items, associations["TruelayerItem"]
     assert_not associations.key?("Account")
   end
@@ -114,7 +114,7 @@ class SyncScheduleTest < ActiveSupport::TestCase
   # pass the uniqueness validation; the unique index turns the second away.
   test "assign applies the interval to a schedule created by a concurrent request" do
     assert_nil @item.sync_schedule
-    competing = SyncSchedule.create!(syncable_type: "PlaidItem", syncable_id: @item.id, interval_minutes: 60)
+    competing = SyncSchedule.create!(syncable_type: "EnableBankingItem", syncable_id: @item.id, interval_minutes: 60)
     ActiveRecord::Validations::UniquenessValidator.any_instance.stubs(:validate_each)
 
     schedule = SyncSchedule.assign(@item, 30)

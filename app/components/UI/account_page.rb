@@ -1,6 +1,5 @@
 class UI::AccountPage < ApplicationComponent
-  attr_reader :account, :chart_view, :chart_period, :loan_chart, :as_of, :statement_coverage, :statements,
-              :reconciliation_statuses, :reconciliation_indicator, :can_manage_statements
+  attr_reader :account, :chart_view, :chart_period, :loan_chart, :as_of, :reconciliation_indicator
 
   renders_one :activity_feed, ->(feed_data:, pagy:, search:, compact: false, group_by_date: true, running_balances: {}, q: {}) { UI::Account::ActivityFeed.new(feed_data: feed_data, pagy: pagy, search: search, compact: compact, group_by_date: group_by_date, running_balances: running_balances, q: q) }
 
@@ -13,11 +12,8 @@ class UI::AccountPage < ApplicationComponent
   # `loan_extra_projection` the projection with it applied, on the same
   # `as_of`; nil when no extra applies.
   def initialize(account:, chart_view: nil, chart_period: nil, loan_chart: nil, as_of: Date.current, active_tab: nil,
-                 statement_coverage: nil, statements: [], reconciliation_statuses: {}, reconciliation_indicator: nil,
-                 can_manage_statements: false, loan_projection: nil, loan_extra_projection: nil, extra_repayment: nil,
-                 chart_card_requested: true)
+                 reconciliation_indicator: nil, loan_projection: nil, loan_extra_projection: nil, extra_repayment: nil)
     @account = account
-    @chart_card_requested = chart_card_requested
     @chart_view = chart_view
     @chart_period = chart_period
     @loan_chart = loan_chart
@@ -26,11 +22,7 @@ class UI::AccountPage < ApplicationComponent
     @extra_repayment = extra_repayment
     @as_of = as_of
     @active_tab = active_tab
-    @statement_coverage = statement_coverage
-    @statements = statements
-    @reconciliation_statuses = reconciliation_statuses
     @reconciliation_indicator = reconciliation_indicator
-    @can_manage_statements = can_manage_statements
   end
 
   def id
@@ -60,20 +52,14 @@ class UI::AccountPage < ApplicationComponent
   end
 
   def tabs
-    base_tabs = case account.accountable_type
-    when "Investment", "Crypto"
-      [ :activity, :holdings ]
+    case account.accountable_type
     when "Loan"
       account.loan.amortizable? ? [ :activity, :overview, :schedule, :extra_repayments ] : [ :activity, :overview ]
     when "CreditCard"
       [ :activity, :overview ]
-    when "Property", "Vehicle"
-      [ :activity, :overview ]
     else
       [ :activity ]
     end
-
-    base_tabs + [ :statements ]
   end
 
   def fx_coverage_start_date
@@ -122,42 +108,13 @@ class UI::AccountPage < ApplicationComponent
       locals = { account: account }
       locals[:as_of] = as_of if %w[Loan CreditCard].include?(account.accountable_type)
       render "#{accountable_view_folder}/tabs/#{tab}", **locals
-    when :holdings
-      # Accountable is responsible for implementing the partial in the correct folder
-      render "#{accountable_view_folder}/tabs/#{tab}", account: account
     when :schedule
       render "loans/tabs/schedule", account: account, as_of: as_of, projection: loan_projection
     when :extra_repayments
       render "loans/tabs/extra_repayments",
              account: account, projection: loan_projection, extra_projection: @loan_extra_projection,
              extra_repayment: extra_repayment
-    when :statements
-      render_statement_tab
     end
-  end
-
-  def render_statement_tab
-    return render "accounts/show/statements_frame", **statement_tab_locals if statement_tab_loaded?
-
-    turbo_frame_tag statement_tab_frame_id, src: helpers.account_path(account, tab: "statements"), loading: :lazy
-  end
-
-  def statement_tab_loaded?
-    statement_coverage.present?
-  end
-
-  def statement_tab_frame_id
-    dom_id(account, :statements_tab)
-  end
-
-  def statement_tab_locals
-    {
-      account: account,
-      coverage: statement_coverage,
-      statements: statements,
-      reconciliation_statuses: reconciliation_statuses,
-      can_manage_statements: can_manage_statements
-    }
   end
 
   private

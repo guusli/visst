@@ -3,10 +3,8 @@ class DataCleanerJob < ApplicationJob
 
   def perform
     clean_old_merchant_associations
-    clean_expired_archived_exports
     clean_stale_enable_banking_psu_ips
     clean_abandoned_ai_generation_runs
-    clean_old_ai_suggestions
     clean_old_ai_comparisons
   end
 
@@ -17,14 +15,6 @@ class DataCleanerJob < ApplicationJob
       ended_count = Ai::GenerationRun.sweep
 
       Rails.logger.info("DataCleanerJob: Ended #{ended_count} abandoned AI generation runs") if ended_count > 0
-    end
-
-    # Nothing reads a suggestion once its dialog is closed; the row is only the
-    # job's hand-off to the browser, so a week is plenty.
-    def clean_old_ai_suggestions
-      deleted_count = RecurringTransaction::Suggestion.where(created_at: ...7.days.ago).delete_all
-
-      Rails.logger.info("DataCleanerJob: Deleted #{deleted_count} old AI bill suggestions") if deleted_count > 0
     end
 
     # Shadow-mode results are a diagnostic, kept a fixed 90 days whatever DEBUG_LOG_RETENTION_DAYS
@@ -42,12 +32,6 @@ class DataCleanerJob < ApplicationJob
         .delete_all
 
       Rails.logger.info("DataCleanerJob: Deleted #{deleted_count} old merchant associations") if deleted_count > 0
-    end
-
-    def clean_expired_archived_exports
-      deleted_count = ArchivedExport.expired.destroy_all.count
-
-      Rails.logger.info("DataCleanerJob: Deleted #{deleted_count} expired archived exports") if deleted_count > 0
     end
 
     # Iterated (rather than a single update_all) so each cleared item can be

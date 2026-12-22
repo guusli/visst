@@ -18,7 +18,7 @@ class LoansControllerLockingTest < ActionDispatch::IntegrationTest
 
   teardown do
     @account&.destroy!
-    @plaid_account&.destroy!
+    @bank_account&.destroy!
     @user&.destroy!
   end
 
@@ -90,11 +90,8 @@ class LoansControllerLockingTest < ActionDispatch::IntegrationTest
   end
 
   test "a linked loan rolls back a rejected balance edit and saves its anchor on retry" do
-    @plaid_account = PlaidAccount.create!(
-      plaid_item: plaid_items(:one), plaid_id: SecureRandom.uuid, name: "Linked loan", currency: "USD",
-      current_balance: 100_000, plaid_type: "loan", plaid_subtype: "mortgage"
-    )
-    @account.account_providers.create!(provider: @plaid_account)
+    @bank_account = create_enable_banking_account(item: enable_banking_items(:one), name: "Linked loan", currency: "USD", current_balance: 100_000)
+    @account.account_providers.create!(provider: @bank_account)
     assert @account.reload.linked?
     snapshot = @account.loan.rate_schedule_snapshot
 

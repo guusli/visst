@@ -17,7 +17,7 @@ class Balance::LinkedInvestmentSeriesNormalizerTest < ActiveSupport::TestCase
       amount: 100,
       currency: "USD",
       source: "plaid",
-      entryable: Transaction.new(extra: { "plaid" => { "pending" => true } })
+      entryable: Transaction.new(extra: { "enable_banking" => { "pending" => true } })
     )
     account.entries.create!(
       date: posted_date,
@@ -249,9 +249,9 @@ class Balance::LinkedInvestmentSeriesNormalizerTest < ActiveSupport::TestCase
       currency: "USD",
       accountable: Investment.new
     )
-    coinstats_item = account.family.coinstats_items.create!(name: "CoinStats", api_key: "test-key")
-    coinstats_account = coinstats_item.coinstats_accounts.create!(name: "Provider", currency: "USD")
-    account.account_providers.create!(provider: coinstats_account)
+    bank_item = create_enable_banking_item(family: account.family)
+    bank_account = create_enable_banking_account(item: bank_item, name: "Provider", currency: "USD")
+    account.account_providers.create!(provider: bank_account)
 
     opening_date = 8.days.ago.to_date
     account.family.update!(date_format: "%Y-%m-%d")
@@ -296,9 +296,9 @@ class Balance::LinkedInvestmentSeriesNormalizerTest < ActiveSupport::TestCase
       currency: "USD",
       accountable: Investment.new
     )
-    coinstats_item = account.family.coinstats_items.create!(name: "CoinStats", api_key: "test-key")
-    coinstats_account = coinstats_item.coinstats_accounts.create!(name: "Provider", currency: "USD")
-    account.account_providers.create!(provider: coinstats_account)
+    bank_item = create_enable_banking_item(family: account.family)
+    bank_account = create_enable_banking_account(item: bank_item, name: "Provider", currency: "USD")
+    account.account_providers.create!(provider: bank_account)
 
     opening_date = 7.days.ago.to_date
     account.set_opening_anchor_balance(balance: 0, date: opening_date)
@@ -341,9 +341,9 @@ class Balance::LinkedInvestmentSeriesNormalizerTest < ActiveSupport::TestCase
       currency: "USD",
       accountable: Investment.new
     )
-    coinstats_item = account.family.coinstats_items.create!(name: "CoinStats", api_key: "test-key")
-    coinstats_account = coinstats_item.coinstats_accounts.create!(name: "Provider", currency: "USD")
-    account.account_providers.create!(provider: coinstats_account)
+    bank_item = create_enable_banking_item(family: account.family)
+    bank_account = create_enable_banking_account(item: bank_item, name: "Provider", currency: "USD")
+    account.account_providers.create!(provider: bank_account)
 
     first_activity_date = 10.days.ago.to_date
     account.entries.create!(
@@ -384,9 +384,9 @@ class Balance::LinkedInvestmentSeriesNormalizerTest < ActiveSupport::TestCase
       currency: "USD",
       accountable: Investment.new
     )
-    coinstats_item = account.family.coinstats_items.create!(name: "CoinStats", api_key: "test-key")
-    coinstats_account = coinstats_item.coinstats_accounts.create!(name: "Provider", currency: "USD")
-    account.account_providers.create!(provider: coinstats_account)
+    bank_item = create_enable_banking_item(family: account.family)
+    bank_account = create_enable_banking_account(item: bank_item, name: "Provider", currency: "USD")
+    account.account_providers.create!(provider: bank_account)
 
     opening_date = 7.days.ago.to_date
     account.set_opening_anchor_balance(balance: 5000, date: opening_date)
@@ -426,9 +426,9 @@ class Balance::LinkedInvestmentSeriesNormalizerTest < ActiveSupport::TestCase
       currency: "USD",
       accountable: Investment.new
     )
-    coinstats_item = account.family.coinstats_items.create!(name: "CoinStats", api_key: "test-key")
-    coinstats_account = coinstats_item.coinstats_accounts.create!(name: "Provider", currency: "USD")
-    account.account_providers.create!(provider: coinstats_account)
+    bank_item = create_enable_banking_item(family: account.family)
+    bank_account = create_enable_banking_account(item: bank_item, name: "Provider", currency: "USD")
+    account.account_providers.create!(provider: bank_account)
 
     raw_series = Series.new(
       start_date: 30.days.ago.to_date,
@@ -452,9 +452,9 @@ class Balance::LinkedInvestmentSeriesNormalizerTest < ActiveSupport::TestCase
       currency: "USD",
       accountable: Investment.new
     )
-    coinstats_item = account.family.coinstats_items.create!(name: "CoinStats", api_key: "test-key")
-    coinstats_account = coinstats_item.coinstats_accounts.create!(name: "Provider", currency: "USD")
-    account.account_providers.create!(provider: coinstats_account)
+    bank_item = create_enable_banking_item(family: account.family)
+    bank_account = create_enable_banking_account(item: bank_item, name: "Provider", currency: "USD")
+    account.account_providers.create!(provider: bank_account)
 
     two_years_ago = 2.years.ago.to_date
     account.set_opening_anchor_balance(balance: 0, date: two_years_ago)
@@ -495,9 +495,9 @@ class Balance::LinkedInvestmentSeriesNormalizerTest < ActiveSupport::TestCase
       currency: "USD",
       accountable: Investment.new
     )
-    coinstats_item = account.family.coinstats_items.create!(name: "CoinStats", api_key: "test-key")
-    coinstats_account = coinstats_item.coinstats_accounts.create!(name: "Provider", currency: "USD")
-    account.account_providers.create!(provider: coinstats_account)
+    bank_item = create_enable_banking_item(family: account.family)
+    bank_account = create_enable_banking_account(item: bank_item, name: "Provider", currency: "USD")
+    account.account_providers.create!(provider: bank_account)
 
     opening_date = 8.days.ago.to_date
     account.set_opening_anchor_balance(balance: 5000, date: opening_date)
@@ -537,9 +537,9 @@ class Balance::LinkedInvestmentSeriesNormalizerTest < ActiveSupport::TestCase
       currency: "USD",
       accountable: Investment.new
     )
-    coinstats_item = account.family.coinstats_items.create!(name: "CoinStats", api_key: "test-key")
-    coinstats_account = coinstats_item.coinstats_accounts.create!(name: "Provider", currency: "USD")
-    account.account_providers.create!(provider: coinstats_account)
+    bank_item = create_enable_banking_item(family: account.family)
+    bank_account = create_enable_banking_account(item: bank_item, name: "Provider", currency: "USD")
+    account.account_providers.create!(provider: bank_account)
 
     opening_date = 8.days.ago.to_date
     account.set_opening_anchor_balance(balance: 5000, date: opening_date)
@@ -579,9 +579,9 @@ class Balance::LinkedInvestmentSeriesNormalizerTest < ActiveSupport::TestCase
       currency: "USD",
       accountable: Investment.new
     )
-    coinstats_item = account.family.coinstats_items.create!(name: "CoinStats", api_key: "test-key")
-    coinstats_account = coinstats_item.coinstats_accounts.create!(name: "Provider", currency: "USD")
-    account.account_providers.create!(provider: coinstats_account)
+    bank_item = create_enable_banking_item(family: account.family)
+    bank_account = create_enable_banking_account(item: bank_item, name: "Provider", currency: "USD")
+    account.account_providers.create!(provider: bank_account)
 
     early_trade_date = 15.days.ago.to_date
     later_anchor_date = 8.days.ago.to_date
@@ -623,9 +623,9 @@ class Balance::LinkedInvestmentSeriesNormalizerTest < ActiveSupport::TestCase
       currency: "USD",
       accountable: Investment.new
     )
-    coinstats_item = account.family.coinstats_items.create!(name: "CoinStats", api_key: "test-key")
-    coinstats_account = coinstats_item.coinstats_accounts.create!(name: "Provider", currency: "USD")
-    account.account_providers.create!(provider: coinstats_account)
+    bank_item = create_enable_banking_item(family: account.family)
+    bank_account = create_enable_banking_account(item: bank_item, name: "Provider", currency: "USD")
+    account.account_providers.create!(provider: bank_account)
 
     anchor_date = 15.days.ago.to_date
 
@@ -666,9 +666,9 @@ class Balance::LinkedInvestmentSeriesNormalizerTest < ActiveSupport::TestCase
       currency: "USD",
       accountable: Investment.new
     )
-    coinstats_item = account.family.coinstats_items.create!(name: "CoinStats", api_key: "test-key")
-    coinstats_account = coinstats_item.coinstats_accounts.create!(name: "Provider", currency: "USD")
-    account_provider = account.account_providers.create!(provider: coinstats_account)
+    bank_item = create_enable_banking_item(family: account.family)
+    bank_account = create_enable_banking_account(item: bank_item, name: "Provider", currency: "USD")
+    account_provider = account.account_providers.create!(provider: bank_account)
 
     # Real pre-existing balance, anchored before the provider started syncing.
     anchor_date = 30.days.ago.to_date
@@ -693,7 +693,7 @@ class Balance::LinkedInvestmentSeriesNormalizerTest < ActiveSupport::TestCase
       amount: 100,
       currency: "USD",
       source: "plaid",
-      entryable: Transaction.new(extra: { "plaid" => { "pending" => true } })
+      entryable: Transaction.new(extra: { "enable_banking" => { "pending" => true } })
     )
 
     raw_series = Series.new(
@@ -722,8 +722,8 @@ class Balance::LinkedInvestmentSeriesNormalizerTest < ActiveSupport::TestCase
   # first activity after holdings already started is not that date.
   test "resets_point_on? is true only where supported history starts at the first provider activity" do
     account = families(:empty).accounts.create!(name: "Linked Reset Date", balance: 0, currency: "USD", accountable: Investment.new)
-    coinstats_item = account.family.coinstats_items.create!(name: "CoinStats", api_key: "test-key")
-    account_provider = account.account_providers.create!(provider: coinstats_item.coinstats_accounts.create!(name: "Provider", currency: "USD"))
+    bank_item = create_enable_banking_item(family: account.family)
+    account_provider = account.account_providers.create!(provider: create_enable_banking_account(item: bank_item, name: "Provider", currency: "USD"))
     holdings_start_date = 10.days.ago.to_date
     activity_date = 5.days.ago.to_date
     Holding.create!(account: account, security: Security.create!(ticker: "RST", name: "Reset"), date: holdings_start_date,

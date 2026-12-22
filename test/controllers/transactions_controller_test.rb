@@ -95,7 +95,7 @@ class TransactionsControllerTest < ActionDispatch::IntegrationTest
     hidden_budget = family.budgets.create!(user: users(:family_member), start_date: month.beginning_of_month.to_date,
       end_date: month.end_of_month.to_date, budgeted_spending: 100, currency: "USD")
     pending = create_transaction(account: accounts(:depository), amount: 25, date: month.to_date, name: "Synthetic pending row")
-    pending.transaction.update!(extra: { plaid: { pending: true } })
+    pending.transaction.update!(extra: { enable_banking: { pending: true } })
 
     get transactions_url(q: { budget_id: hidden_budget.id, start_date: month.beginning_of_month.to_date, end_date: month.end_of_month.to_date })
 

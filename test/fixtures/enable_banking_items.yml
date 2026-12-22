@@ -1,0 +1,10 @@
+one:
+  family: dylan_family
+  name: Fixture Bank
+  aspsp_name: Fixture Bank
+  country_code: SE
+  application_id: fixture-app-id
+  client_certificate: fixture-certificate
+  session_id: fixture-session
+  session_expires_at: <%= 90.days.from_now %>
+  status: good

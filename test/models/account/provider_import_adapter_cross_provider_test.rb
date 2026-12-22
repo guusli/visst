@@ -12,7 +12,7 @@ class Account::ProviderImportAdapterCrossProviderTest < ActiveSupport::TestCase
     # Provider A (e.g., Plaid)
     ap_a = AccountProvider.create!(
       account: investment_account,
-      provider: plaid_accounts(:one)
+      provider: create_enable_banking_account(item: enable_banking_items(:one))
     )
 
     # Provider B (e.g., SimpleFin)

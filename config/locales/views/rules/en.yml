@@ -12,6 +12,7 @@ en:
       turn_off_suggestions: "Turn off rule suggestions"
       message: Updated to %{category_name}
     classifier_rules:
+      ai_categorizer: AI categorization
       category_classifier: Category classifier
       merchant_matcher: Merchant matcher
     filters:

@@ -4,7 +4,7 @@ class Account::ChartableTest < ActiveSupport::TestCase
   include PortfolioReturnsTestHelper
 
   test "batched sparkline versions match each account's own" do
-    AccountProvider.create!(account: accounts(:depository), provider: plaid_accounts(:one))
+    AccountProvider.create!(account: accounts(:depository), provider: create_enable_banking_account(item: enable_banking_items(:one)))
     accounts(:depository).balances.create!(date: 400.days.ago.to_date, balance: 1, currency: "USD")
     Sync.create!(syncable: accounts(:depository), status: "completed", completed_at: 1.hour.ago)
     all = Account.all.to_a
@@ -80,9 +80,9 @@ class Account::ChartableTest < ActiveSupport::TestCase
     account.entries.destroy_all
     account.holdings.destroy_all
 
-    coinstats_item = account.family.coinstats_items.create!(name: "CoinStats", api_key: "test-key")
-    coinstats_account = coinstats_item.coinstats_accounts.create!(name: "Provider", currency: "USD")
-    account.account_providers.create!(provider: coinstats_account)
+    bank_item = create_enable_banking_item(family: account.family)
+    bank_account = create_enable_banking_account(item: bank_item, name: "Provider", currency: "USD")
+    account.account_providers.create!(provider: bank_account)
 
     account.holdings.create!(
       security: securities(:aapl),
@@ -123,9 +123,9 @@ class Account::ChartableTest < ActiveSupport::TestCase
     account.entries.destroy_all
     account.holdings.destroy_all
 
-    coinstats_item = account.family.coinstats_items.create!(name: "CoinStats", api_key: "test-key")
-    coinstats_account = coinstats_item.coinstats_accounts.create!(name: "Provider", currency: "USD")
-    account.account_providers.create!(provider: coinstats_account)
+    bank_item = create_enable_banking_item(family: account.family)
+    bank_account = create_enable_banking_account(item: bank_item, name: "Provider", currency: "USD")
+    account.account_providers.create!(provider: bank_account)
 
     account.holdings.create!(
       security: securities(:aapl),
@@ -182,9 +182,9 @@ class Account::ChartableTest < ActiveSupport::TestCase
     account.entries.destroy_all
     account.holdings.destroy_all
 
-    coinstats_item = account.family.coinstats_items.create!(name: "CoinStats", api_key: "test-key")
-    coinstats_account = coinstats_item.coinstats_accounts.create!(name: "Provider", currency: "USD")
-    account.account_providers.create!(provider: coinstats_account)
+    bank_item = create_enable_banking_item(family: account.family)
+    bank_account = create_enable_banking_account(item: bank_item, name: "Provider", currency: "USD")
+    account.account_providers.create!(provider: bank_account)
 
     opening_date = 8.days.ago.to_date
     account.set_opening_anchor_balance(balance: 0, date: opening_date)
@@ -247,9 +247,9 @@ class Account::ChartableTest < ActiveSupport::TestCase
     account.entries.destroy_all
     account.holdings.destroy_all
 
-    coinstats_item = account.family.coinstats_items.create!(name: "CoinStats", api_key: "test-key")
-    coinstats_account = coinstats_item.coinstats_accounts.create!(name: "Provider", currency: "USD")
-    account.account_providers.create!(provider: coinstats_account)
+    bank_item = create_enable_banking_item(family: account.family)
+    bank_account = create_enable_banking_account(item: bank_item, name: "Provider", currency: "USD")
+    account.account_providers.create!(provider: bank_account)
 
     opening_date = 8.days.ago.to_date
     account.set_opening_anchor_balance(balance: 1500, date: opening_date)
@@ -290,9 +290,9 @@ class Account::ChartableTest < ActiveSupport::TestCase
     account.entries.destroy_all
     account.holdings.destroy_all
 
-    coinstats_item = account.family.coinstats_items.create!(name: "CoinStats", api_key: "test-key")
-    coinstats_account = coinstats_item.coinstats_accounts.create!(name: "Provider", currency: "USD")
-    account.account_providers.create!(provider: coinstats_account)
+    bank_item = create_enable_banking_item(family: account.family)
+    bank_account = create_enable_banking_account(item: bank_item, name: "Provider", currency: "USD")
+    account.account_providers.create!(provider: bank_account)
 
     trade_date = 8.days.ago.to_date
     account.entries.create!(
@@ -332,9 +332,9 @@ class Account::ChartableTest < ActiveSupport::TestCase
     account.entries.destroy_all
     account.holdings.destroy_all
 
-    coinstats_item = account.family.coinstats_items.create!(name: "CoinStats", api_key: "test-key")
-    coinstats_account = coinstats_item.coinstats_accounts.create!(name: "Provider", currency: "USD")
-    account.account_providers.create!(provider: coinstats_account)
+    bank_item = create_enable_banking_item(family: account.family)
+    bank_account = create_enable_banking_account(item: bank_item, name: "Provider", currency: "USD")
+    account.account_providers.create!(provider: bank_account)
 
     opening_date = 8.days.ago.to_date
     account.set_opening_anchor_balance(balance: 5000, date: opening_date)
@@ -375,9 +375,9 @@ class Account::ChartableTest < ActiveSupport::TestCase
     account.entries.destroy_all
     account.holdings.destroy_all
 
-    coinstats_item = account.family.coinstats_items.create!(name: "CoinStats", api_key: "test-key")
-    coinstats_account = coinstats_item.coinstats_accounts.create!(name: "Provider", currency: "USD")
-    account.account_providers.create!(provider: coinstats_account)
+    bank_item = create_enable_banking_item(family: account.family)
+    bank_account = create_enable_banking_account(item: bank_item, name: "Provider", currency: "USD")
+    account.account_providers.create!(provider: bank_account)
 
     opening_date = 2.years.ago.to_date
     account.set_opening_anchor_balance(balance: 0, date: opening_date)
@@ -418,9 +418,9 @@ class Account::ChartableTest < ActiveSupport::TestCase
     account.entries.destroy_all
     account.holdings.destroy_all
 
-    coinstats_item = account.family.coinstats_items.create!(name: "CoinStats", api_key: "test-key")
-    coinstats_account = coinstats_item.coinstats_accounts.create!(name: "Provider", currency: "USD")
-    account.account_providers.create!(provider: coinstats_account)
+    bank_item = create_enable_banking_item(family: account.family)
+    bank_account = create_enable_banking_account(item: bank_item, name: "Provider", currency: "USD")
+    account.account_providers.create!(provider: bank_account)
 
     early_trade_date = 15.days.ago.to_date
     later_anchor_date = 8.days.ago.to_date
@@ -602,9 +602,9 @@ class Account::ChartableTest < ActiveSupport::TestCase
   test "a linked account whose history starts at its holdings counts the opening day's flows once" do
     day_one = Date.new(2026, 3, 2)
     account = create_portfolio_account(family: families(:empty))
-    coinstats_item = account.family.coinstats_items.create!(name: "CoinStats", api_key: "test-key")
-    coinstats_account = coinstats_item.coinstats_accounts.create!(name: "Provider", currency: "USD")
-    account_provider = account.account_providers.create!(provider: coinstats_account)
+    bank_item = create_enable_banking_item(family: account.family)
+    bank_account = create_enable_banking_account(item: bank_item, name: "Provider", currency: "USD")
+    account_provider = account.account_providers.create!(provider: bank_account)
     [ day_one + 2, day_one + 3 ].each do |date|
       account.holdings.create!(security: securities(:aapl), date: date, qty: 1, price: 100, amount: 100,
                                currency: "USD", account_provider: account_provider)

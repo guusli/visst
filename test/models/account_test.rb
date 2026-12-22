@@ -975,9 +975,9 @@ class AccountTest < ActiveSupport::TestCase
       accountable: Investment.new
     )
 
-    coinstats_item = @family.coinstats_items.create!(name: "CoinStats", api_key: "test-key")
-    coinstats_account = coinstats_item.coinstats_accounts.create!(name: "Brokerage", currency: "USD")
-    account_provider = AccountProvider.create!(account: account, provider: coinstats_account)
+    bank_item = create_enable_banking_item(family: @family)
+    bank_account = create_enable_banking_account(item: bank_item, name: "Brokerage", currency: "USD")
+    account_provider = AccountProvider.create!(account: account, provider: bank_account)
 
     eur_security = Security.create!(ticker: "ASML", name: "ASML")
     chf_security = Security.create!(ticker: "NOVN", name: "Novartis")
@@ -1022,8 +1022,8 @@ class AccountTest < ActiveSupport::TestCase
     account.holdings.delete_all
     item = @family.simplefin_items.create!(name: "Snapshot providers", access_url: "https://example.com/access")
     closed = item.simplefin_accounts.create!(name: "Closed", account_id: "closed", currency: "USD", account_type: "investment", current_balance: 0, raw_holdings_payload: [])
-    active_item = @family.coinstats_items.create!(name: "CoinStats", api_key: "test-key")
-    active = active_item.coinstats_accounts.create!(name: "Active", currency: "USD")
+    active_item = create_enable_banking_item(family: @family)
+    active = create_enable_banking_account(item: active_item, name: "Active", currency: "USD")
     closed_link = account.account_providers.create!(provider: closed)
     active_link = account.account_providers.create!(provider: active)
     account.holdings.create!(account_provider: closed_link, security: securities(:aapl), date: Date.current,
@@ -1371,7 +1371,7 @@ class AccountTest < ActiveSupport::TestCase
       date: 10.days.ago.to_date,
       amount: 50,
       currency: "USD",
-      entryable: Transaction.new(extra: { "plaid" => { "pending" => true } })
+      entryable: Transaction.new(extra: { "enable_banking" => { "pending" => true } })
     )
 
     assert_equal posted_date, account.history_start_date
@@ -1384,7 +1384,7 @@ class AccountTest < ActiveSupport::TestCase
       balance: 0,
       currency: "USD",
       accountable: Investment.new,
-      plaid_account: plaid_accounts(:one)
+      plaid_account: enable_banking_accounts(:one)
     )
     assert account.linked?
 
@@ -1411,7 +1411,7 @@ class AccountTest < ActiveSupport::TestCase
       balance: 0,
       currency: "USD",
       accountable: Investment.new,
-      plaid_account: plaid_accounts(:one)
+      plaid_account: enable_banking_accounts(:one)
     )
     assert account.linked?
 

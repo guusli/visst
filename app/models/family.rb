@@ -1,21 +1,5 @@
 class Family < ApplicationRecord
-  has_many :financekit_items, dependent: :destroy
-  has_many :financekit_account_lineages, dependent: :destroy
-  has_many :financekit_conflicts, dependent: :destroy
-
-  include FioConnectable
-  include Syncable, AutoTransferMatchable, Subscribeable, VectorSearchable
-  include PlaidConnectable, SimplefinConnectable, LunchflowConnectable, AkahuConnectable, EnableBankingConnectable, TruelayerConnectable
-  include CoinbaseConnectable, BinanceConnectable, KrakenConnectable, CoinspotConnectable, CoinstatsConnectable, SnaptradeConnectable, MercuryConnectable, BrexConnectable, SophtronConnectable
-  include IndexaCapitalConnectable, IbkrConnectable, WiseConnectable
-  include UpConnectable
-  include MonobankConnectable
-  include Trading212Connectable
-  include TradeRepublicConnectable
-  include QuestradeConnectable
-  include RedbarkConnectable
-  include OnchainWalletConnectable
-  include SharesightConnectable
+  include Syncable, AutoTransferMatchable, EnableBankingConnectable
   include AiPromptable
   include AiSettings
 
@@ -30,10 +14,8 @@ class Family < ApplicationRecord
     [ "D/MM/YYYY", "%e/%m/%Y" ],
     [ "YYYY.MM.DD", "%Y.%m.%d" ],
     [ "YYYYMMDD", "%Y%m%d" ],
-    # QIF month-name imports rely on QifParser preserving normalized spaces.
     [ "DD MMM YYYY", "%d %b %Y" ]
   ].freeze
-
 
   MONIKERS = [ "Family", "Group" ].freeze
   SHARING_DEFAULTS = %w[shared private].freeze
@@ -41,12 +23,6 @@ class Family < ApplicationRecord
   has_many :users, dependent: :destroy
   has_many :accounts, dependent: :destroy
   has_many :invitations, dependent: :destroy
-
-  has_many :imports, dependent: :destroy
-  has_many :import_sessions, dependent: :destroy
-  has_many :import_source_mappings, dependent: :destroy
-  has_many :family_exports, dependent: :destroy
-  has_many :account_statements, dependent: :destroy
 
   has_many :entries, through: :accounts
   has_many :transactions, through: :accounts
@@ -61,78 +37,9 @@ class Family < ApplicationRecord
   has_many :ai_comparisons, class_name: "Ai::Comparison", dependent: :delete_all
   has_many :merchants, dependent: :destroy, class_name: "FamilyMerchant"
 
-  has_many :budgets, dependent: :destroy
-  has_many :budget_categories, through: :budgets
-
-  has_many :goals, dependent: :destroy
-
   def categorization_comparisons = ai_comparisons.for_feature(:categorize)
 
-  # Net inflow into every depository account linked to any primary-currency
-  # goal, over the given window. Transfers between linked accounts net to zero
-  # because both sides of an internal move land inside the same account set;
-  # external transfers (e.g. checking → linked savings) net positive.
-  #
-  # Scoped to the family's primary currency: mixed-currency families would
-  # otherwise sum raw EUR + USD numbers and surface the result as primary.
-  # Foreign-currency goals are excluded from this KPI until FX conversion is
-  # added.
-  #
-  # Entry amount convention in Sure: inflow is negative, so flip the sign.
-  # Result is allowed to go negative (net outflow last 30d) so the headline
-  # reflects reality; the controller decides how to render.
-  def savings_inflow_velocity(range: 30.days.ago.to_date..Date.current, account_ids: nil)
-    ids = account_ids || goal_linked_account_ids
-    return 0 if ids.empty?
-
-    net = Entry
-      .joins("INNER JOIN transactions ON transactions.id = entries.entryable_id AND entries.entryable_type = 'Transaction'")
-      .where(account_id: ids, date: range)
-      .where(excluded: false)
-      .merge(Transaction.excluding_pending)
-      .sum(:amount)
-
-    -net.to_d
-  end
-
-  # Two velocity windows in a single pair of sums that share one
-  # account-id lookup. The kpi tile on the index reads both the current
-  # 30d window and the prior 30d window; without this helper the
-  # `accounts.joins(:goal_accounts)…pluck(:id)` query runs twice per
-  # request even though the answer is identical.
-  def savings_inflow_windows(window_days: 30, now: Date.current)
-    ids = goal_linked_account_ids
-    {
-      current: savings_inflow_velocity(range: (now - window_days)..now, account_ids: ids),
-      prior:   savings_inflow_velocity(range: (now - 2 * window_days)..(now - window_days - 1), account_ids: ids)
-    }
-  end
-
-  private
-
-    # Depository accounts linked to this family's goals, restricted to the
-    # primary currency until FX is added. Memoized for the lifetime of the
-    # Family instance so a single request that reads velocity twice (the
-    # KPI tile uses current vs prior 30d) doesn't re-run the join+pluck.
-    # `accounts` is already scoped by the has_many association, and the
-    # join restricts to this family's goals — so cross-family bleed
-    # remains impossible.
-    def goal_linked_account_ids
-      @goal_linked_account_ids ||= accounts
-        .joins(:goal_accounts)
-        .where(goal_accounts: { goal_id: goals.select(:id) })
-        .where(currency: primary_currency_code)
-        .distinct
-        .pluck(:id)
-    end
-
-  public
-
   has_many :llm_usages, dependent: :destroy
-  has_many :recurring_transactions, dependent: :destroy
-  has_many :recurring_transaction_suggestions, class_name: "RecurringTransaction::Suggestion", dependent: :destroy
-  has_many :recurring_occurrences, dependent: :destroy
-  has_many :insights, dependent: :destroy
 
   # Families with at least one opted-in member. Lets a job filter in one
   # indexed query rather than loading every family and asking each in Ruby.
@@ -160,8 +67,6 @@ class Family < ApplicationRecord
   validates :month_start_day, inclusion: { in: 1..28 }
   validates :moniker, inclusion: { in: MONIKERS }
   validates :default_account_sharing, inclusion: { in: SHARING_DEFAULTS }
-  validates :personal_budgets, inclusion: { in: [ true, false ] }
-  validates :household_budget_enabled, inclusion: { in: [ true, false ] }
   validates :auto_generate_transaction_names, inclusion: { in: [ true, false ] }
   validates :investment_contributions_as_spending, inclusion: { in: [ true, false ] }
   validates :manual_reconciliation, inclusion: { in: [ true, false ] }
@@ -206,27 +111,6 @@ class Family < ApplicationRecord
     nil
   end
 
-  # Callers should still enqueue the normal family sync immediately. Plaid's
-  # refresh is asynchronous, and its polling chain schedules a distinct item
-  # sync after the cursor advances (or after the bounded polling fallback), so
-  # fresh transactions are imported even if the baseline family sync runs first.
-  def request_plaid_transactions_refreshes_later(source:, automatic: false)
-    return nil unless Setting.plaid_transactions_refresh_enabled?(automatic: automatic)
-
-    enqueued_job = if automatic
-      PlaidTransactionsRefreshAllJob.perform_later(self, source: source, automatic: true)
-    else
-      PlaidTransactionsRefreshAllJob.perform_later(self, source: source)
-    end
-    return enqueued_job if enqueued_job
-
-    capture_plaid_refresh_enqueue_failure(source:, error_class: "ActiveJob::EnqueueError")
-    nil
-  rescue => error
-    capture_plaid_refresh_enqueue_failure(source:, error_class: error.class.name)
-    nil
-  end
-
   def custom_enabled_currencies?
     enabled_currencies.present?
   end
@@ -249,22 +133,6 @@ class Family < ApplicationRecord
     enabled_currency_objects(extra:).reject { |currency| currency.iso_code == primary_currency_code }
   end
 
-  def capture_plaid_refresh_enqueue_failure(source:, error_class:)
-    DebugLogEntry.capture(
-      category: "provider_sync",
-      level: "warn",
-      message: "Plaid transaction refresh could not be enqueued; continuing with normal sync",
-      source: source,
-      provider_key: "plaid",
-      family: self,
-      metadata: { error_class: error_class }
-    )
-  rescue => logging_error
-    Rails.logger.warn(
-      "Plaid refresh enqueue diagnostic failed: #{logging_error.class.name}"
-    )
-  end
-  private :capture_plaid_refresh_enqueue_failure
 
 
   def moniker_label
@@ -439,6 +307,17 @@ class Family < ApplicationRecord
     Ai::GenerationRun.enqueue(:categorize, family: self, ids: transactions.pluck(:id), rule_run_id:)
   end
 
+  # Queues AI over the uncategorized transactions among the entries that no one
+  # has locked, split parents aside: their children carry the categories.
+  # Returns how many were queued.
+  def auto_categorize_entries_later(entries)
+    uncategorized = entries.uncategorized_transactions.excluding_split_parents
+    scope = transactions.where(id: uncategorized.select(:entryable_id)).enrichable(:category_id)
+    count = scope.count
+    auto_categorize_transactions_later(scope) if count.positive?
+    count
+  end
+
   # Runs Bayes over the uncategorized transactions in scope the user hasn't
   # locked, transfer legs aside (they never belong in Uncategorized), and
   # excluded transactions aside too, as the uncategorized badge and Quick
@@ -483,11 +362,17 @@ class Family < ApplicationRecord
 
   # The matcher and Bayes are rules (Merchant matcher, Category classifier),
   # so they run in the family's rule order; whether one is on is whether a
-  # rule with its action is. Settings → Classifier switches them.
+  # rule with its action is.
   CLASSIFIER_ACTION_TYPES = %w[fill_similar_merchants bayes_categorize].freeze
 
+  CLASSIFIER_RULE_NAME_KEYS = {
+    "fill_similar_merchants" => "merchant_matcher",
+    "bayes_categorize" => "category_classifier",
+    "auto_categorize" => "ai_categorizer"
+  }.freeze
+
   def self.classifier_rule_name(action_type)
-    action_type == "bayes_categorize" ? I18n.t("rules.classifier_rules.category_classifier") : I18n.t("rules.classifier_rules.merchant_matcher")
+    I18n.t("rules.classifier_rules.#{CLASSIFIER_RULE_NAME_KEYS.fetch(action_type)}")
   end
 
   def classifier_rules(action_type)
@@ -572,7 +457,6 @@ class Family < ApplicationRecord
         duplicate_ids = duplicates.map(&:id)
         categories.where(parent_id: duplicate_ids).update_all(parent_id: keeper.id)
         Transaction.reassign_category!(transactions.where(category_id: duplicate_ids), keeper.id)
-        BudgetCategory.where(category_id: duplicate_ids).update_all(category_id: keeper.id)
         categories.where(id: duplicate_ids).delete_all
       end
 
@@ -621,12 +505,6 @@ class Family < ApplicationRecord
 
       investment_ids + crypto_ids + tax_advantaged_depository_account_ids
     end
-  end
-
-  # Memoized per user for the same reason as #balance_sheet above.
-  def investment_statement(user: Current.user, account_ids: nil)
-    @investment_statements ||= {}
-    @investment_statements[[ user&.id, account_ids&.map(&:to_s)&.sort ]] ||= InvestmentStatement.new(self, user: user, account_ids: account_ids)
   end
 
   def eu?
@@ -767,14 +645,6 @@ class Family < ApplicationRecord
     "#{count}-#{max_at&.to_f}"
   end
 
-  # Used for invalidating caches keyed on recurring transactions (e.g. the
-  # transactions index's projected recurring list). See #entries_version for
-  # why .count is included alongside the timestamp.
-  def recurring_transactions_version
-    count, max_at = recurring_transactions.pick(Arel.sql("count(*)"), Arel.sql('max("recurring_transactions"."updated_at")'))
-    "#{count}-#{max_at&.to_f}"
-  end
-
   # Used for invalidating caches whose results depend on which accounts are
   # active/draft vs. disabled (e.g. AccountsController#toggle_active changes
   # nothing on entries, but changes which entries `uncategorized_transactions`
@@ -784,66 +654,8 @@ class Family < ApplicationRecord
     "#{count}-#{max_at&.to_f}"
   end
 
-  # Used for invalidating caches that render merchant name/logo for recurring
-  # transactions (e.g. the transactions index's projected recurring list).
-  # Recurring detection copies `transaction.merchant_id` (see
-  # RecurringTransaction::Identifier), which can point at either a
-  # family-owned FamilyMerchant or a shared ProviderMerchant -- editing either
-  # (e.g. a manual rename, or ProviderMerchant::Enhancer updating a shared
-  # provider merchant's name/logo) doesn't touch `recurring_transactions`.
-  # Scoped to only the merchants actually referenced by this family's
-  # recurring transactions, rather than all family merchants, so unrelated
-  # merchant edits don't bust the cache unnecessarily.
-  def recurring_transaction_merchants_version
-    merchant_ids = recurring_transactions.where.not(merchant_id: nil).distinct.pluck(:merchant_id)
-    return "0-" if merchant_ids.empty?
-
-    scope = Merchant.where(id: merchant_ids)
-    "#{scope.count}-#{scope.maximum(:updated_at)&.to_f}"
-  end
-
   def self_hoster?
     Rails.application.config.app_mode.self_hosted?
-  end
-
-  # Lazy so existing families get a token on first render, and resetting is
-  # revocation.
-  def bills_feed_token!
-    return bills_feed_token if bills_feed_token.present?
-
-    update!(bills_feed_token: SecureRandom.urlsafe_base64(24))
-    bills_feed_token
-  end
-
-  def reset_bills_feed_token!
-    update!(bills_feed_token: SecureRandom.urlsafe_base64(24))
-    bills_feed_token
-  end
-
-  # The URL a member subscribes to carries the MEMBER's identity, because the
-  # feed must honor per-account sharing: a member who can reach a subset of
-  # accounts must not receive the whole family's obligations. The family
-  # secret never appears in the URL; only a digest of it does, so rotating
-  # `bills_feed_token` still revokes every previously shared URL at once.
-  def bills_feed_token_for(user)
-    self.class.bills_feed_verifier.generate([ user.id, bills_feed_stamp! ])
-  end
-
-  def bills_feed_stamp!
-    Digest::SHA256.hexdigest(bills_feed_token!).first(16)
-  end
-
-  # Non-minting read for the verification side: a family that never rendered
-  # a feed link has no token, and a signed URL from some earlier life must
-  # not conjure one into existence to match against.
-  def bills_feed_stamp
-    return nil if bills_feed_token.blank?
-
-    Digest::SHA256.hexdigest(bills_feed_token).first(16)
-  end
-
-  def self.bills_feed_verifier
-    Rails.application.message_verifier("bills-user-feed")
   end
 
   # The family's timezone, validated and with a safe fallback -- used both by
@@ -941,8 +753,10 @@ class Family < ApplicationRecord
     end
 
     # Bayes first, so the matcher lands above it.
+    # AI goes last, so it is only asked about what the free classifiers leave.
+    # It does nothing until a model is set up and an admin turns AI on.
     def add_classifier_rules
-      CLASSIFIER_ACTION_TYPES.reverse_each { |action_type| add_classifier_rule!(action_type) }
+      [ *CLASSIFIER_ACTION_TYPES, "auto_categorize" ].reverse_each { |action_type| add_classifier_rule!(action_type) }
     end
 
     def categorizable_transactions

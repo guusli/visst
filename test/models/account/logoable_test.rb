@@ -40,12 +40,12 @@ class Account::LogoableTest < ActiveSupport::TestCase
   end
 
   test "with_logo_data preloads what logo_url reads, so a list of accounts doesn't query per account" do
-    AccountProvider.create!(account: @account, provider: plaid_accounts(:one))
+    AccountProvider.create!(account: @account, provider: create_enable_banking_account(item: enable_banking_items(:one)))
 
     account = Account.with_logo_data.find(@account.id)
 
     assert account.association(:logo_attachment).loaded?
-    assert account.association(:plaid_account).loaded?
+    assert account.association(:bank_account).loaded?
     assert account.association(:simplefin_account).loaded?
     assert account.association(:account_providers).loaded?
     assert account.account_providers.all? { |ap| ap.association(:provider).loaded? }

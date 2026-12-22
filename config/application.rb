@@ -85,10 +85,6 @@ module Sure
     # nothing in the app relies on it running twice and the halved limits
     # were undocumented/accidental, not a deliberate stricter policy.
 
-    config.x.ui = ActiveSupport::OrderedOptions.new
-    default_layout = ENV.fetch("DEFAULT_UI_LAYOUT", "dashboard")
-    config.x.ui.default_layout = default_layout.in?(%w[dashboard intro]) ? default_layout : "dashboard"
-
     config.x.debug_log = ActiveSupport::OrderedOptions.new
     retention_days = ENV.fetch("DEBUG_LOG_RETENTION_DAYS", "90").to_i
     config.x.debug_log.retention_days = retention_days.positive? ? retention_days : 90
@@ -96,12 +92,6 @@ module Sure
     # Handle OmniAuth/OIDC errors gracefully (must be before OmniAuth middleware)
     require_relative "../app/middleware/omniauth_error_handler"
     config.middleware.use OmniauthErrorHandler
-
-    # Bound a FinanceKit batch upload before Rails reads and parses it; see
-    # the class comment for why the controller's own size check is too late.
-    # Ahead of Rack::MethodOverride, the first middleware that reads a body.
-    require_relative "../app/middleware/financekit_body_limit"
-    config.middleware.insert_before Rack::MethodOverride, FinancekitBodyLimit
 
     # Far-future caching for digest-stamped assets only. Outside
     # ActionDispatch::Static, which is absent when public_file_server is

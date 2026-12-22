@@ -75,28 +75,6 @@ class IncomeStatement
     @expense_totals_by_period[key] = build_period_total(classification: "expense", period: period, tag_ids: tag_ids)
   end
 
-  # The part of expense_totals that paid the family's bills: the same
-  # filters, currency conversion and roll-up into parent categories, so the
-  # two subtract cleanly. A payment counts once at its entry's amount, however
-  # many occurrences it settles. A payment that was split counts through its
-  # children, so only the parts that are spending, each in its own category.
-  def bill_expense_totals(period: Period.current_month)
-    key = period_cache_key(period)
-    @bill_expense_totals_by_period ||= {}
-    return @bill_expense_totals_by_period[key] if @bill_expense_totals_by_period.key?(key)
-
-    paying_bills = Entry.where(entryable_type: "Transaction")
-                        .with_split_children(RecurringAllocation.to_family_bills(family).select(:entry_id))
-                        .select(:entryable_id)
-    rows = totals_query(
-      transactions_scope: family.transactions.visible.excluding_pending.merge(Entry.excluding_scheduled)
-                                .in_period(period).where(id: paying_bills),
-      date_range: period.date_range,
-      freshness: bill_allocations_version
-    )
-    @bill_expense_totals_by_period[key] = build_period_total(classification: "expense", period: period, rows: rows)
-  end
-
   def income_totals(period: Period.current_month, tag_ids: nil)
     key = period_total_cache_key(period, tag_ids)
     @income_totals_by_period ||= {}
@@ -430,24 +408,6 @@ class IncomeStatement
       @included_account_ids_hash ||= included_account_ids ? Digest::MD5.hexdigest(included_account_ids.sort.join(",")) : nil
     end
 
-    # An IncomeStatement is a request-scoped reporting snapshot, like its memoized
-    # period totals. Share these aggregate reads across totals and daily series.
-    # Rates, target currency, tag membership and whether investing counts as
-    # spending can change without touching entries or accounts. Scheduled entries are
-    # excluded as of "today", so the key also rolls over daily.
-    # Linking or unlinking a payment doesn't touch its entry, so the bill
-    # totals' cache key also tracks the allocations and series they read.
-    def bill_allocations_version
-      @bill_allocations_version ||= begin
-        count, allocated_at, series_at = RecurringAllocation.to_family_bills(family).pick(
-          Arel.sql("COUNT(*)"),
-          Arel.sql("MAX(recurring_allocations.updated_at)"),
-          Arel.sql("MAX(recurring_transactions.updated_at)")
-        )
-        [ count, allocated_at&.to_f, series_at&.to_f ]
-      end
-    end
-
     def cache_freshness_key
       @cache_freshness_key ||= [
         Date.current,
@@ -462,11 +422,11 @@ class IncomeStatement
 
     # `freshness` adds whatever else the scope reads beyond the entries the
     # default key already tracks.
-    def totals_query(transactions_scope:, date_range:, freshness: nil)
+    def totals_query(transactions_scope:, date_range:)
       sql_hash = Digest::MD5.hexdigest(transactions_scope.to_sql)
 
       Rails.cache.fetch([
-        "income_statement", "totals_query", Totals::CACHE_VERSION, ExchangeRate::CONVERSION_CACHE_VERSION, family.id, user&.id, included_account_ids_hash, sql_hash, date_range.begin, date_range.end, *cache_freshness_key, *freshness
+        "income_statement", "totals_query", Totals::CACHE_VERSION, ExchangeRate::CONVERSION_CACHE_VERSION, family.id, user&.id, included_account_ids_hash, sql_hash, date_range.begin, date_range.end, *cache_freshness_key
       ]) { Totals.new(family, transactions_scope: transactions_scope, date_range: date_range, included_account_ids: included_account_ids).call }
     end
 

@@ -9,14 +9,6 @@ class Current < ActiveSupport::CurrentAttributes
   resets { @accessible_accounts = @finance_accounts = nil }
 
   def user
-    impersonated_user || session&.user
-  end
-
-  def impersonated_user
-    session&.active_impersonator_session&.impersonated
-  end
-
-  def true_user
     session&.user
   end
 
@@ -41,8 +33,8 @@ class Current < ActiveSupport::CurrentAttributes
   end
 
   # Used for invalidating caches whose results depend on the current user's
-  # account-share access (e.g. the transactions index's uncategorized count
-  # and projected recurring list, which are scoped to accessible accounts).
+  # account-share access (e.g. the transactions index's uncategorized count,
+  # which is scoped to accessible accounts).
   # Changes whenever an AccountShare granting/revoking the user's access is
   # created, updated, or destroyed.
   #

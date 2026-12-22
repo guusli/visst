@@ -7,19 +7,6 @@
 # has a description in config/locales/models/ai/en.yml (test/architecture/ai_routing_matrix_test).
 module Ai::Routes
   MATRIX = {
-    chat:              { lane: :interactive, needs: %i[tools streaming],        consent: :user,
-                         sends: %i[chat_messages looked_up_financial_data stored_document_text] },
-    bill_setup:        { lane: :interactive, needs: %i[structured_output],      consent: :user,
-                         sends: %i[transaction_dates transaction_amounts transaction_names category_names bill_configuration] },
-    # A route entry reads (a model with structured output; vision or documents per way of reading)
-    # or transcribes (an OCR model, read before the text model extracts).
-    # An OCR model alone can't extract (`requires`): it only transcribes for the model that reads.
-    extract_pdf:       { lane: :prompt,      needs: { generation: %i[structured_output], ocr: %i[ocr] }, requires: :generation, consent: :user,
-                         sends: %i[uploaded_document] },
-    embed:             { lane: :prompt,      needs: %i[embedding],              consent: :user,
-                         sends: %i[depends_on_vector_store] },
-    search_documents:  { lane: :interactive, route_of: :embed, consent_as: :embed, consent: :user,
-                         sends: %i[search_query] },
     categorize:        { lane: :background,  needs: { generation: %i[structured_output], judgement: %i[judge] }, consent: :family,
                          sends: %i[transaction_names transaction_notes transaction_amounts transaction_types merchant_names category_names] },
     shadow_categorize: { lane: :background,  shadow_of: :categorize,            consent: :family },
@@ -34,9 +21,7 @@ module Ai::Routes
   QUEUES = { interactive: "ai_interactive", prompt: "ai_prompt", background: "ai_background" }.freeze
 
   # The queues before lanes, which the `ai` capsule drains for one release, and the lane their jobs
-  # now run in. ai_low_priority held prompt work too (PDF imports, indexing), which mustn't meet
-  # the background lane's Busy mid-import, so its jobs wait in the prompt lane. Remove a release
-  # after the lanes ship.
+  # now run in. Remove a release after the lanes ship.
   LEGACY_QUEUES = { "ai_high_priority" => :interactive, "ai_low_priority" => :prompt }.freeze
 
   module_function
@@ -53,8 +38,8 @@ module Ai::Routes
   # The lane a job on `queue` runs in, or nil off the AI queues.
   def lane_for_queue(queue) = QUEUES.key(queue.to_s) || LEGACY_QUEUES[queue.to_s]
 
-  # The feature whose route and needs this one uses: a shadow's primary, or search's `embed`.
-  def source_of(feature) = fetch(feature).values_at(:shadow_of, :route_of).compact.first || feature.to_sym
+  # The feature whose route and needs this one uses: a shadow's primary.
+  def source_of(feature) = fetch(feature)[:shadow_of] || feature.to_sym
 
   def needs_for(feature) = fetch(source_of(feature)).fetch(:needs)
 
@@ -62,7 +47,6 @@ module Ai::Routes
   def consent_key(feature) = fetch(feature)[:consent_as] || feature.to_sym
 
   # The consent row a person sees the feature under: a shadow shows under its primary's row.
-  # Routing (`route_of:`) doesn't move a feature to another row; only `consent_as:` does.
   def row_key(feature) = consent_key(fetch(feature)[:shadow_of] || feature)
 
   # The consent rows a person sees, one per thing they recognise.

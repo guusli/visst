@@ -1,10 +1,9 @@
 # One guard for controller actions that start an AI feature.
 # It answers only "is this AI feature available for this family and user?", through the router:
 #
-#   requires_ai :bill_setup
 #   requires_ai :enhance_merchants, only: :enhance
 #
-# Declare it after the domain's own guards (preview features, the recurring toggle), so the AI
+# Declare it after the domain's own guards, so the AI
 # question only comes up when the feature itself is on.
 module AiFeatureGuard
   extend ActiveSupport::Concern

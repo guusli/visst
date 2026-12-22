@@ -1,9 +1,8 @@
 class Settings::WebauthnCredentialsController < ApplicationController
-  include WebauthnRelyingParty, DemoMfaRestriction
+  include WebauthnRelyingParty
 
   layout "settings"
 
-  before_action :require_mfa_enrollment_allowed, only: [ :options, :create ]
   before_action :ensure_mfa_enabled
 
   # Adding a passkey is confirmed with an MFA code; keep a stolen session from
@@ -74,7 +73,7 @@ class Settings::WebauthnCredentialsController < ApplicationController
         transports: webauthn_credential_transports
       )
 
-      SecurityAuditLog.log_webauthn_credential_added!(user: Current.user, credential: stored_credential, request: request, actor: Current.true_user)
+      SecurityAuditLog.log_webauthn_credential_added!(user: Current.user, credential: stored_credential, request: request, actor: Current.user)
     end
 
     if code_result == :accepted
@@ -94,7 +93,7 @@ class Settings::WebauthnCredentialsController < ApplicationController
     # block removing a security key the user believes is compromised.
     # Mirrors Settings::ApiKeysController#destroy.
     begin
-      SecurityAuditLog.log_webauthn_credential_removed!(user: Current.user, credential: credential, request: request, actor: Current.true_user)
+      SecurityAuditLog.log_webauthn_credential_removed!(user: Current.user, credential: credential, request: request, actor: Current.user)
     rescue ActiveRecord::ActiveRecordError => e
       Rails.logger.error("[Settings::WebauthnCredentials] Failed to write audit log for removed credential #{credential.id}: #{e.message}")
     end

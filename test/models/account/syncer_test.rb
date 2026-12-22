@@ -257,8 +257,8 @@ class Account::SyncerTest < ActiveSupport::TestCase
       account = family.accounts.create!(
         name: "Linked brokerage", balance: 10_000, cash_balance: 10_000, currency: "USD", accountable: Investment.new
       )
-      item = family.coinstats_items.create!(name: "CoinStats", api_key: "test-key")
-      account.account_providers.create!(provider: item.coinstats_accounts.create!(name: "Provider", currency: "USD"))
+      item = create_enable_banking_item(family: family)
+      account.account_providers.create!(provider: create_enable_banking_account(item: item, name: "Provider", currency: "USD"))
       security = Security.create!(ticker: "TRDX", name: "Traded")
       (5.days.ago.to_date..Date.current).each { |date| Security::Price.create!(security: security, date: date, price: 200) }
       account.entries.create!(

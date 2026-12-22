@@ -4,7 +4,7 @@ class DestroyableLaterTest < ActiveSupport::TestCase
   include ActiveJob::TestHelper
 
   setup do
-    @item = plaid_items(:one)
+    @item = enable_banking_items(:one)
   end
 
   test "flags the item and enqueues its destruction" do
@@ -13,7 +13,7 @@ class DestroyableLaterTest < ActiveSupport::TestCase
     end
 
     assert @item.reload.scheduled_for_deletion?
-    assert_not_includes PlaidItem.syncable, @item
+    assert_not_includes EnableBankingItem.syncable, @item
   end
 
   # The adapter is stubbed rather than perform_later, so ActiveJob's own
@@ -25,7 +25,7 @@ class DestroyableLaterTest < ActiveSupport::TestCase
     assert_raises(RedisClient::CannotConnectError) { @item.destroy_later }
 
     assert_not @item.reload.scheduled_for_deletion?
-    assert_includes PlaidItem.syncable, @item
+    assert_includes EnableBankingItem.syncable, @item
   end
 
   # An adapter raising ActiveJob::EnqueueError (or an enqueue callback aborting)

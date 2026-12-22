@@ -1,10 +1,8 @@
 class Category < ApplicationRecord
   has_many :transactions, dependent: :nullify, class_name: "Transaction"
-  has_many :import_mappings, as: :mappable, dependent: :destroy, class_name: "Import::Mapping"
 
   belongs_to :family
 
-  has_many :budget_categories, dependent: :destroy
   has_many :subcategories,
          -> { order(:name) },
          class_name: "Category",

@@ -27,156 +27,111 @@
   <% end %>
 <% end %>
 
-<% unless Current.user.ui_layout_intro? %>
-  <%= settings_section title: Current.family&.moniker == "Group" ? t(".group_title") : t(".household_title"), subtitle: t(".household_subtitle", moniker_plural: family_moniker_plural_downcase, moniker: family_moniker_downcase) do %>
-    <div class="space-y-4">
-      <%= styled_form_with model: Current.user, class: "space-y-4", data: { controller: "auto-submit-form" } do |form| %>
-        <%= form.fields_for :family do |family_fields| %>
-          <% name_label = Current.family&.moniker == "Group" ? t(".group_form_label") : t(".household_form_label") %>
-          <% name_placeholder = Current.family&.moniker == "Group" ? t(".group_form_input_placeholder") : t(".household_form_input_placeholder") %>
-          <%= family_fields.text_field :name,
-                placeholder: name_placeholder,
-                label: name_label,
-                disabled: !Current.user.admin?,
-                "data-auto-submit-form-target": "auto" %>
-        <% end %>
+<%= settings_section title: Current.family&.moniker == "Group" ? t(".group_title") : t(".household_title"), subtitle: t(".household_subtitle", moniker_plural: family_moniker_plural_downcase, moniker: family_moniker_downcase) do %>
+  <div class="space-y-4">
+    <%= styled_form_with model: Current.user, class: "space-y-4", data: { controller: "auto-submit-form" } do |form| %>
+      <%= form.fields_for :family do |family_fields| %>
+        <% name_label = Current.family&.moniker == "Group" ? t(".group_form_label") : t(".household_form_label") %>
+        <% name_placeholder = Current.family&.moniker == "Group" ? t(".group_form_input_placeholder") : t(".household_form_input_placeholder") %>
+        <%= family_fields.text_field :name,
+              placeholder: name_placeholder,
+              label: name_label,
+              disabled: !Current.user.admin?,
+              "data-auto-submit-form-target": "auto" %>
       <% end %>
-      <div class="@container bg-container-inset rounded-xl p-1">
-        <div class="px-4 py-2">
-          <p class="uppercase text-xs text-secondary font-medium"><%= Current.family.name %> &middot; <%= Current.family.users.size %></p>
-        </div>
-        <% @users.each do |user| %>
-          <div class="flex gap-2 mt-2 items-center bg-container p-4 shadow-border-xs rounded-lg">
-            <div class="w-9 h-9 shrink-0">
-              <%= render "settings/user_avatar", avatar_url: user.profile_image&.variant(:small)&.url, initials: user.initials %>
+    <% end %>
+    <div class="@container bg-container-inset rounded-xl p-1">
+      <div class="px-4 py-2">
+        <p class="uppercase text-xs text-secondary font-medium"><%= Current.family.name %> &middot; <%= Current.family.users.size %></p>
+      </div>
+      <% @users.each do |user| %>
+        <div class="flex gap-2 mt-2 items-center bg-container p-4 shadow-border-xs rounded-lg">
+          <div class="w-9 h-9 shrink-0">
+            <%= render "settings/user_avatar", avatar_url: user.profile_image&.variant(:small)&.url, initials: user.initials %>
+          </div>
+          <p class="text-primary font-medium text-sm"><%= user.display_name %></p>
+          <%= render DS::Pill.new(label: t("users.roles.#{user.role}", default: user.role.humanize), tone: :gray, marker: false, size: :sm) %>
+          <% if Current.user.admin? && user != Current.user %>
+            <div class="ml-auto">
+              <%= render DS::Button.new(
+                variant: "icon",
+                icon: "x",
+                href: settings_profile_path(user_id: user),
+                method: :delete,
+                confirm: CustomConfirm.for_resource_deletion(user.display_name, high_severity: true)
+              ) %>
             </div>
-            <p class="text-primary font-medium text-sm"><%= user.display_name %></p>
-            <%= render DS::Pill.new(label: t("users.roles.#{user.role}", default: user.role.humanize), tone: :gray, marker: false, size: :sm) %>
-            <% if Current.user.admin? && user != Current.user %>
-              <div class="ml-auto">
+          <% end %>
+        </div>
+      <% end %>
+      <% if @pending_invitations.any? %>
+        <% invitation_link = self_hosted? && Current.user.admin? %>
+        <% @pending_invitations.each do |invitation| %>
+          <%# The link line stacks under the email until the row is wide enough for both. %>
+          <div id="<%= dom_id(invitation) %>" class="<%= invitation_link ? "flex flex-col @2xl:flex-row @2xl:items-center" : "flex items-center" %> gap-2 justify-between mt-2 bg-container p-4 shadow-border-xs rounded-lg">
+            <div class="flex gap-2 items-center min-w-0">
+              <div class="w-9 h-9 shrink-0">
+                <div class="text-inverse w-full h-full bg-surface-inset rounded-full flex items-center justify-center text-lg uppercase"><%= invitation.email[0] %></div>
+              </div>
+              <div class="flex items-center gap-2 min-w-0">
+                <p class="text-primary font-medium text-sm truncate"><%= invitation.email %></p>
+                <%= render DS::Pill.new(label: t(".pending"), tone: :gray, marker: false, size: :sm) %>
+              </div>
+            </div>
+            <% if Current.user.admin? %>
+              <div class="flex items-center justify-end gap-4">
+                <% if invitation_link %>
+                  <div class="flex items-center gap-2 min-w-0 flex-1" data-controller="clipboard">
+                    <p class="text-secondary text-sm shrink-0"><%= t(".invitation_link") %></p>
+                    <span data-clipboard-target="source" class="hidden"><%= accept_invitation_url(invitation.token) %></span>
+                    <input type="text"
+                               readonly
+                               autocomplete="off"
+                               value="<%= accept_invitation_url(invitation.token) %>"
+                               class="text-sm bg-surface-inset px-2 py-1 rounded border border-secondary min-w-0 flex-1 @2xl:flex-none @2xl:w-72">
+                    <button data-action="clipboard#copy" class="text-secondary hover:text-primary shrink-0">
+                      <span data-clipboard-target="iconDefault">
+                        <%= icon "copy" %>
+                      </span>
+                      <span class="hidden" data-clipboard-target="iconSuccess">
+                        <%= icon "check" %>
+                      </span>
+                    </button>
+                  </div>
+                <% end %>
+
                 <%= render DS::Button.new(
                   variant: "icon",
                   icon: "x",
-                  href: settings_profile_path(user_id: user),
+                  href: invitation_path(invitation),
                   method: :delete,
-                  confirm: CustomConfirm.for_resource_deletion(user.display_name, high_severity: true)
+                  confirm: CustomConfirm.for_resource_deletion(invitation.email, high_severity: true)
                 ) %>
               </div>
             <% end %>
           </div>
         <% end %>
-        <% if @pending_invitations.any? %>
-          <% invitation_link = self_hosted? && Current.user.admin? %>
-          <% @pending_invitations.each do |invitation| %>
-            <%# The link line stacks under the email until the row is wide enough for both. %>
-            <div id="<%= dom_id(invitation) %>" class="<%= invitation_link ? "flex flex-col @2xl:flex-row @2xl:items-center" : "flex items-center" %> gap-2 justify-between mt-2 bg-container p-4 shadow-border-xs rounded-lg">
-              <div class="flex gap-2 items-center min-w-0">
-                <div class="w-9 h-9 shrink-0">
-                  <div class="text-inverse w-full h-full bg-surface-inset rounded-full flex items-center justify-center text-lg uppercase"><%= invitation.email[0] %></div>
-                </div>
-                <div class="flex items-center gap-2 min-w-0">
-                  <p class="text-primary font-medium text-sm truncate"><%= invitation.email %></p>
-                  <%= render DS::Pill.new(label: t(".pending"), tone: :gray, marker: false, size: :sm) %>
-                </div>
-              </div>
-              <% if Current.user.admin? %>
-                <div class="flex items-center justify-end gap-4">
-                  <% if invitation_link %>
-                    <div class="flex items-center gap-2 min-w-0 flex-1" data-controller="clipboard">
-                      <p class="text-secondary text-sm shrink-0"><%= t(".invitation_link") %></p>
-                      <span data-clipboard-target="source" class="hidden"><%= accept_invitation_url(invitation.token) %></span>
-                      <input type="text"
-                                 readonly
-                                 autocomplete="off"
-                                 value="<%= accept_invitation_url(invitation.token) %>"
-                                 class="text-sm bg-surface-inset px-2 py-1 rounded border border-secondary min-w-0 flex-1 @2xl:flex-none @2xl:w-72">
-                      <button data-action="clipboard#copy" class="text-secondary hover:text-primary shrink-0">
-                        <span data-clipboard-target="iconDefault">
-                          <%= icon "copy" %>
-                        </span>
-                        <span class="hidden" data-clipboard-target="iconSuccess">
-                          <%= icon "check" %>
-                        </span>
-                      </button>
-                    </div>
-                  <% end %>
-
-                  <%= render DS::Button.new(
-                    variant: "icon",
-                    icon: "x",
-                    href: invitation_path(invitation),
-                    method: :delete,
-                    confirm: CustomConfirm.for_resource_deletion(invitation.email, high_severity: true)
-                  ) %>
-                </div>
-              <% end %>
-            </div>
-          <% end %>
+      <% end %>
+      <% if Current.user.admin? %>
+        <%= link_to new_invitation_path,
+                class: "bg-container-inset flex items-center justify-center gap-2 text-secondary mt-1 hover:bg-container-inset-hover rounded-lg px-4 py-2 w-full text-center",
+                data: { turbo_frame: :modal } do %>
+          <%= icon("plus") %>
+          <%= t(".invite_member") %>
         <% end %>
-        <% if Current.user.admin? %>
-          <%= link_to new_invitation_path,
-                  class: "bg-container-inset flex items-center justify-center gap-2 text-secondary mt-1 hover:bg-container-inset-hover rounded-lg px-4 py-2 w-full text-center",
-                  data: { turbo_frame: :modal } do %>
-            <%= icon("plus") %>
-            <%= t(".invite_member") %>
-          <% end %>
-          <%= link_to bulk_new_invitations_path,
-                  class: "bg-container-inset flex items-center justify-center gap-2 text-secondary mt-1 hover:bg-container-inset-hover rounded-lg px-4 py-2 w-full text-center",
-                  data: { turbo_frame: :modal } do %>
-            <%= icon("users") %>
-            <%= t(".invite_multiple") %>
-          <% end %>
+        <%= link_to bulk_new_invitations_path,
+                class: "bg-container-inset flex items-center justify-center gap-2 text-secondary mt-1 hover:bg-container-inset-hover rounded-lg px-4 py-2 w-full text-center",
+                data: { turbo_frame: :modal } do %>
+          <%= icon("users") %>
+          <%= t(".invite_multiple") %>
         <% end %>
-      </div>
+      <% end %>
     </div>
-  <% end %>
+  </div>
 <% end %>
 
 <%= settings_section title: t(".danger_zone_title") do %>
   <div class="space-y-4">
-    <% if Current.user.admin? %>
-      <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-        <div class="w-full md:w-2/3">
-          <h3 class="font-medium text-primary"><%= t(".reset_account") %></h3>
-          <p class="text-secondary text-sm"><%= t(".reset_account_warning") %></p>
-        </div>
-
-        <%= render DS::Button.new(
-          text: t(".reset_account"),
-          variant: "destructive",
-          href: reset_user_path(@user),
-          method: :delete,
-          confirm: CustomConfirm.new(
-            title: t(".confirm_reset.title"),
-            body: t(".confirm_reset.body"),
-            btn_text: t(".reset_account"),
-            destructive: true,
-            high_severity: true
-          )
-        ) %>
-      </div>
-
-      <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-        <div class="w-full md:w-2/3">
-          <h3 class="font-medium text-primary"><%= t(".reset_account_with_sample_data") %></h3>
-          <p class="text-secondary text-sm"><%= t(".reset_account_with_sample_data_warning") %></p>
-        </div>
-
-        <%= render DS::Button.new(
-          text: t(".reset_account_with_sample_data"),
-          variant: "destructive",
-          href: reset_with_sample_data_user_path(@user),
-          method: :delete,
-          confirm: CustomConfirm.new(
-            title: t(".confirm_reset_with_sample_data.title"),
-            body: t(".confirm_reset_with_sample_data.body"),
-            btn_text: t(".reset_account_with_sample_data"),
-            destructive: true,
-            high_severity: true
-          )
-        ) %>
-      </div>
-    <% end %>
     <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
       <div class="w-full md:w-2/3">
         <h3 class="font-medium text-primary"><%= t(".delete_account") %></h3>

@@ -23,12 +23,6 @@
       <p class="text-secondary">
         <%= t("shared.sidekiq_health_banner.reasons.#{reason_key}") if reason_key %>
       </p>
-      <%= render DS::Link.new(
-        text: t("shared.sidekiq_health_banner.cta"),
-        variant: "ghost",
-        href: admin_system_health_path,
-        icon: "arrow-right"
-      ) %>
     </div>
   </div>
 </div>

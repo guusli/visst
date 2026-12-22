@@ -9,10 +9,6 @@
 # - background: never waits. With no place free, or anyone waiting, it raises Ai::Error::Busy,
 #   and its job comes back later.
 #
-# While someone types in the chat box (ChatReservation), no new prompt or background request
-# starts on chat's host: the prompt request waits, and the background one raises Busy. While an
-# external assistant answers (Ai::Sequencer.external_chat), no new background request starts.
-#
 # A request interrupted MAX_INTERRUPTS times can't be interrupted again: it keeps its place
 # until it ends, and interactive requests wait for it.
 #
@@ -24,8 +20,6 @@
 class Ai::Gate
   RANKS = { interactive: 0, prompt: 1, background: 2 }.freeze
   MAX_INTERRUPTS = 2
-  # Seconds between a waiting prompt request's checks whether the typing hold is over.
-  HOLD_CHECK = 1
 
   # Raised in the interrupted request's adapter (Ai::Transport::Http::ProxyNetHttp). A
   # RubyLLM::CancelledError, so RubyLLM records that request's usage as cancelled, not failed;
@@ -149,7 +143,6 @@ class Ai::Gate
     @arrivals = 0
     @interruptions = 0
     @put_off = false
-    @external_chats = 0
   end
 
   def size=(size)
@@ -166,8 +159,6 @@ class Ai::Gate
   def waiters = @monitor.synchronize { @waiters.dup }
   def in_use? = @monitor.synchronize { @holders.any? || @waiters.any? }
 
-  def hold_off_background = @monitor.synchronize { @external_chats += 1 }
-  def let_background_in = @monitor.synchronize { @external_chats -= 1 }
 
   # Writes the gate's state for the web, never under the gate's lock and never failing the request.
   # Only a worker's, which its heartbeat keeps current: a web process's would overwrite it.
@@ -213,7 +204,7 @@ class Ai::Gate
   private
     def wait_for_place(holder)
       publish
-      publish until admitted?(holder, held: held?(holder))
+      publish until admitted?(holder)
     ensure
       left_the_line(holder)
       publish
@@ -228,32 +219,21 @@ class Ai::Gate
       end
     end
 
-    # Whether the typing hold keeps the request off the host. Read before the gate's lock is taken,
-    # so a slow Redis never keeps other requests from it.
-    def held?(holder)
-      !holder.interactive? && @host && ChatReservation.held?(@host, holder.lane)
-    rescue StandardError => e
-      Rails.logger.warn("[Ai::Gate] typing hold of #{@host} not read: #{e.class}: #{e.message}")
-      false
-    end
-
-    # Gives the request its place if it's next, there's room and no hold keeps it off. Otherwise it
+    # Gives the request its place if it's next, and there's room. Otherwise it
     # waits for the gate to change before it answers; a background request raises Busy instead.
-    def admitted?(holder, held:)
+    def admitted?(holder)
       @monitor.synchronize do
-        held ||= holder.lane == :background && @external_chats.positive?
-        if !held && @waiters.first.equal?(holder) && room_for?(holder)
+        if @waiters.first.equal?(holder) && room_for?(holder)
           @waiters.delete(holder)
           @holders << holder
           @put_off = false unless holder.interactive?
           holder.admitted!
           next true
         end
-        @put_off = true if held
         raise Ai::Error::Busy, "the local model host is busy" if holder.lane == :background
 
         interrupt_for_interactive
-        @changed.wait(held ? HOLD_CHECK : nil)
+        @changed.wait
         false
       end
     end

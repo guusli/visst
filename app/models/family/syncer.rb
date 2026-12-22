@@ -6,9 +6,6 @@ class Family::Syncer
   end
 
   def perform_sync(sync)
-    # We don't rely on this value to guard the app, but keep it eventually consistent
-    family.sync_trial_status!
-
     # Schedule child syncs
     child_syncables.each do |syncable|
       # Cooperative cancellation: stop fanning out child syncs once a cancel
@@ -24,14 +21,13 @@ class Family::Syncer
     family.backfill_provider_merchant_logos
 
     Rails.logger.info("Applying rules for family #{family.id}")
-    ApplyRulesJob.perform_later(family, warm_reports: true)
+    ApplyRulesJob.perform_later(family)
   end
 
   # Every `*_items` association whose model is Syncable, found by reflection
   # so a new integration takes part in the nightly family sync (and may carry
   # a SyncSchedule) as soon as it includes Syncable and exposes a `syncable`
-  # scope. This list also drives the destructive Family::FinancialDataReset, so
-  # an association added here is wiped by a reset as well.
+  # scope.
   def self.syncable_item_associations
     Family.reflect_on_all_associations(:has_many).filter_map do |association|
       next unless association.name.to_s.end_with?("_items")

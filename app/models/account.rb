@@ -3,10 +3,7 @@ class Account < ApplicationRecord
 
   before_validation :assign_default_owner, if: -> { owner_id.blank? }
 
-  before_destroy :capture_account_statement_ids_to_move
   before_destroy :cleanup_transfers
-
-  after_destroy_commit :move_account_statements_to_inbox
 
   # Property checks its cost tag once it belongs to a saved account; a new
   # one cannot reach the family yet, so the new account checks it.
@@ -17,11 +14,9 @@ class Account < ApplicationRecord
 
   belongs_to :family
   belongs_to :owner, class_name: "User", optional: true
-  belongs_to :import, optional: true
 
   has_many :account_shares, dependent: :destroy
   has_many :shared_users, through: :account_shares, source: :user
-  has_many :import_mappings, as: :mappable, dependent: :destroy, class_name: "Import::Mapping"
   has_many :entries, dependent: :destroy
   has_many :transactions, through: :entries, source: :entryable, source_type: "Transaction"
   has_many :valuations, through: :entries, source: :entryable, source_type: "Valuation"
@@ -30,18 +25,6 @@ class Account < ApplicationRecord
   has_many :holding_lots
   has_many :holding_lot_disposals
   has_many :balances, dependent: :destroy
-  has_many :recurring_transactions, dependent: :destroy
-  has_many :goal_accounts, dependent: :destroy
-  has_many :goals, through: :goal_accounts
-  has_many :goal_pledges, dependent: :destroy
-  # Inverse for recurring transfers where this account is the destination.
-  # Account#recurring_transactions only matches account_id; without this
-  # association, destroying the destination account would hit the FK
-  # cascade silently and the AR cache wouldn't reflect the deletion.
-  has_many :inbound_recurring_transfers,
-           class_name: "RecurringTransaction",
-           foreign_key: :destination_account_id,
-           dependent: :destroy
 
   monetize :balance, :cash_balance
 
@@ -102,7 +85,6 @@ class Account < ApplicationRecord
   scope :manual, -> {
     left_joins(:account_providers)
       .where(account_providers: { id: nil })
-      .where(plaid_account_id: nil, simplefin_account_id: nil)
   }
 
   scope :visible_manual, -> {
@@ -146,14 +128,6 @@ class Account < ApplicationRecord
     SQL
   }
 
-  # SHA-256 of a set of account ids, in id order, joined by commas. An
-  # aggregate over no rows still yields one value, the hash of "". Insight
-  # generators store it with a total and Insight.about_shared_accounts
-  # recomputes it on read, so both share this one expression.
-  ID_SET_DIGEST_SQL = Arel.sql(<<~SQL.squish)
-    encode(sha256(convert_to(coalesce(string_agg(accounts.id::text, ',' ORDER BY accounts.id), ''), 'UTF8')), 'hex')
-  SQL
-
   # Accounts a user can write to (owned or shared with full_control)
   WRITABLE_BY_CONDITION = "accounts.owner_id = :uid OR (account_shares.user_id = :uid AND account_shares.permission = 'full_control')".freeze
 
@@ -192,8 +166,6 @@ class Account < ApplicationRecord
   # People paste whole URLs ("https://www.tbank.ru/") into the domain field,
   # but the Brandfetch logo URL needs the bare host ("tbank.ru").
   normalizes :institution_domain, with: ->(value) { normalize_institution_domain(value) }
-  # No dependent: option; before_destroy captures IDs, after_destroy_commit moves statements back to inbox.
-  has_many :account_statements
 
   delegated_type :accountable, types: Accountable::TYPES, dependent: :destroy
   delegate :subtype, to: :accountable, allow_nil: true
@@ -367,56 +339,6 @@ class Account < ApplicationRecord
       account
     end
 
-
-    def create_from_simplefin_account(simplefin_account, account_type, subtype = nil)
-      # Respect user choice when provided; otherwise infer a sensible default
-      # Require an explicit account_type; do not infer on the backend
-      if account_type.blank? || account_type.to_s == "unknown"
-        raise ArgumentError, "account_type is required when creating an account from SimpleFIN"
-      end
-
-      # Get the balance from SimpleFin
-      balance = simplefin_account.current_balance || simplefin_account.available_balance || 0
-
-      # SimpleFin returns negative balances for credit cards (liabilities)
-      # But Sure expects positive balances for liabilities
-      if account_type == "CreditCard" || account_type == "Loan"
-        balance = balance.abs
-      end
-
-      # Calculate cash balance correctly for investment accounts
-      cash_balance = balance
-      if account_type == "Investment"
-        begin
-          calculator = SimplefinAccount::Investments::BalanceCalculator.new(simplefin_account)
-          calculated = calculator.cash_balance
-          cash_balance = calculated unless calculated.nil?
-        rescue => e
-          Rails.logger.warn(
-            "Investment cash_balance calculation failed for " \
-            "SimpleFin account #{simplefin_account.id}: #{e.class} - #{e.message}"
-          )
-          # Fallback to zero as suggested
-          cash_balance = 0
-        end
-      end
-
-      family = simplefin_account.simplefin_item.family
-      attributes = {
-        family: family,
-        name: simplefin_account.name,
-        balance: balance,
-        cash_balance: cash_balance,
-        currency: simplefin_account.currency,
-        accountable_type: account_type,
-        accountable_attributes: build_simplefin_accountable_attributes(simplefin_account, account_type, subtype),
-        simplefin_account_id: simplefin_account.id
-      }
-
-      # Skip initial sync - provider sync will handle balance creation with correct currency
-      create_and_sync(attributes, skip_initial_sync: true)
-    end
-
     def create_from_enable_banking_account(enable_banking_account, account_type, subtype = nil)
       # Get the balance from Enable Banking
       balance = enable_banking_account.current_balance || 0
@@ -451,270 +373,6 @@ class Account < ApplicationRecord
       )
     end
 
-    def create_from_wise_account(wise_account)
-      family = wise_account.wise_item.family
-
-      account = create_and_sync(
-        {
-          family: family,
-          name: wise_account.name || "Wise #{wise_account.currency}",
-          balance: wise_account.current_balance || 0,
-          cash_balance: wise_account.current_balance || 0,
-          currency: wise_account.currency,
-          accountable_type: "Depository",
-          accountable_attributes: { subtype: wise_account.account_subtype }
-        },
-        skip_initial_sync: true
-      )
-
-      # When Sure imports a balance's whole history, it opens at 0 the day
-      # before Wise opened it, not at today's balance two years back.
-      if (opening_date = wise_account.opening_date)
-        manager = Account::OpeningBalanceManager.new(account)
-        date = [ opening_date, manager.oldest_entry_date&.prev_day ].compact.min
-        result = manager.set_opening_balance(balance: 0, date: date)
-        Rails.logger.warn "Account.create_from_wise_account - Opening balance kept for account #{account.id}: #{result.error}" if result.error
-        # So later syncs may move it again (WiseAccount::Processor).
-        if result.changes_made?
-          wise_account.remember_opening_anchor!(account.valuations.opening_anchor.includes(:entry).first.entry)
-        end
-      end
-
-      account
-    end
-
-    def create_from_coinbase_account(coinbase_account)
-      # All Coinbase accounts are crypto exchange accounts
-      family = coinbase_account.coinbase_item.family
-
-      # Extract native balance and currency from Coinbase (e.g., USD, EUR, GBP)
-      native_balance = coinbase_account.raw_payload&.dig("native_balance", "amount").to_d
-      native_currency = coinbase_account.raw_payload&.dig("native_balance", "currency") || family.currency
-
-      attributes = {
-        family: family,
-        name: coinbase_account.name,
-        balance: native_balance,
-        cash_balance: 0, # No cash - all value is in holdings
-        currency: native_currency,
-        accountable_type: "Crypto",
-        accountable_attributes: {
-          subtype: "exchange",
-          tax_treatment: "taxable"
-        }
-      }
-
-      # Skip initial sync - provider sync will handle balance/holdings creation
-      create_and_sync(attributes, skip_initial_sync: true)
-    end
-
-    def create_from_binance_account(binance_account)
-      create_from_crypto_exchange_account(binance_account, family: binance_account.binance_item.family)
-    end
-
-    def create_from_ibkr_account(ibkr_account)
-      family = ibkr_account.ibkr_item.family
-      default_name = if ibkr_account.ibkr_account_id.present?
-        "Interactive Brokers (#{ibkr_account.ibkr_account_id})"
-      else
-        "Interactive Brokers"
-      end
-
-      attributes = {
-        family: family,
-        name: default_name,
-        balance: 0,
-        cash_balance: 0,
-        currency: ibkr_account.currency.presence || family.currency,
-        accountable_type: "Investment",
-        accountable_attributes: {
-          subtype: "brokerage"
-        }
-      }
-
-      # Capture the created account in a variable
-      create_and_sync(attributes, skip_initial_sync: true)
-    end
-
-    def create_from_trading212_account(trading212_account)
-      family = trading212_account.trading212_item.family
-
-      attributes = {
-        family: family,
-        name: trading212_account.name.presence || "Trading 212",
-        balance: 0,
-        cash_balance: 0,
-        currency: trading212_account.currency.presence || family.currency,
-        accountable_type: "Investment",
-        accountable_attributes: {
-          subtype: "brokerage"
-        }
-      }
-
-      create_and_sync(attributes, skip_initial_sync: true)
-    end
-
-    def create_from_sharesight_account(sharesight_account)
-      family = sharesight_account.sharesight_item.family
-
-      attributes = {
-        family: family,
-        name: sharesight_account.name.presence || I18n.t("sharesight_items.defaults.name"),
-        balance: 0,
-        cash_balance: 0,
-        currency: sharesight_account.currency.presence || family.currency,
-        accountable_type: "Investment",
-        accountable_attributes: {
-          subtype: "brokerage"
-        }
-      }
-
-      create_and_sync(attributes, skip_initial_sync: true)
-    end
-
-    TRADE_REPUBLIC_ACCOUNT_TYPES = {
-      "portfolio" => [ "Investment", "brokerage", "Trade Republic Portfolio" ],
-      "cash" => [ "Depository", "checking", "Trade Republic Cash" ],
-      # The exchange subtype is the Crypto subtype that supports trades.
-      "crypto" => [ "Crypto", "exchange", "Trade Republic Crypto" ],
-      "pea" => [ "Investment", "pea", "Trade Republic PEA" ]
-    }.freeze
-
-    def create_from_trade_republic_account(trade_republic_account)
-      family = trade_republic_account.trade_republic_item.family
-      accountable_type, subtype, default_name = TRADE_REPUBLIC_ACCOUNT_TYPES.fetch(trade_republic_account.kind)
-
-      attributes = {
-        family: family,
-        name: trade_republic_account.name.presence || default_name,
-        balance: 0,
-        cash_balance: 0,
-        currency: trade_republic_account.currency.presence || family.currency,
-        accountable_type: accountable_type,
-        accountable_attributes: {
-          subtype: subtype
-        }
-      }
-
-      create_and_sync(attributes, skip_initial_sync: true)
-    end
-
-    def create_from_kraken_account(kraken_account)
-      create_from_crypto_exchange_account(kraken_account, family: kraken_account.kraken_item.family)
-    end
-
-    # Creates a manual Crypto account for a newly-selected CoinSpot account,
-    # owned by the connection's family.
-    def create_from_coinspot_account(coinspot_account)
-      create_from_crypto_exchange_account(coinspot_account, family: coinspot_account.coinspot_item.family)
-    end
-
-    # Self-custody assets are wallets, not exchanges: no trade entry by hand,
-    # and no cash side. The balance is written by the provider sync, which is
-    # the only thing that knows what the chain says.
-    def create_from_onchain_wallet_account(onchain_wallet_account)
-      family = onchain_wallet_account.onchain_wallet_item.family
-
-      create_and_sync(
-        {
-          family: family,
-          name: onchain_wallet_account.display_name,
-          balance: 0,
-          cash_balance: 0,
-          currency: onchain_wallet_account.currency.presence || family.currency,
-          accountable_type: "Crypto",
-          accountable_attributes: {
-            subtype: "wallet",
-            tax_treatment: "taxable"
-          }
-        },
-        skip_initial_sync: true
-      )
-    end
-
-    private
-
-      def create_from_crypto_exchange_account(provider_account, family:)
-        # The provider record carries the exchange's *reporting* currency -- Kraken
-        # quotes everything in USD -- which says nothing about what the user
-        # values the account in. The account's own currency is the one its
-        # balance and holdings are shown in, so it is the family's; entries keep
-        # whatever currency they were made in and convert at display, as on
-        # every other account.
-        provider_currency = provider_account.currency.presence || family.currency
-        balance = (provider_account.current_balance || 0).to_d
-        # With no rate the figure cannot be stated in the family currency, and
-        # relabelling it would be wrong by the whole rate. Zero is honest: the
-        # first sync writes the converted balance minutes later, and the
-        # opening anchor is zeroed below regardless.
-        balance = convert_provider_balance(balance, from: provider_currency, to: family.currency) || 0
-
-        attributes = {
-          family: family,
-          name: provider_account.name,
-          balance: balance,
-          cash_balance: 0,
-          currency: family.currency,
-          accountable_type: "Crypto",
-          accountable_attributes: {
-            subtype: "exchange",
-            tax_treatment: "taxable"
-          }
-        }
-
-        # An exchange account's ledger is imported from inception, so it opens at
-        # zero. Without this it inherits create_and_sync's default: an opening
-        # balance equal to what the account is worth *today*, dated two years ago
-        # -- so an exchange older than that imports its whole history on top of
-        # its present value, and every entry before the anchor sits ahead of its
-        # own opening balance.
-        #
-        # Through the manager, not set_opening_anchor_balance: that queues a
-        # sync, which is what skip_initial_sync below just declined. Running
-        # before the provider link exists, it would see one zero anchor and no
-        # entries and write that zero over the balance set here.
-        #
-        # Both in one transaction: creation commits on its own, so a failure
-        # while zeroing the anchor would otherwise leave an account behind
-        # carrying today's balance as its opening one, and the retry would
-        # create a second.
-        account = nil
-        transaction do
-          account = create_and_sync(attributes, skip_initial_sync: true)
-          result = Account::OpeningBalanceManager.new(account).set_opening_balance(balance: 0)
-          raise result.error if result.error
-        end
-
-        account
-      end
-
-      def convert_provider_balance(amount, from:, to:)
-        return amount if from == to || amount.zero?
-
-        Money.new(amount, from).exchange_to(to).amount
-      rescue Money::ConversionError
-        nil
-      end
-
-      def build_simplefin_accountable_attributes(simplefin_account, account_type, subtype)
-        attributes = {}
-        attributes[:subtype] = subtype if subtype.present?
-
-        # Set account-type-specific attributes from SimpleFin data
-        case account_type
-        when "CreditCard"
-          # For credit cards, available_balance often represents available credit
-          if simplefin_account.available_balance.present? && simplefin_account.available_balance > 0
-            attributes[:available_credit] = simplefin_account.available_balance
-          end
-        when "Loan"
-          # For loans, we might get additional data from the raw_payload
-          # This is where loan-specific information could be extracted if available
-          # Currently we don't have specific loan fields from SimpleFin protocol
-        end
-
-        attributes
-      end
   end
 
   # The account's post-sync transfer matching follows the sync's window.
@@ -735,54 +393,6 @@ class Account < ApplicationRecord
     accountable_type == "Crypto" &&
       accountable&.subtype == "exchange" &&
       manual?
-  end
-
-  # Only an account linked to a goal can hold a goal pledge, so callers use
-  # this to skip pledge reconciliation for every other account.
-  def linked_to_goal?
-    goal_accounts.exists?
-  end
-
-  # True when the account has no live sync provider attached. Mirrors the
-  # `Account.manual` scope so per-instance checks don't drift from the query.
-  def manual?
-    account_providers.none? &&
-      plaid_account_id.blank? &&
-      simplefin_account_id.blank?
-  end
-
-  # Default GoalPledge kind for this account. Manual accounts get
-  # `manual_save` (resolves on the next valuation), live-synced accounts
-  # get `transfer` (resolves when the synced deposit posts). Keeps the
-  # decision in one place so the new-pledge controller / preview helper
-  # can't disagree on what they're going to save.
-  def default_pledge_kind
-    # Investment and crypto accounts never use manual_save: a positive valuation
-    # delta there is usually a market move, not a deposit, and would false-match
-    # a pledge. They resolve on transfer (cash-inflow) entries only.
-    manual? && balance_type != :investment ? "manual_save" : "transfer"
-  end
-
-  # Total fixed earmark this account currently has reserved across every goal
-  # still holding its money (unallocated/whole-balance links reserve no fixed
-  # slice). Mirrors Budget#allocated_spending. Scoped to Goal::RELEASED_STATES
-  # so this and Goal.pooled_allocations_for never disagree — if they did,
-  # free_to_earmark would contradict the figures the goals themselves show.
-  def goal_earmarked_total
-    GoalAccount.joins(:goal)
-               .where(account_id: id)
-               .where.not(allocated_amount: nil)
-               .where.not(goals: { state: Goal::RELEASED_STATES })
-               .sum(:allocated_amount)
-               .to_d
-  end
-
-  # Headroom left to earmark toward goals before fixed allocations exceed the
-  # balance. Negative means the account is over-earmarked. Intended to back a
-  # non-blocking over-allocation warning (UI is a follow-up). Mirrors
-  # Budget#available_to_allocate.
-  def free_to_earmark
-    balance.to_d - goal_earmarked_total
   end
 
   # Marks the account pending_deletion and enqueues DestroyJob. If the enqueue
@@ -862,11 +472,7 @@ class Account < ApplicationRecord
 
   def current_holdings
     if holdings.where.not(account_provider_id: nil).exists?
-      closed_provider_ids = account_providers.where(provider_type: "SimplefinAccount").includes(:provider).filter_map do |link|
-        link.id if link.provider.raw_holdings_payload == []
-      end
-
-      eligible_holdings = holdings.where.not(account_provider_id: [ nil, *closed_provider_ids ])
+      eligible_holdings = holdings.where.not(account_provider_id: nil)
       eligible_holdings
         .where(date: eligible_holdings.maximum(:date))
         .where.not(qty: 0)
@@ -1147,23 +753,6 @@ class Account < ApplicationRecord
 
     def keep_original_disabled_at
       self.disabled_at = disabled_at_in_database if disabled_at_in_database.present?
-    end
-
-    def capture_account_statement_ids_to_move
-      @statement_ids_to_move = account_statements.ids
-    end
-
-    def move_account_statements_to_inbox
-      statement_ids = Array(@statement_ids_to_move).compact
-      return if statement_ids.empty?
-
-      # Bypass callbacks deliberately: the account was destroyed, so linked statements need a direct inbox move.
-      AccountStatement.where(id: statement_ids).update_all(
-        account_id: nil,
-        review_status: "unmatched",
-        match_confidence: nil,
-        updated_at: Time.current
-      )
     end
 
     def cleanup_transfers

@@ -1889,17 +1889,10 @@ class Family::AutoTransferMatchableTest < ActiveSupport::TestCase
     # Simulates a live provider connection so `Account#manual?` (and the SQL
     # query's equivalent check) treats the account as linked. `AccountProvider`
     # validates its polymorphic `provider` association is present, so this needs
-    # a real (if otherwise-unused) PlaidAccount row rather than an arbitrary id.
+    # a real (if otherwise-unused) EnableBankingAccount row rather than an arbitrary id.
     def link_account!(account)
-      plaid_account = PlaidAccount.create!(
-        plaid_item: plaid_items(:one),
-        plaid_id: "acc_mock_#{SecureRandom.hex(6)}",
-        name: "Linked #{account.name}",
-        plaid_type: "depository",
-        currency: account.currency,
-        current_balance: 0
-      )
-      AccountProvider.create!(account: account, provider: plaid_account)
+      bank_account = create_enable_banking_account(item: enable_banking_items(:one), name: "Linked #{account.name}", currency: account.currency, current_balance: 0)
+      AccountProvider.create!(account: account, provider: bank_account)
     end
 
     # A new account linked to a balance of the given Wise connection.

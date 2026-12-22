@@ -1,6 +1,4 @@
-<%# locals: (user:, placement: "right-start", offset: 16, intro_mode: false) %>
-
-<% intro_mode = local_assigns.fetch(:intro_mode, false) %>
+<%# locals: (user:, placement: "right-start", offset: 16) %>
 
 <div data-testid="user-menu">
   <%# `DS::Popover` (not `DS::Menu`) because the panel includes a
@@ -8,7 +6,7 @@
       would restrict AT users to menuitem-only navigation and hide the
       user-info block. %>
   <%= render DS::Popover.new(
-        variant: intro_mode ? "icon" : "avatar",
+        variant: "avatar",
         avatar_url: user.profile_image&.variant(:small)&.url,
         initials: user.initials,
         placement: placement,
@@ -29,19 +27,6 @@
           <% end %>
         </div>
       </div>
-
-      <% if self_hosted? %>
-        <div class="px-4 py-3 border-t border-tertiary">
-          <p class="text-sm">
-            <span class="font-medium text-primary"><%= t(".version") %>:</span>
-            <%= link_to Sure.version.to_release_tag, "https://github.com/we-promise/sure/releases/tag/#{Sure.version.to_release_tag}", target: "_blank", class: "hover:underline" %>
-
-            <% if Sure.commit_sha.present? %>
-              (<%= link_to Sure.commit_sha.first(7), "https://github.com/we-promise/sure/commit/#{Sure.commit_sha}", target: "_blank", class: "hover:underline" %>)
-            <% end %>
-          </p>
-        </div>
-      <% end %>
     <% end %>
 
     <% popover.with_custom_content do %>
@@ -53,15 +38,8 @@
         roving: false,
         text: t(".settings"),
         icon: "settings",
-        href: intro_mode ? settings_profile_path : accounts_path(return_to: request.fullpath)
+        href: accounts_path(return_to: request.fullpath)
       ) %>
-      <%= render DS::MenuItem.new(variant: "link", roving: false, text: t(".changelog"), icon: "box", href: changelog_path) %>
-
-      <% if self_hosted? && !intro_mode %>
-        <%= render DS::MenuItem.new(variant: "link", roving: false, text: t(".feedback"), icon: "megaphone", href: feedback_path) %>
-      <% end %>
-      <%= render DS::MenuItem.new(variant: "link", roving: false, text: t(".contact"), icon: "message-square-more", href: "https://discord.gg/36ZGBsxYEK", target: "_blank", rel: "noopener noreferrer") %>
-
       <%= render DS::MenuItem.new(variant: "divider") %>
 
       <%= render DS::MenuItem.new(variant: "button", roving: false, text: t(".log_out"), icon: "log-out", href: session_path(Current.session), method: :delete) %>

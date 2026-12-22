@@ -1,10 +1,8 @@
-# Per-family overrides for the built-in AI prompts, editable from
-# /settings/ai_prompts.
+# Per-family overrides for the built-in AI prompts.
 #
 # Every override is stored in one jsonb column, one per feature, and resolved
-# where the prompt is chosen: Ai::Prompt for categorization and merchant detection,
-# `Assistant::Configurable#default_instructions` for chat. An override replaces the
-# instructions as plain text and is never compiled. A blank value is deleted on save, so
+# where the prompt is chosen, Ai::Prompt. An override replaces the instructions
+# as plain text and is never compiled. A blank value is deleted on save, so
 # clearing a field *is* resetting it.
 module Family::AiPromptable
   extend ActiveSupport::Concern
@@ -18,11 +16,8 @@ module Family::AiPromptable
   # Anthropic), so editing it never swaps a small local model's terse rules for a prompt
   # written for GPT-4.
   DEFAULTS = {
-    chat_system: ->(_family) { Assistant::Configurable::STATIC_INSTRUCTIONS },
     categorize_transactions: ->(family) { RubyLLM.render_prompt("#{family.ai_prompt_folder(:categorize_transactions)}/instructions") },
-    detect_merchants: ->(family) { RubyLLM.render_prompt("#{family.ai_prompt_folder(:detect_merchants)}/instructions") },
-    # The visible first chat message of "Dig in with AI", not instructions.
-    insight_dig_in: ->(_family) { I18n.t("insights.dig_in.prompt") }
+    detect_merchants: ->(family) { RubyLLM.render_prompt("#{family.ai_prompt_folder(:detect_merchants)}/instructions") }
   }.freeze
 
   KEYS = DEFAULTS.keys.freeze

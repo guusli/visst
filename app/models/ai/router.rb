@@ -13,24 +13,16 @@ class Ai::Router
   def resolve(feature)
     feature = feature.to_sym
     spec = Ai::Routes.fetch(feature)
-    listed = @config.routes_for(spec[:route_of] || feature)
-                    .select { |route| route.agent? == agent_chat?(feature) && route.serves_user?(@user) }
+    listed = @config.routes_for(feature)
     return Ai::Availability.unavailable(feature, :not_configured) if listed.empty?   # first: nothing to consent to
 
     if (reason = Ai::Consent.denial(feature, family: @family, user: @user))
       return Ai::Availability.unavailable(feature, reason)
     end
 
-    capable = listed.select { |route| route.agent? || route.model_capable?(Ai::Routes.needs_for(feature)) }
+    capable = listed.select { |route| route.model_capable?(Ai::Routes.needs_for(feature)) }
     return Ai::Availability.unavailable(feature, :capability_missing) if capable.empty?
-    if (part = spec[:requires]) && capable.none? { _1.model_capable?(Ai::Routes.needs_for(feature)[part]) }
-      return Ai::Availability.unavailable(feature, :capability_missing)
-    end
 
     Ai::Plan.new(feature:, lane: spec[:lane], routes: capable)
   end
-
-  private
-    # An agent endpoint serves chat for families whose chat mode is external, and nothing else.
-    def agent_chat?(feature) = feature == :chat && @family&.chat_mode_external? || false
 end

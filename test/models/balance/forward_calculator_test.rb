@@ -76,7 +76,7 @@ class Balance::ForwardCalculatorTest < ActiveSupport::TestCase
       ]
     )
     account.entries.find_by!(date: 1.day.ago.to_date).entryable.update!(
-      extra: { "simplefin" => { "pending" => true } }
+      extra: { "enable_banking" => { "pending" => true } }
     )
 
     calculated = Balance::ForwardCalculator.new(account).calculate
@@ -127,7 +127,7 @@ class Balance::ForwardCalculatorTest < ActiveSupport::TestCase
       ]
     )
     account.entries.find_by!(date: 5.days.ago.to_date).entryable.update!(
-      extra: { "plaid" => { "pending" => true } }
+      extra: { "enable_banking" => { "pending" => true } }
     )
 
     calculator = Balance::ForwardCalculator.new(account)
@@ -1030,7 +1030,7 @@ class Balance::ForwardCalculatorTest < ActiveSupport::TestCase
       ]
     )
     account.entries.find_by!(date: 1.day.ago.to_date).entryable.update!(
-      extra: { "plaid" => { "pending" => true } }
+      extra: { "enable_banking" => { "pending" => true } }
     )
 
     Balance::Materializer.new(account, strategy: :forward).materialize_balances

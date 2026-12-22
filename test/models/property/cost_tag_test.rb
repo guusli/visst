@@ -147,7 +147,7 @@ class Property::CostTagTest < ActiveSupport::TestCase
   test "pending transactions are not purchase costs" do
     create_transaction(account: accounts(:depository), amount: 2_000, date: @purchase_date, tags: [ @tag ])
     pending = create_transaction(account: accounts(:depository), amount: 900, date: @purchase_date, tags: [ @tag ])
-    pending.entryable.update!(extra: { "simplefin" => { "pending" => true } })
+    pending.entryable.update!(extra: { "enable_banking" => { "pending" => true } })
 
     assert_equal Money.new(2_000, "USD"), @property.purchase_costs_for(@admin)
   end

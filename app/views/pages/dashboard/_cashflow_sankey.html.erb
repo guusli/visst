@@ -21,12 +21,6 @@
         ) %>
         <p class="text-sm font-medium text-primary"><%= t("pages.dashboard.cashflow_sankey.no_data_title") %></p>
         <p class="text-secondary text-sm"><%= t("pages.dashboard.cashflow_sankey.no_data_description") %></p>
-        <%= render DS::Link.new(
-          text: t("pages.dashboard.cashflow_sankey.add_transaction"),
-          icon: "plus",
-          href: new_transaction_path,
-          frame: :modal
-        ) %>
       </div>
     </div>
   <% end %>

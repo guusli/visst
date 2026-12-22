@@ -215,20 +215,16 @@ class Transaction::Search
   # inflow (amount < 0) or outflow (amount > 0), transfers included, unlike `types`.
   attribute :nature, :string
 
-  attr_reader :family, :accessible_account_ids, :budget, :include_split_parents, :search_merchant_names
+  attr_reader :family, :accessible_account_ids, :include_split_parents, :search_merchant_names
 
   # The keywords are the caller's options, kept out of `filters` because
   # callers pass user input there.
-  # `budget`, when given, keeps the rows its drill-down counts
-  # (Budget#reportable_transactions): the caller has checked it is viewable and
-  # set its current_user.
   # `include_split_parents` lists split parents next to their children; the
   # web list never does. `search_merchant_names` makes `search` match the
   # merchant name too.
-  def initialize(family, filters: {}, accessible_account_ids: nil, budget: nil, include_split_parents: false, search_merchant_names: false)
+  def initialize(family, filters: {}, accessible_account_ids: nil, include_split_parents: false, search_merchant_names: false)
     @family = family
     @accessible_account_ids = accessible_account_ids
-    @budget = budget
     @include_split_parents = include_split_parents
     @search_merchant_names = search_merchant_names
     super(filters)
@@ -261,7 +257,6 @@ class Transaction::Search
       query = apply_signed_amount_filters(query)
       query = query.where(entries: { excluded: }) unless excluded.nil?
       query = query.where(NATURE_CONDITIONS.fetch(nature)) if NATURE_CONDITIONS.key?(nature)
-      query = query.where(id: budget.reportable_transactions.select(:id)) if budget
 
       query
     end
@@ -368,7 +363,6 @@ class Transaction::Search
       ExchangeRate.updated_at_version, # a rate stored later can complete the totals
       Digest::SHA256.hexdigest(family.tax_advantaged_account_ids.sort.to_json), # stable across processes
       accessible_account_ids ? Digest::SHA256.hexdigest(accessible_account_ids.sort.to_json) : "all",
-      budget_cache_key,
       include_split_parents,
       search_merchant_names,
       Date.current # totals exclude scheduled entries as of "today" -- must roll over daily
@@ -402,15 +396,6 @@ class Transaction::Search
       tax_advantaged_ids = family.tax_advantaged_account_ids
       scope = scope.where.not(accounts: { id: tax_advantaged_ids }) if tax_advantaged_ids.present?
       scope
-    end
-
-    # The budget's rows depend on the viewer: two members can see the same
-    # shared account while only one counts it in their finances.
-    def budget_cache_key
-      return unless budget
-
-      ids = budget.reporting_account_ids
-      [ budget.id, ids ? Digest::SHA256.hexdigest(ids.sort.to_json) : "all" ].join(":")
     end
 
     def look_ahead?

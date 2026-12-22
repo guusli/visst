@@ -13,12 +13,6 @@ module CategoriesHelper
       lucide_icon: "arrow-right"
   end
 
-  def trade_category
-    Category.new \
-      name: I18n.t("categories.virtual.trade"),
-      color: Category::TRADE_COLOR
-  end
-
   # The outflow's category an inflow leg of a categorizable transfer shows
   # read-only (Transaction#category_set_on_transfer_outflow?), or nil when it
   # shows none. Like the counterpart name in transactions/_transaction, it is

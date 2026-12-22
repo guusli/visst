@@ -1,9 +1,0 @@
----
-es:
-  activerecord:
-    errors:
-      models:
-        recurring_allocation:
-          attributes:
-            currency:
-              must_match_occurrence: debe coincidir con la moneda del cargo

@@ -68,8 +68,8 @@ class Security::Price::ImportWindowsTest < ActiveSupport::TestCase
     family = Family.create!(name: "Smith", currency: "USD")
     account = family.accounts.create!(name: "Brokerage", currency: "USD", balance: 0, accountable: Investment.new)
     security = Security.create!(ticker: "LINKED", exchange_operating_mic: "XNAS")
-    provider_item = family.coinstats_items.create!(name: "CoinStats", api_key: "test-key")
-    provider_account = provider_item.coinstats_accounts.create!(name: "Provider", currency: "USD")
+    provider_item = create_enable_banking_item(family: family)
+    provider_account = create_enable_banking_account(item: provider_item, name: "Provider", currency: "USD")
     account_provider = AccountProvider.create!(account: account, provider: provider_account)
     first_held_date = 20.days.ago.to_date
     sold_date = 10.days.ago.to_date

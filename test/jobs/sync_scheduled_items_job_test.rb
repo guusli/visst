@@ -2,14 +2,14 @@ require "test_helper"
 
 class SyncScheduledItemsJobTest < ActiveJob::TestCase
   setup do
-    @plaid_item = plaid_items(:one)
+    @bank_item = enable_banking_items(:one)
     @wise_item = wise_items(:one)
   end
 
   test "syncs the connections whose schedule is due and advances them" do
-    schedule = due_schedule(@plaid_item)
+    schedule = due_schedule(@bank_item)
 
-    assert_difference -> { @plaid_item.syncs.count }, 1 do
+    assert_difference -> { @bank_item.syncs.count }, 1 do
       SyncScheduledItemsJob.perform_now
     end
 
@@ -19,9 +19,9 @@ class SyncScheduledItemsJobTest < ActiveJob::TestCase
 
   test "a Plaid connection uses regular sync without provider refresh by default" do
     with_env_overrides("PLAID_TRANSACTIONS_REFRESH_MODE" => nil) do
-      due_schedule(@plaid_item)
-      PlaidItem.any_instance.expects(:sync_later_with_provider_refresh).never
-      PlaidItem.any_instance.expects(:sync_later).once
+      due_schedule(@bank_item)
+      EnableBankingItem.any_instance.expects(:sync_later_with_provider_refresh).never
+      EnableBankingItem.any_instance.expects(:sync_later).once
 
       SyncScheduledItemsJob.perform_now
     end
@@ -29,25 +29,25 @@ class SyncScheduledItemsJobTest < ActiveJob::TestCase
 
   test "a Plaid connection is asked to refresh when opted in" do
     Setting.stubs(:plaid_auto_refresh_transactions_enabled?).returns(true)
-    due_schedule(@plaid_item)
-    PlaidItem.any_instance.expects(:sync_later_with_provider_refresh).with(automatic: true).once
+    due_schedule(@bank_item)
+    EnableBankingItem.any_instance.expects(:sync_later_with_provider_refresh).with(automatic: true).once
 
     SyncScheduledItemsJob.perform_now
   end
 
   test "does not sync a schedule that is no longer due once locked" do
-    due_schedule(@plaid_item)
+    due_schedule(@bank_item)
     SyncSchedule.any_instance.stubs(:advance!).returns(false)
 
-    assert_no_difference -> { @plaid_item.syncs.count } do
+    assert_no_difference -> { @bank_item.syncs.count } do
       SyncScheduledItemsJob.perform_now
     end
   end
 
   test "leaves schedules that are not yet due alone" do
-    schedule = @plaid_item.create_sync_schedule!(interval_minutes: 720)
+    schedule = @bank_item.create_sync_schedule!(interval_minutes: 720)
 
-    assert_no_difference -> { @plaid_item.syncs.count } do
+    assert_no_difference -> { @bank_item.syncs.count } do
       SyncScheduledItemsJob.perform_now
     end
 
@@ -57,10 +57,10 @@ class SyncScheduledItemsJobTest < ActiveJob::TestCase
   # A connection on its way out, or otherwise outside the class's `syncable`
   # scope, is skipped the same way the daily family sync skips it.
   test "skips connections the provider no longer syncs" do
-    schedule = due_schedule(@plaid_item)
-    @plaid_item.update_column(:scheduled_for_deletion, true)
+    schedule = due_schedule(@bank_item)
+    @bank_item.update_column(:scheduled_for_deletion, true)
 
-    assert_no_difference -> { @plaid_item.syncs.count } do
+    assert_no_difference -> { @bank_item.syncs.count } do
       SyncScheduledItemsJob.perform_now
     end
 
@@ -68,7 +68,7 @@ class SyncScheduledItemsJobTest < ActiveJob::TestCase
   end
 
   test "drops a schedule whose connection is gone" do
-    schedule = due_schedule(@plaid_item)
+    schedule = due_schedule(@bank_item)
     schedule.update_columns(syncable_id: SecureRandom.uuid)
 
     SyncScheduledItemsJob.perform_now
@@ -77,7 +77,7 @@ class SyncScheduledItemsJobTest < ActiveJob::TestCase
   end
 
   test "drops a schedule whose provider no longer exists" do
-    schedule = due_schedule(@plaid_item)
+    schedule = due_schedule(@bank_item)
     schedule.update_columns(syncable_type: "RetiredProviderItem")
 
     assert_nothing_raised { SyncScheduledItemsJob.perform_now }
@@ -86,9 +86,9 @@ class SyncScheduledItemsJobTest < ActiveJob::TestCase
   end
 
   test "keeps going when one connection fails to sync, and records the failure for support" do
-    due_schedule(@plaid_item)
+    due_schedule(@bank_item)
     due_schedule(@wise_item)
-    PlaidItem.any_instance.stubs(:sync_later).raises(StandardError, "boom")
+    EnableBankingItem.any_instance.stubs(:sync_later).raises(StandardError, "boom")
 
     assert_difference -> { @wise_item.syncs.count }, 1 do
       assert_nothing_raised { SyncScheduledItemsJob.perform_now }
@@ -96,8 +96,8 @@ class SyncScheduledItemsJobTest < ActiveJob::TestCase
 
     entry = DebugLogEntry.order(:created_at).last
     assert_equal [ "provider_sync", "error", "SyncScheduledItemsJob", "plaid" ], [ entry.category, entry.level, entry.source, entry.provider_key ]
-    assert_equal @plaid_item.family, entry.family
-    assert_equal({ "syncable_type" => "PlaidItem", "syncable_id" => @plaid_item.id, "error_class" => "StandardError" }, entry.metadata)
+    assert_equal @bank_item.family, entry.family
+    assert_equal({ "syncable_type" => "EnableBankingItem", "syncable_id" => @bank_item.id, "error_class" => "StandardError" }, entry.metadata)
   end
 
   private

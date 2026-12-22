@@ -1,0 +1,7 @@
+one:
+  enable_banking_item: one
+  name: Fixture Bank Account
+  uid: fixture-uid-one
+  account_id: fixture-account-one
+  currency: USD
+  current_balance: 5000

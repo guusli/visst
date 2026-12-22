@@ -23,11 +23,6 @@ class Session < ApplicationRecord
   SESSION_TOUCH_INTERVAL = 1.hour
 
   belongs_to :user, counter_cache: :sessions_count
-  has_many :web_push_subscriptions, dependent: :destroy
-  belongs_to :active_impersonator_session,
-    -> { where(status: :in_progress) },
-    class_name: "ImpersonationSession",
-    optional: true
 
   before_create :capture_session_info
 
@@ -55,8 +50,8 @@ class Session < ApplicationRecord
     end
 
     # Shared cookie -> Session resolver used by every path that authenticates
-    # via the signed session_token cookie (Authentication concern, Doorkeeper
-    # authenticators, SuperAdminConstraint), so inactivity expiry can't be
+    # via the signed session_token cookie (Authentication concern,
+    # SuperAdminConstraint), so inactivity expiry can't be
     # bypassed by adding a new entry point that forgets to check `expired?`.
     #
     # Also refreshes the activity clock here (not per-caller) so any of these
@@ -80,7 +75,6 @@ class Session < ApplicationRecord
   def prev_transaction_page_params
     super || {}
   end
-
 
   def get_preferred_tab(tab_key)
     data.dig("tab_preferences", tab_key)

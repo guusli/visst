@@ -2,9 +2,7 @@ require "test_helper"
 
 class AccountsControllerTest < ActionDispatch::IntegrationTest
   include ActionView::RecordIdentifier
-  include OnchainTestHelper
   include EntriesTestHelper
-  include TradeRepublicSessionTestHelper
 
   setup do
     sign_in @user = users(:family_admin)
@@ -17,89 +15,18 @@ class AccountsControllerTest < ActionDispatch::IntegrationTest
     assert_select "p.ml-auto.privacy-sensitive"
   end
 
-  # Every provider but FinanceKit, which lists its accounts on its own, shows its
-  # connections here through the query its adapter declares.
-  test "index loads each provider's connections with its declared query" do
-    listed = Provider::Factory.connection_declarations.select { |declaration| declaration[:lists][:accounts_index] }
-    assert_equal Provider::Factory.connection_declarations.map { |declaration| declaration[:key] } - %w[financekit],
-                 listed.map { |declaration| declaration[:key] }
-
-    get accounts_url
-    assert_response :success
-
-    listed.each do |declaration|
-      expected = declaration[:lists][:accounts_index].call(@user.family.public_send(declaration[:association])).to_a
-      assert_equal expected.map(&:id), @controller.view_assigns["#{declaration[:key]}_items"].map(&:id), declaration[:key]
-    end
-  end
-
-  # `ordered` lists the newest connection first; /accounts shows Trading 212 and
-  # Sharesight connections oldest first.
-  test "index lists Trading 212 connections oldest first" do
-    family = @user.family
-    family.trading212_items.destroy_all
-    older = family.trading212_items.create!(name: "Older", api_key: "k1", api_secret: "s1", created_at: 2.days.ago)
-    newer = family.trading212_items.create!(name: "Newer", api_key: "k2", api_secret: "s2", created_at: 1.day.ago)
-    assert_equal [ newer.id, older.id ], family.trading212_items.ordered.ids
-
-    get accounts_url
-
-    assert_equal [ older.id, newer.id ], @controller.view_assigns["trading212_items"].map(&:id)
-  end
-
-  # The empty state shows only while there is nothing to list: no manual or Apple
-  # Wallet accounts and no provider connections the viewer may see. These are the
-  # lists the page has always checked.
-  test "the index is empty only when no account or connection is listed" do
-    controller = AccountsController.new
-    lists = %i[@manual_accounts @financekit_accounts @plaid_items @simplefin_items @lunchflow_items
-               @truelayer_items @redbark_items @akahu_items @up_items @monobank_items @fio_items
-               @enable_banking_items @coinstats_items @coinbase_items @mercury_items @brex_items
-               @ibkr_items @snaptrade_items @indexa_capital_items @sophtron_items @binance_items
-               @kraken_items @coinspot_items @questrade_items @wise_items @onchain_wallet_items
-               @trade_republic_items @trading212_items @sharesight_items]
-    assert_equal Provider::Factory.connection_declarations.size + 1, lists.size
-
-    lists.each { |list| controller.instance_variable_set(list, []) }
-    assert controller.send(:accounts_index_empty?)
-
-    lists.each do |list|
-      controller.instance_variable_set(list, [ :listed ])
-      assert_not controller.send(:accounts_index_empty?), "#{list} is not counted"
-      controller.instance_variable_set(list, [])
-    end
-  end
-
   test "index shows the empty state for a family with nothing to list, and not once it has a connection" do
     sign_in user = users(:empty)
-    AccountsController::INDEX_CONNECTIONS.each { |connection| user.family.public_send(connection[:association]).destroy_all }
     assert_empty user.family.accounts
 
     get accounts_url
     assert_response :success
     assert_includes response.body, I18n.t("accounts.empty.no_accounts")
 
-    user.family.brex_items.create!(name: "Brex", token: "token")
+    create_enable_banking_item(family: user.family)
     get accounts_url
     assert_response :success
     assert_not_includes response.body, I18n.t("accounts.empty.no_accounts")
-  end
-
-  test "the index sync preload covers every provider's connections" do
-    keys = Provider::Factory.connection_declarations.filter_map { |declaration| declaration[:key] if declaration[:lists][:accounts_index] }
-    assert_equal Provider::Factory.connection_declarations.map { |declaration| declaration[:key] } - %w[financekit], keys
-
-    controller = AccountsController.new
-    controller.instance_variable_set(:@manual_accounts, [])
-    controller.instance_variable_set(:@financekit_accounts, [])
-    keys.each { |key| controller.instance_variable_set(:"@#{key}_items", [ key ]) }
-    controller.instance_variable_set(:@financekit_items, [ "financekit" ])
-
-    Sync.expects(:latest_by_syncable).with { |syncables| syncables.sort == keys.sort }.returns({})
-    Sync.stubs(:latest_completed_by_syncable).returns({})
-    Sync.stubs(:syncing_by_syncable).returns({})
-
-    controller.send(:preload_latest_sync_metadata_for_index!)
   end
 
   test "account reconciliation indicator renders only on the account page" do
@@ -199,135 +126,13 @@ class AccountsControllerTest < ActionDispatch::IntegrationTest
     assert_not_includes frame.text, text
   end
 
-  test "index localizes the Plaid add accounts action" do
-    ensure_tailwind_build
-    @user.update!(locale: "de")
-
-    get accounts_url
-
-    assert_response :success
-    assert_select "a[href=?]",
-                  edit_plaid_item_path(plaid_items(:one), add_accounts: true),
-                  text: "Konten hinzufügen",
-                  count: 1
-  end
-
-  test "index renders kraken items" do
-    kraken_item = kraken_items(:one)
-    get accounts_url
-    assert_response :success
-    assert_select "##{dom_id(kraken_item)}"
-  end
-
-  test "index titles each ibkr connection with its own name" do
-    first = ibkr_items(:configured_item)
-    first.update!(name: "IBKR Ireland")
-    second = @user.family.ibkr_items.create!(name: "IBKR US", query_id: "Q2", token: "T2")
-
-    get accounts_url
-
-    assert_response :success
-    assert_select "##{dom_id(first)}", text: /IBKR Ireland/
-    assert_select "##{dom_id(second)}", text: /IBKR US/
-  end
-
-  test "index renders on-chain wallet items" do
-    register_fake_chain!
-    item = create_onchain_wallet_item(family: @user.family)
-    onchain_account = create_onchain_wallet_account(item: item)
-    onchain_account.ensure_account_provider!(accounts(:investment))
-
-    get accounts_url
-
-    assert_response :success
-    # Without this the wallet is invisible here: its accounts carry a provider
-    # link, so Account.manual excludes them, and no provider section claimed them.
-    assert_select "##{dom_id(item, :accounts_index)}"
-    # The card carries the same actions menu every other provider card does.
-    assert_select "form[action=?]", sync_onchain_wallet_item_path(item)
-    assert_select "form[action=?]", onchain_wallet_item_path(item)
-  ensure
-    unregister_fake_chain!
-  end
-
-  test "index does not leak wallet accounts a member was never given" do
-    register_fake_chain!
-    admin = users(:family_admin)
-    member = users(:family_member)
-    item = create_onchain_wallet_item(family: admin.family)
-
-    shared = accounts(:investment)
-    unshared = accounts(:credit_card)
-    [ shared, unshared ].each_with_index do |account, index|
-      account.update!(owner: admin)
-      account.account_shares.destroy_all
-      row = create_onchain_wallet_account(
-        item: item,
-        address: "#{OnchainTestHelper::FAKE_ADDRESS}#{index}"
-      )
-      row.ensure_account_provider!(account)
-    end
-    shared.account_shares.create!(user: member, permission: "read_only")
-
-    sign_in member
-    get accounts_url
-
-    assert_response :success
-    assert_select "##{dom_id(item, :accounts_index)}"
-    # The item is surfaced as soon as ONE of its accounts is accessible, so
-    # rendering them all would hand a partially-authorised member the names and
-    # balances of accounts nobody shared with them.
-    assert_includes response.body, shared.name
-    assert_not_includes response.body, unshared.name
-  ensure
-    unregister_fake_chain!
-  end
-
-  # #3630. A provider card is admitted for a member as soon as ONE of its
-  # accounts is shared with them, so the card must list only the accounts this
-  # viewer may see. The unshared account is renamed to something no other part
-  # of the page can print, so its absence proves the card filtered it.
-  test "a partially shared member sees only their account on a Plaid card" do
-    shared, unshared = link_two_accounts_to(plaid_items(:one)) do |item, index|
-      item.plaid_accounts.create!(
-        name: "Second Plaid Account", plaid_id: "acc_235_#{index}", plaid_type: "investment",
-        currency: "USD", current_balance: 10
-      )
-    end
-
-    sign_in users(:family_member)
-    get accounts_url
-
-    assert_response :success
-    assert_select "##{dom_id(plaid_items(:one))}"
-    assert_select "turbo-frame##{dom_id(shared)}", count: 1
-    assert_select "turbo-frame##{dom_id(unshared)}", count: 0
-    assert_not_includes response.body, unshared.name
-  end
-
-  test "an admin still sees every account on a Plaid card" do
-    shared, unshared = link_two_accounts_to(plaid_items(:one)) do |item, index|
-      item.plaid_accounts.create!(
-        name: "Second Plaid Account", plaid_id: "acc_235_#{index}", plaid_type: "investment",
-        currency: "USD", current_balance: 10
-      )
-    end
-
-    get accounts_url
-
-    assert_response :success
-    assert_select "turbo-frame##{dom_id(shared)}", count: 1
-    assert_select "turbo-frame##{dom_id(unshared)}", count: 1
-  end
-
-  test "a partially shared member sees only their account on a SimpleFIN card" do
-    item = SimplefinItem.create!(family: families(:dylan_family), name: "Conn 235", access_url: "https://example.com/access")
-    shared, unshared = link_two_accounts_to(item) do |sf_item, index|
-      sf_item.simplefin_accounts.create!(
-        name: "SF #{index}", account_id: "sf_235_#{index}", currency: "USD",
-        current_balance: 1, account_type: "depository"
-      )
-    end
+  # The default trail ends on "Accounts", which is never a link, so an account's
+  # page had no way back to the accounts list.
+  # A connection's card is shown to a member as soon as ONE of its accounts is
+  # shared with them, so it must list only the accounts they may see.
+  test "a partially shared member sees only their account on a bank connection" do
+    item = create_enable_banking_item
+    shared, unshared = link_two_accounts_to(item)
 
     sign_in users(:family_member)
     get accounts_url
@@ -339,24 +144,28 @@ class AccountsControllerTest < ActionDispatch::IntegrationTest
     assert_not_includes response.body, unshared.name
   end
 
-  # The card's other name-bearing lists. The sync summary's detail rows come
-  # from the connection's last sync and name the accounts and transactions
-  # involved, so they follow the same rule as the account list: shown only to
-  # a viewer who can see every account on the connection. Counts stay.
-  test "a partially shared member does not see account names in a card's sync summary" do
-    item = plaid_items(:one)
-    _shared, unshared = link_two_accounts_to(item) do |p_item, index|
-      p_item.plaid_accounts.create!(
-        name: "Second Plaid Account", plaid_id: "acc_235_#{index}", plaid_type: "investment",
-        currency: "USD", current_balance: 10
-      )
-    end
+  test "an admin sees every account on a bank connection" do
+    shared, unshared = link_two_accounts_to(create_enable_banking_item)
+
+    get accounts_url
+
+    assert_response :success
+    assert_select "turbo-frame##{dom_id(shared)}", count: 1
+    assert_select "turbo-frame##{dom_id(unshared)}", count: 1
+  end
+
+  test "only a viewer of the whole connection sees account names in its sync summary" do
+    item = create_enable_banking_item
+    _shared, unshared = link_two_accounts_to(item)
     item.syncs.create!(status: "completed", sync_stats: {
       "tx_seen" => 1, "tx_skipped" => 1,
       "skip_details" => [ { "name" => "Secret Txn 235", "reason" => "excluded", "account_name" => unshared.name } ],
       "total_errors" => 1,
       "errors" => [ { "name" => unshared.name, "message" => "Import failed 235" } ]
     })
+
+    get accounts_url
+    assert_includes response.body, "Secret Txn 235"
 
     sign_in users(:family_member)
     get accounts_url
@@ -366,212 +175,6 @@ class AccountsControllerTest < ActionDispatch::IntegrationTest
     assert_not_includes response.body, "Secret Txn 235"
   end
 
-  test "a CoinStats card warns when its last sync left balances or positions unrefreshed" do
-    item = CoinstatsItem.create!(family: families(:dylan_family), name: "CoinStats", api_key: "key")
-    item.syncs.create!(status: "completed", sync_stats: { "total_errors" => 1 })
-
-    get accounts_url
-
-    assert_response :success
-    assert_select "##{dom_id(item)}", text: /#{Regexp.escape(I18n.t("coinstats_items.coinstats_item.partial_sync_warning"))}/
-  end
-
-  test "a CoinStats card shows no warning after a sync without errors" do
-    item = CoinstatsItem.create!(family: families(:dylan_family), name: "CoinStats", api_key: "key")
-    item.syncs.create!(status: "completed", sync_stats: { "total_errors" => 1 }, created_at: 2.hours.ago)
-    item.syncs.create!(status: "completed", sync_stats: { "total_errors" => 0 })
-
-    get accounts_url
-
-    assert_response :success
-    assert_select "##{dom_id(item)}"
-    assert_not_includes response.body, I18n.t("coinstats_items.coinstats_item.partial_sync_warning")
-  end
-
-  test "an admin still sees the account names in a card's sync summary" do
-    item = plaid_items(:one)
-    link_two_accounts_to(item) do |p_item, index|
-      p_item.plaid_accounts.create!(
-        name: "Second Plaid Account", plaid_id: "acc_235_#{index}", plaid_type: "investment",
-        currency: "USD", current_balance: 10
-      )
-    end
-    item.syncs.create!(status: "completed", sync_stats: {
-      "tx_seen" => 1, "tx_skipped" => 1,
-      "skip_details" => [ { "name" => "Secret Txn 235", "reason" => "excluded", "account_name" => "x" } ]
-    })
-
-    get accounts_url
-
-    assert_response :success
-    assert_includes response.body, "Secret Txn 235"
-  end
-
-  test "a partially shared member does not see unshared names in SimpleFIN's stale-pending and replacement banners" do
-    item = SimplefinItem.create!(family: families(:dylan_family), name: "Conn 235", access_url: "https://example.com/access")
-    _shared, unshared = link_two_accounts_to(item) do |sf_item, index|
-      sf_item.simplefin_accounts.create!(
-        name: "SF #{index}", account_id: "sf_235_#{index}", currency: "USD",
-        current_balance: 1, account_type: "depository"
-      )
-    end
-    SimplefinItem.any_instance.stubs(:stale_pending_status)
-                 .returns({ count: 2, message: "2 pending", accounts: [ unshared.name ] })
-    item.syncs.create!(status: "completed", sync_stats: {
-      "replacement_suggestions" => [ {
-        "dormant_sfa_id" => item.simplefin_accounts.find_by!(account_id: "sf_235_1").id,
-        "active_sfa_id" => item.simplefin_accounts.find_by!(account_id: "sf_235_0").id,
-        "sure_account_id" => unshared.id
-      } ]
-    })
-
-    sign_in users(:family_member)
-    get accounts_url
-
-    assert_response :success
-    assert_select "##{dom_id(item)}"
-    assert_not_includes response.body, unshared.name
-  end
-
-  # The card header names the connected institution when there is only one.
-  # That institution is the unshared account's as much as the shared one's,
-  # so it follows the same rule as the other names on the card.
-  test "a partially shared member does not see the connection's institution name" do
-    item = SimplefinItem.create!(family: families(:dylan_family), name: "Conn 235", access_url: "https://example.com/access")
-    link_two_accounts_to(item) do |sf_item, index|
-      sf_item.simplefin_accounts.create!(
-        name: "SF #{index}", account_id: "sf_235_#{index}", currency: "USD",
-        current_balance: 1, account_type: "depository"
-      )
-    end
-    SimplefinItem.any_instance.stubs(:connected_institutions).returns([ { "name" => "Hidden Bank 235" } ])
-
-    sign_in users(:family_member)
-    get accounts_url
-
-    assert_response :success
-    assert_select "##{dom_id(item)}"
-    assert_not_includes response.body, "Hidden Bank 235"
-  end
-
-  test "an admin still sees the connection's institution name" do
-    item = SimplefinItem.create!(family: families(:dylan_family), name: "Conn 235", access_url: "https://example.com/access")
-    link_two_accounts_to(item) do |sf_item, index|
-      sf_item.simplefin_accounts.create!(
-        name: "SF #{index}", account_id: "sf_235_#{index}", currency: "USD",
-        current_balance: 1, account_type: "depository"
-      )
-    end
-    SimplefinItem.any_instance.stubs(:connected_institutions).returns([ { "name" => "Hidden Bank 235" } ])
-
-    get accounts_url
-
-    assert_response :success
-    assert_includes response.body, "Hidden Bank 235"
-  end
-
-  # The SnapTrade card's brokerage line is built from every
-  # account on the connection. With one brokerage it prints that brokerage's
-  # name, so a member shared only the nameless account would read the other's.
-  test "a partially shared member does not see a SnapTrade connection's brokerage" do
-    item = snaptrade_items(:configured_item)
-    # The fixture accounts name two brokerages, which makes the line a count.
-    # Cleared so the only brokerage left is the unshared account's.
-    item.snaptrade_accounts.update_all(brokerage_name: nil)
-    link_two_accounts_to(item) do |st_item, index|
-      st_item.snaptrade_accounts.create!(
-        name: "ST #{index}", snaptrade_account_id: "st_235_#{index}", currency: "USD",
-        current_balance: 1, brokerage_name: (index.zero? ? nil : "Hidden Broker 235")
-      )
-    end
-
-    sign_in users(:family_member)
-    get accounts_url
-
-    assert_response :success
-    assert_select "##{dom_id(item)}"
-    assert_not_includes response.body, "Hidden Broker 235"
-  end
-
-  test "an admin still sees a SnapTrade connection's brokerage" do
-    item = snaptrade_items(:configured_item)
-    # The fixture accounts name two brokerages, which makes the line a count.
-    # Cleared so the only brokerage left is the unshared account's.
-    item.snaptrade_accounts.update_all(brokerage_name: nil)
-    link_two_accounts_to(item) do |st_item, index|
-      st_item.snaptrade_accounts.create!(
-        name: "ST #{index}", snaptrade_account_id: "st_235_#{index}", currency: "USD",
-        current_balance: 1, brokerage_name: (index.zero? ? nil : "Hidden Broker 235")
-      )
-    end
-
-    get accounts_url
-
-    assert_response :success
-    assert_includes response.body, "Hidden Broker 235"
-  end
-
-  test "a partially shared member sees only their account on a Kraken card" do
-    item = kraken_items(:one)
-    shared, unshared = link_two_accounts_to(item) do |k_item, index|
-      k_item.kraken_accounts.create!(
-        name: "Kraken #{index}", account_id: "kraken_235_#{index}", account_type: "combined",
-        currency: "USD", current_balance: 1, extra: {}
-      )
-    end
-
-    sign_in users(:family_member)
-    get accounts_url
-
-    assert_response :success
-    assert_select "##{dom_id(item)}"
-    assert_select "turbo-frame##{dom_id(shared)}", count: 1
-    assert_select "turbo-frame##{dom_id(unshared)}", count: 0
-  end
-
-  test "a partially shared member does not see stale-rate warnings for an unshared Kraken account" do
-    item = kraken_items(:one)
-    shared, unshared = link_two_accounts_to(item) do |k_item, index|
-      k_item.kraken_accounts.create!(
-        name: "Kraken #{index}", account_id: "kraken_stale_#{index}", account_type: "combined",
-        currency: "USD", current_balance: 1,
-        extra: index.zero? ? {} : { "kraken" => { "stale_rate" => "true", "rate_target_date" => "2001-02-03" } }
-      )
-    end
-
-    sign_in users(:family_member)
-    get accounts_url
-    assert_response :success
-    assert_select "##{dom_id(item)}"
-    assert_not_includes response.body, "2001-02-03"
-
-    sign_in users(:family_admin)
-    get accounts_url
-    assert_includes response.body, "2001-02-03"
-  end
-
-  test "a partially shared member does not see a Trade Republic connection's data-quality totals" do
-    item = trade_republic_items(:configured_item)
-    # The fixture item already has one portfolio and one cash account, and
-    # the database allows one of each kind per connection.
-    link_two_accounts_to(item) do |_item, index|
-      trade_republic_accounts(index.zero? ? :main_account : :cash_account)
-    end
-    title = I18n.t("trade_republic_items.trade_republic_item.data_quality.title")
-
-    sign_in users(:family_member)
-    get accounts_url
-    assert_response :success
-    assert_select "##{dom_id(item)}"
-    assert_not_includes response.body, title
-
-    sign_in users(:family_admin)
-    get accounts_url
-    assert_includes response.body, title
-  end
-
-  # The default trail ends on "Accounts", which is never a link, so an account's
-  # page had no way back to the accounts list.
   test "show links the Accounts crumb back to the accounts list" do
     get account_url(@account)
 
@@ -586,76 +189,6 @@ class AccountsControllerTest < ActionDispatch::IntegrationTest
     assert_response :success
     assert_select "[data-breadcrumbs] a[href=?]", accounts_path, count: 0
     assert_select "[data-breadcrumbs] > span:last-child", text: I18n.t("breadcrumbs.accounts")
-  end
-
-  test "index offers a QR login on a Trade Republic connection that needs one" do
-    item = trade_republic_items(:configured_item)
-    item.update!(session_blob: trade_republic_session_blob(expires_at: 1.minute.ago))
-
-    get accounts_url
-
-    assert_response :success
-    assert_select "##{dom_id(item)} [data-trade-republic-qr-initiate-url-value='#{initiate_qr_login_trade_republic_item_path(item)}']"
-    assert_select "##{dom_id(item)} [data-trade-republic-qr-return-url-value='#{accounts_path}']"
-    # Until then a sync can only fail.
-    assert_select "##{dom_id(item)} form[action='#{sync_trade_republic_item_path(item)}'] button[disabled]"
-  end
-
-  test "index shows when a Trade Republic login expires" do
-    item = trade_republic_items(:configured_item)
-    item.update!(session_blob: trade_republic_session_blob(expires_at: 5.hours.from_now))
-
-    get accounts_url
-
-    assert_response :success
-    assert_includes response.body, I18n.t("trade_republic_items.trade_republic_item.session_expires_in",
-                                          time: "about 5 hours", at: I18n.l(item.reload.session_expires_at, format: :short))
-    assert_select "##{dom_id(item)} [data-controller='trade-republic-qr']", count: 0
-  end
-
-  test "index renders trading212 items" do
-    trading212_item = trading212_items(:configured_item)
-    get accounts_url
-    assert_response :success
-    assert_select "##{dom_id(trading212_item)}"
-  end
-
-  test "index renders only accessible accounts for a visible trading212 item" do
-    accessible_account = accounts(:depository)
-    inaccessible_account = accounts(:investment)
-    trading212_item = trading212_items(:configured_item)
-    trading212_accounts(:main_account).ensure_account_provider!(accessible_account)
-    trading212_item.trading212_accounts.create!(
-      name: "Private Trading 212 Account",
-      trading212_account_id: "t212_private_123",
-      currency: "USD",
-      current_balance: 1000,
-      cash_balance: 100,
-      raw_positions_payload: [],
-      raw_orders_payload: [],
-      raw_dividends_payload: [],
-      raw_transactions_payload: []
-    ).ensure_account_provider!(inaccessible_account)
-    sign_in users(:family_member)
-
-    get accounts_url
-
-    assert_response :success
-    assert_select "##{dom_id(trading212_item)}"
-    assert_select "turbo-frame##{dom_id(accessible_account)}", count: 1
-    assert_select "turbo-frame##{dom_id(inaccessible_account)}", count: 0
-  end
-
-  test "index renders only trading212 items with accessible accounts for members" do
-    shared_account = accounts(:credit_card)
-    trading212_accounts(:main_account).ensure_account_provider!(shared_account)
-    sign_in users(:family_member)
-
-    get accounts_url
-
-    assert_response :success
-    assert_select "##{dom_id(trading212_items(:configured_item))}"
-    assert_select "##{dom_id(trading212_items(:pending_setup_item))}", count: 0
   end
 
   test "should get show" do
@@ -713,23 +246,6 @@ class AccountsControllerTest < ActionDispatch::IntegrationTest
 
     assert_response :success
     assert_select "[data-controller='DS--tooltip']"
-  end
-
-  test "show adds the scheduled projection to the investment value tooltip" do
-    investment_account = accounts(:investment)
-    create_transaction(account: investment_account, amount: 200, date: 3.days.from_now.to_date)
-
-    get account_url(investment_account)
-
-    assert_response :success
-    assert_select "[role='tooltip']", text: /#{I18n.t("investments.value_tooltip.projected")}/
-  end
-
-  test "show omits the scheduled projection from the investment value tooltip without scheduled entries" do
-    get account_url(accounts(:investment))
-
-    assert_response :success
-    assert_select "[role='tooltip']", text: /#{I18n.t("investments.value_tooltip.projected")}/, count: 0
   end
 
   test "show renders the balance chart as drag-selectable for a custom date range" do
@@ -1277,28 +793,6 @@ class AccountsControllerTest < ActionDispatch::IntegrationTest
     assert_empty response.body.scan(/translation missing: [\w.]+/).uniq
   end
 
-  test "sync all requests fresh Plaid transactions before syncing the family" do
-    sequence = sequence("manual sync all")
-    Family.any_instance
-      .expects(:request_plaid_transactions_refreshes_later)
-      .with(source: "AccountsController#sync_all")
-      .in_sequence(sequence)
-    Family.any_instance.expects(:sync_later).once.in_sequence(sequence)
-
-    post sync_all_accounts_url
-
-    assert_redirected_to accounts_url
-  end
-
-  test "sync all continues when Plaid refresh orchestration cannot be enqueued" do
-    PlaidTransactionsRefreshAllJob.stubs(:perform_later).raises(RedisClient::Error, "Redis unavailable")
-    Family.any_instance.expects(:sync_later).once
-
-    post sync_all_accounts_url
-
-    assert_redirected_to accounts_url
-  end
-
   test "show avoids N+1 transfer queries across paginated entries" do
     queries = capture_sql_queries { get account_url(@account) }
     assert_response :success
@@ -1310,21 +804,6 @@ class AccountsControllerTest < ActionDispatch::IntegrationTest
         !q.include?(" IN (")
     }
     assert_equal 0, per_row_transfer, "N+1 per-row transfer queries detected (#{per_row_transfer})"
-  end
-
-  test "show delegates whole-row trade clicks to the drawer link" do
-    investment_account = accounts(:investment)
-    entry = entries(:trade)
-
-    get account_url(investment_account)
-
-    assert_response :success
-    doc = Nokogiri::HTML::Document.parse(response.body)
-    row = doc.at_css("turbo-frame##{dom_id(entry.entryable)} [data-controller='clickable-row']")
-    drawer_link = row.at_css("a[data-clickable-row-target='link']")
-
-    assert_equal "click->clickable-row#open", row["data-action"]
-    assert_equal entry_path(entry, view_ctx: "account", is_filtered: false), drawer_link["href"]
   end
 
   test "compact account transfer links retain row context for drawer updates" do
@@ -1626,7 +1105,7 @@ class AccountsControllerTest < ActionDispatch::IntegrationTest
   test "show filters entries by status" do
     confirmed = create_transaction(name: "Confirmed Status Entry", amount: 10, account: @account)
     pending_entry = create_transaction(name: "Pending Status Entry", amount: 10, account: @account)
-    pending_entry.entryable.update!(extra: { "plaid" => { "pending" => true } })
+    pending_entry.entryable.update!(extra: { "enable_banking" => { "pending" => true } })
 
     get account_url(@account, q: { status: [ "confirmed" ] })
 
@@ -1669,147 +1148,6 @@ class AccountsControllerTest < ActionDispatch::IntegrationTest
     assert_response :success
     assert_match income.name, response.body
     assert_no_match expense.name, response.body
-  end
-
-  test "show lazily loads statement tab data unless statements tab is active" do
-    AccountStatement::Coverage.expects(:for_year).never
-    AccountStatement.expects(:reconciliation_statuses_for).never
-
-    get account_url(@account)
-
-    assert_response :success
-    assert_select "select[name='statement_year']", count: 0
-    statements_path = account_path(@account, tab: "statements")
-    assert_select "turbo-frame[src='#{statements_path}']"
-  end
-
-  test "statements tab links escape turbo frame for full-page navigation" do
-    # Upload a statement to ensure table rows render
-    statement = AccountStatement.create_from_upload!(
-      family: @account.family,
-      file: uploaded_file(
-        filename: "test.pdf",
-        content_type: "application/pdf",
-        content: "%PDF-1.4 test content"
-      ),
-      account: @account
-    )
-
-
-    get account_url(@account, tab: "statements")
-
-    assert_response :success
-
-    # Inbox link escapes frame
-    assert_select "a[href='#{account_statements_path}'][data-turbo-frame='_top']"
-
-    # Statement filename link escapes frame
-    assert_select "a[data-turbo-frame='_top']", text: statement.filename
-
-    # Eye/view icon escapes frame and opens in new tab
-    assert_select "a[target='_blank'][data-turbo-frame='_top'][aria-label='#{I18n.t("account_statements.table.view")}']"
-
-    # Edit icon escapes frame
-    assert_select "a[href='#{account_statement_path(statement)}'][data-turbo-frame='_top'][aria-label='#{I18n.t("account_statements.table.edit")}']"
-
-    # Unlink button escapes frame
-    assert_select "form[action='#{unlink_account_statement_path(statement)}'][data-turbo-frame='_top'] button"
-  end
-
-  test "statements tab shows coverage and upload for statement managers with account write access" do
-    get account_url(@account, tab: "statements")
-
-    assert_response :success
-    assert_select "input[type=file][accept='.pdf,.csv,.xlsx']"
-    assert_select "select[name='statement_year']"
-    assert_select "p", text: I18n.l(Date.current.prev_month.beginning_of_month, format: "%b %Y")
-  end
-
-  # Paging the activity feed is a frame request for the entries frame only;
-  # Turbo throws the chart away, so its comparison line is not built for it.
-  test "an activity feed page leaves out the net contributions comparison" do
-    account = accounts(:investment)
-
-    get account_url(account, chart_view: "balance")
-    assert_select "[data-time-series-chart-comparison-value]", count: 1
-
-    get account_url(account, chart_view: "balance", page: 2), headers: { "Turbo-Frame" => dom_id(account, :entries) }
-    assert_response :success
-    assert_select "[data-time-series-chart-comparison-value]", count: 0
-  end
-
-  test "statements tab lazy frame returns matching frame content" do
-    frame_id = dom_id(@account, :statements_tab)
-
-    get account_url(@account, tab: "statements"), headers: { "Turbo-Frame" => frame_id }
-
-    assert_response :success
-    assert_select "turbo-frame##{frame_id}", count: 1
-    assert_select "select[name='statement_year']"
-    assert_select "turbo-frame##{dom_id(@account, :container)}", count: 0
-  end
-
-  test "statements tab lists statements by period" do
-    statements = [ Date.new(2024, 2, 1), Date.new(2024, 4, 1), Date.new(2024, 3, 1) ].map do |month|
-      statement = AccountStatement.create_from_upload!(
-        family: @account.family,
-        account: @account,
-        file: uploaded_file(filename: "statement_#{month}.csv", content_type: "text/csv", content: "date,amount\n#{month},1\n")
-      )
-      statement.update!(period_start_on: month, period_end_on: month.end_of_month)
-      statement
-    end
-
-    get account_url(@account, tab: "statements")
-
-    assert_response :success
-    assert_equal statements.sort_by(&:period_end_on).reverse.map { |statement| dom_id(statement) },
-                 css_select("tr[id^='account_statement_']").map { |row| row["id"] }
-  end
-
-  test "statements tab filters historical coverage by year" do
-    account = Account.create!(
-      family: @user.family,
-      owner: @user,
-      name: "Historical Checking",
-      balance: 0,
-      currency: "USD",
-      accountable: Depository.new
-    )
-    statement = AccountStatement.create_from_upload!(
-      family: @user.family,
-      account: account,
-      file: uploaded_file(filename: "historical.csv", content_type: "text/csv")
-    )
-    statement.update!(period_start_on: Date.new(2024, 2, 1), period_end_on: Date.new(2024, 2, 29))
-
-    travel_to Date.new(2026, 5, 6) do
-      get account_url(account, tab: "statements")
-
-      assert_response :success
-      assert_select "select[name='statement_year'] option[selected='selected']", text: "2026"
-      assert_select "p", text: "May 2026"
-      assert_select "p", text: "Not expected"
-
-      get account_url(account, tab: "statements", statement_year: 2024)
-
-      assert_response :success
-      assert_select "select[name='statement_year'] option[selected='selected']", text: "2024"
-      assert_select "p", text: "Jan 2024"
-      assert_select "p", text: "Feb 2024"
-      assert_select "p", text: "Covered"
-      assert_select "p", text: "Missing"
-      assert_select "p", text: "Not expected"
-    end
-  end
-
-  test "statements tab hides upload for read only account access" do
-    sign_in users(:family_member)
-
-    get account_url(accounts(:credit_card), tab: "statements")
-
-    assert_response :success
-    assert_select "input[type=file]", count: 0
   end
 
   test "credit card page offers an overview tab" do
@@ -2382,32 +1720,6 @@ class AccountsControllerTest < ActionDispatch::IntegrationTest
     end
   end
 
-  test "credit card overview labels the minimum Plaid reported as the bank's" do
-    sign_in users(:family_admin)
-    account = accounts(:credit_card)
-    account.credit_card.update!(statement_close_day: 10, due_day: 26, minimum_payment_percent: 2, minimum_payment_floor: 20)
-    plaid_account = plaid_items(:one).plaid_accounts.create!(
-      name: "Plaid Card", plaid_id: "acc_overview_card", plaid_type: "credit", plaid_subtype: "credit card", currency: "USD", current_balance: 1000
-    )
-    AccountProvider.create!(account: account, provider: plaid_account)
-    account.credit_card.enrich_attribute(:minimum_payment, 120, source: "plaid", ignore_locks: true,
-                                         metadata: { "last_statement_issue_date" => "2026-10-10" })
-
-    travel_to Date.new(2026, 10, 16) do
-      account.entries.create!(
-        name: "Cycle charge", date: Date.new(2026, 9, 20), amount: 2242.12, currency: "USD",
-        entryable: Transaction.new
-      )
-
-      materialize_balances(account)
-      get account_url(account, tab: "overview")
-
-      assert_response :success
-      assert_select "[data-testid='statement-minimum']", text: /\$120\.00/
-      assert_select "[data-testid='statement-minimum'] > span:first-child", text: I18n.t("credit_cards.tabs.overview.bank_minimum_label")
-    end
-  end
-
   test "credit card overview has no minimum line for a fixed minimum" do
     sign_in users(:family_admin)
     account = accounts(:credit_card)
@@ -2468,10 +1780,10 @@ class AccountsControllerTest < ActionDispatch::IntegrationTest
     sign_in users(:family_admin)
     account = accounts(:credit_card)
     account.credit_card.update!(statement_close_day: 10, due_day: 26, minimum_payment_percent: 2, minimum_payment_floor: 20)
-    plaid_account = plaid_items(:one).plaid_accounts.create!(
+    bank_account = enable_banking_items(:one).plaid_accounts.create!(
       name: "Plaid Card", plaid_id: "acc_overview_unknown", plaid_type: "credit", plaid_subtype: "credit card", currency: "USD", current_balance: 1000
     )
-    AccountProvider.create!(account: account, provider: plaid_account)
+    AccountProvider.create!(account: account, provider: bank_account)
     account.credit_card.enrich_attribute(:minimum_payment, 120, source: "plaid", ignore_locks: true,
                                          metadata: { "last_statement_issue_date" => "2026-10-10" })
 
@@ -2493,10 +1805,10 @@ class AccountsControllerTest < ActionDispatch::IntegrationTest
     sign_in users(:family_admin)
     account = accounts(:credit_card)
     account.credit_card.update!(statement_close_day: 10, due_day: 26, minimum_payment_percent: 2, minimum_payment_floor: 20)
-    plaid_account = plaid_items(:one).plaid_accounts.create!(
+    bank_account = enable_banking_items(:one).plaid_accounts.create!(
       name: "Plaid Card", plaid_id: "acc_overview_zero", plaid_type: "credit", plaid_subtype: "credit card", currency: "USD", current_balance: 1000
     )
-    AccountProvider.create!(account: account, provider: plaid_account)
+    AccountProvider.create!(account: account, provider: bank_account)
 
     travel_to Date.new(2026, 10, 16) do
       account.entries.create!(
@@ -2672,7 +1984,7 @@ class AccountsControllerTest < ActionDispatch::IntegrationTest
     sign_in users(:family_admin)
     account = accounts(:credit_card)
     account.credit_card.update!(statement_close_day: 10, due_day: 26)
-    account.update!(plaid_account: plaid_accounts(:one))
+    account.account_providers.create!(provider: create_enable_banking_account(item: enable_banking_items(:one)))
 
     travel_to Date.new(2026, 10, 27) do
       account.entries.create!(
@@ -3102,16 +2414,6 @@ class AccountsControllerTest < ActionDispatch::IntegrationTest
     assert_match I18n.t("credit_cards.tabs.overview.no_cycle_title"), response.body
   end
 
-  test "account activity marks trade amounts as privacy-sensitive" do
-    trade_entry = entries(:trade)
-    expected_amount = ApplicationController.helpers.format_money(-trade_entry.amount_money)
-
-    get account_url(accounts(:investment))
-
-    assert_response :success
-    assert_select "turbo-frame##{dom_id(trade_entry)} p.privacy-sensitive", text: expected_amount, count: 1
-  end
-
   test "account activity keeps excluded entries visible so they can be restored" do
     trade_entry = entries(:trade)
     trade_entry.update!(excluded: true)
@@ -3120,14 +2422,6 @@ class AccountsControllerTest < ActionDispatch::IntegrationTest
 
     assert_response :success
     assert_select "turbo-frame##{dom_id(trade_entry)}"
-  end
-
-  test "renders investment account with gains chart view" do
-    get account_url(accounts(:investment), chart_view: "gains")
-
-    assert_response :success
-    assert_select "option[value=gains][selected]"
-    assert_select "p", text: I18n.t("UI.account.chart.title.total_gains")
   end
 
   # The chart and the Schedule tab's forecast card read one projection. The
@@ -3180,27 +2474,6 @@ class AccountsControllerTest < ActionDispatch::IntegrationTest
     get account_url(@account)
     assert_response :success
     assert_select "select[name='per_page'] option[value='10'][selected]"
-  end
-
-  test "activity pagination keeps activity tab when loaded from holdings tab" do
-    investment = accounts(:investment)
-
-    11.times do |i|
-      Entry.create!(
-        account: investment,
-        name: "Test investment activity #{i}",
-        date: Date.current - i.days,
-        amount: 10 + i,
-        currency: investment.currency,
-        entryable: Transaction.new
-      )
-    end
-
-    get account_url(investment, tab: "holdings")
-
-    assert_response :success
-    assert_select "a[href*='page=2'][href*='tab=activity']"
-    assert_select "a[href*='page=2'][href*='tab=holdings']", count: 0
   end
 
   test "account activity constrains long category labels before the amount on wide screens" do
@@ -3277,16 +2550,13 @@ class AccountsControllerTest < ActionDispatch::IntegrationTest
 
   # AccountProvider rows don't touch the account, and swapping one keeps it linked.
   test "sparkline is re-rendered when the account's provider link changes" do
-    AccountProvider.create!(account: @account, provider: plaid_accounts(:one))
+    AccountProvider.create!(account: @account, provider: create_enable_banking_account(item: enable_banking_items(:one)))
     get sparkline_account_url(@account)
     etag = response.headers["ETag"]
 
     travel 1.minute do
       @account.account_providers.destroy_all
-      other = PlaidAccount.create!(
-        plaid_item: plaid_items(:one), plaid_id: "acc_mock_swap", name: "Swapped", plaid_type: "depository",
-        currency: "USD", current_balance: 1
-      )
+      other = create_enable_banking_account(item: enable_banking_items(:one), name: "Swapped", currency: "USD", current_balance: 1)
       AccountProvider.create!(account: @account, provider: other)
       get sparkline_account_url(@account), headers: { "If-None-Match" => etag }
     end
@@ -3425,16 +2695,16 @@ class AccountsControllerTest < ActionDispatch::IntegrationTest
   end
 
   test "syncing linked account triggers sync for all provider items" do
-    plaid_account = plaid_accounts(:one)
-    AccountProvider.create!(account: @account, provider: plaid_account)
+    bank_account = enable_banking_accounts(:one)
+    AccountProvider.create!(account: @account, provider: bank_account)
 
     # Reload to ensure the account has the provider association loaded
     @account.reload
 
     # Mock at the class level since controller loads account from DB
     Account.any_instance.expects(:syncing?).returns(false)
-    PlaidItem.any_instance.expects(:syncing?).returns(false)
-    PlaidItem.any_instance.expects(:sync_later_with_provider_refresh).once
+    EnableBankingItem.any_instance.expects(:syncing?).returns(false)
+    EnableBankingItem.any_instance.expects(:sync_later_with_provider_refresh).once
 
     post sync_account_url(@account)
     assert_redirected_to account_url(@account)
@@ -3449,8 +2719,8 @@ class AccountsControllerTest < ActionDispatch::IntegrationTest
   end
 
   test "confirms unlink for linked account" do
-    plaid_account = plaid_accounts(:one)
-    AccountProvider.create!(account: @account, provider: plaid_account)
+    bank_account = enable_banking_accounts(:one)
+    AccountProvider.create!(account: @account, provider: bank_account)
 
     get confirm_unlink_account_url(@account)
     assert_response :success
@@ -3463,8 +2733,8 @@ class AccountsControllerTest < ActionDispatch::IntegrationTest
   end
 
   test "unlinks linked account successfully with new system" do
-    plaid_account = plaid_accounts(:one)
-    AccountProvider.create!(account: @account, provider: plaid_account)
+    bank_account = enable_banking_accounts(:one)
+    AccountProvider.create!(account: @account, provider: bank_account)
     @account.reload
 
     assert @account.linked?
@@ -3473,22 +2743,6 @@ class AccountsControllerTest < ActionDispatch::IntegrationTest
     @account.reload
 
     assert_not @account.linked?
-    assert_redirected_to accounts_path
-    assert_equal "Account unlinked successfully. It is now a manual account.", flash[:notice]
-  end
-
-  test "unlinks linked account successfully with legacy system" do
-    plaid_account = plaid_accounts(:one)
-    @account.update!(plaid_account_id: plaid_account.id)
-    @account.reload
-
-    assert @account.linked?
-
-    delete unlink_account_url(@account)
-    @account.reload
-
-    assert_not @account.linked?
-    assert_nil @account.plaid_account_id
     assert_redirected_to accounts_path
     assert_equal "Account unlinked successfully. It is now a manual account.", flash[:notice]
   end
@@ -3500,8 +2754,8 @@ class AccountsControllerTest < ActionDispatch::IntegrationTest
   end
 
   test "unlinked account can be deleted" do
-    plaid_account = plaid_accounts(:one)
-    AccountProvider.create!(account: @account, provider: plaid_account)
+    bank_account = enable_banking_accounts(:one)
+    AccountProvider.create!(account: @account, provider: bank_account)
     @account.reload
 
     # Cannot delete while linked
@@ -3594,17 +2848,6 @@ class AccountsControllerTest < ActionDispatch::IntegrationTest
     assert_equal "tbank.ru", @account.reload.institution_domain
   end
 
-  test "logo_options for a new account searches the typed domain" do
-    Account::LogoFetcher.expects(:new).with { |account| account.new_record? && account.institution_domain == "krungsri.com" }
-      .returns(stub(candidates: []))
-
-    get logo_options_accounts_url, params: { institution_domain: "krungsri.com", institution_name: "Krungsri" },
-                                   headers: { "Turbo-Frame" => "logo_field_account" }
-
-    assert_response :success
-    assert_select "turbo-frame#logo_field_account"
-  end
-
   test "logo_options keeps an icon selectable when its source now serves a different image" do
     @account.update!(institution_domain: "krungsri.com")
     @account.logo.attach(io: file_fixture("square-placeholder.png").open, filename: "krungsri.com.png",
@@ -3634,86 +2877,13 @@ class AccountsControllerTest < ActionDispatch::IntegrationTest
     assert_response :success
   end
 
-  test "set_default sets user default account" do
-    patch set_default_account_url(@account)
-    assert_redirected_to accounts_path
-    @user.reload
-    assert_equal @account.id, @user.default_account_id
-  end
-
-  test "set_default rejects ineligible account type" do
-    investment = accounts(:investment)
-
-    patch set_default_account_url(investment)
-    assert_redirected_to accounts_path
-    assert_equal I18n.t("accounts.set_default.depository_only"), flash[:alert]
-
-    @user.reload
-    assert_not_equal investment.id, @user.default_account_id
-  end
-
-  test "remove_default clears user default account" do
-    @user.update!(default_account: @account)
-
-    patch remove_default_account_url(@account)
-    assert_redirected_to accounts_path
-
-    @user.reload
-    assert_nil @user.default_account_id
-  end
-
   test "select_provider redirects for already linked account" do
-    plaid_account = plaid_accounts(:one)
-    AccountProvider.create!(account: @account, provider: plaid_account)
+    bank_account = enable_banking_accounts(:one)
+    AccountProvider.create!(account: @account, provider: bank_account)
 
     get select_provider_account_url(@account)
     assert_redirected_to account_url(@account)
     assert_equal "Account is already linked to a provider", flash[:alert]
-  end
-
-  test "unlink preserves SnaptradeAccount record" do
-    snaptrade_account = snaptrade_accounts(:fidelity_401k)
-    investment = accounts(:investment)
-    AccountProvider.create!(account: investment, provider: snaptrade_account)
-    investment.reload
-
-    assert investment.linked?
-
-    delete unlink_account_url(investment)
-    investment.reload
-
-    assert_not investment.linked?
-    assert_redirected_to accounts_path
-    # SnaptradeAccount should still exist (not destroyed)
-    assert SnaptradeAccount.exists?(snaptrade_account.id), "SnaptradeAccount should be preserved after unlink"
-    # But AccountProvider should be gone
-    assert_not AccountProvider.exists?(provider_type: "SnaptradeAccount", provider_id: snaptrade_account.id)
-  end
-
-  test "unlink does not enqueue SnapTrade cleanup job" do
-    snaptrade_account = snaptrade_accounts(:fidelity_401k)
-    investment = accounts(:investment)
-    AccountProvider.create!(account: investment, provider: snaptrade_account)
-    investment.reload
-
-    assert_no_enqueued_jobs(only: SnaptradeConnectionCleanupJob) do
-      delete unlink_account_url(investment)
-    end
-  end
-
-  test "unlink detaches holdings from SnapTrade provider" do
-    snaptrade_account = snaptrade_accounts(:fidelity_401k)
-    investment = accounts(:investment)
-    ap = AccountProvider.create!(account: investment, provider: snaptrade_account)
-
-    # Assign a holding to this provider
-    holding = holdings(:one)
-    holding.update!(account_provider: ap)
-
-    delete unlink_account_url(investment)
-    holding.reload
-
-    assert_nil holding.account_provider_id, "Holding should be detached from provider after unlink"
   end
 
   # Regression for #2516: the account sidebar fragment cache renders DS::* view
@@ -3750,21 +2920,14 @@ class AccountsControllerTest < ActionDispatch::IntegrationTest
     # card is withheld rather than shown with a filtered list.
     member = users(:family_member)
     family = families(:dylan_family)
-    item = PlaidItem.create!(
-      family: family, plaid_id: "item_card_#{SecureRandom.hex(4)}",
-      access_token: "token", name: "Owned Bank", owner: member
-    )
+    item = create_enable_banking_item(family: family)
     hidden = Account.create!(
       family: family, owner: users(:family_admin), name: "Not Shared With Member",
       balance: 100, currency: "USD", accountable: Depository.new
     )
     hidden.account_shares.destroy_all
-    plaid_account = PlaidAccount.create!(
-      plaid_item: item, name: "Hidden Feed", plaid_id: "acct_card_#{SecureRandom.hex(4)}",
-      plaid_type: "depository", plaid_subtype: "checking", currency: "USD",
-      current_balance: 100, available_balance: 100
-    )
-    AccountProvider.create!(account: hidden, provider: plaid_account)
+    bank_account = create_enable_banking_account(item: item, name: "Hidden Feed", currency: "USD", current_balance: 100)
+    AccountProvider.create!(account: hidden, provider: bank_account)
 
     sign_in member
     get accounts_url
@@ -3777,10 +2940,7 @@ class AccountsControllerTest < ActionDispatch::IntegrationTest
   test "an owner is shown their freshly connected item before it has any accounts" do
     # The case ownership visibility exists for: just connected, nothing synced.
     member = users(:family_member)
-    item = PlaidItem.create!(
-      family: families(:dylan_family), plaid_id: "item_fresh_#{SecureRandom.hex(4)}",
-      access_token: "token", name: "Fresh Bank", owner: member
-    )
+    item = create_enable_banking_item(family: families(:dylan_family))
 
     sign_in member
     get accounts_url
@@ -3789,13 +2949,9 @@ class AccountsControllerTest < ActionDispatch::IntegrationTest
     assert_select "##{ActionView::RecordIdentifier.dom_id(item)}", count: 1
   end
 
-
   test "an owner sees the management controls on their own connection card" do
     member = users(:family_member)
-    item = PlaidItem.create!(
-      family: families(:dylan_family), plaid_id: "item_ctrl_#{SecureRandom.hex(4)}",
-      access_token: "token", name: "Controls Bank", owner: member
-    )
+    item = create_enable_banking_item(family: families(:dylan_family))
 
     sign_in member
     get accounts_url
@@ -3806,10 +2962,7 @@ class AccountsControllerTest < ActionDispatch::IntegrationTest
 
   test "a member demoted to guest loses the controls on a connection they own" do
     member = users(:family_member)
-    item = PlaidItem.create!(
-      family: families(:dylan_family), plaid_id: "item_demote_#{SecureRandom.hex(4)}",
-      access_token: "token", name: "Demoted Bank", owner: member
-    )
+    item = create_enable_banking_item(family: families(:dylan_family))
     member.update!(role: :guest)
 
     sign_in member
@@ -3820,10 +2973,7 @@ class AccountsControllerTest < ActionDispatch::IntegrationTest
   end
 
   test "a member sees no controls on a connection someone else owns" do
-    item = PlaidItem.create!(
-      family: families(:dylan_family), plaid_id: "item_noctrl_#{SecureRandom.hex(4)}",
-      access_token: "token", name: "Admin Bank", owner: users(:family_admin)
-    )
+    item = create_enable_banking_item(family: families(:dylan_family))
 
     sign_in users(:family_member)
     get accounts_url
@@ -3908,73 +3058,23 @@ class AccountsControllerTest < ActionDispatch::IntegrationTest
       Nokogiri::HTML::DocumentFragment.parse(ApplicationController.helpers.icon("eye-off")).css("path").map { |path| path["d"] }
     end
 
-    # #3630. Links a shared and an unshared account to +item+ through two fresh
-    # provider rows built by the block, and returns them in that order. Shares
-    # are reset first so the member's access is exactly the one granted here.
+    # Links a shared and an unshared account to +item+ and returns them in that
+    # order. Shares are reset first so the member's access is exactly the one
+    # granted here.
     def link_two_accounts_to(item)
       admin = users(:family_admin)
       member = users(:family_member)
       shared = accounts(:depository)
       unshared = accounts(:investment)
-      unshared.update!(name: "Unshared Brokerage 235")
+      unshared.update!(name: "Unshared Account 235")
 
-      [ shared, unshared ].each_with_index do |account, index|
+      [ shared, unshared ].each do |account|
         account.update!(owner: admin)
         account.account_shares.destroy_all
-        AccountProvider.create!(account: account, provider: yield(item, index))
+        link_enable_banking_account(account, item: item)
       end
       shared.account_shares.create!(user: member, permission: "read_only")
 
       [ shared, unshared ]
     end
-end
-
-class AccountsControllerSimplefinCtaTest < ActionDispatch::IntegrationTest
-  fixtures :users, :families
-
-  setup do
-    sign_in users(:family_admin)
-    @family = families(:dylan_family)
-  end
-
-  test "when unlinked SFAs exist and manuals exist, shows setup button only" do
-    item = SimplefinItem.create!(family: @family, name: "Conn", access_url: "https://example.com/access")
-    # Unlinked SFA (no account and no provider link)
-    item.simplefin_accounts.create!(name: "A", account_id: "sf_a", currency: "USD", current_balance: 1, account_type: "depository")
-    # One manual account available
-    Account.create!(family: @family, name: "Manual A", currency: "USD", balance: 0, accountable_type: "Depository", accountable: Depository.create!(subtype: "checking"))
-
-    get accounts_path
-    assert_response :success
-    # Expect setup link present
-    assert_includes @response.body, setup_accounts_simplefin_item_path(item)
-    # Relink modal (SimpleFin-specific) should not be present anymore
-    refute_includes @response.body, "Link existing accounts"
-  end
-
-  test "when SFAs exist and none unlinked and manuals exist, no relink modal is shown (unified flow)" do
-    item = SimplefinItem.create!(family: @family, name: "Conn2", access_url: "https://example.com/access")
-    # Create a manual linked to SFA so unlinked count == 0
-    sfa = item.simplefin_accounts.create!(name: "B", account_id: "sf_b", currency: "USD", current_balance: 1, account_type: "depository")
-    linked = Account.create!(family: @family, name: "Linked", currency: "USD", balance: 0, accountable_type: "Depository", accountable: Depository.create!(subtype: "savings"))
-    # Legacy association sufficient to count as linked
-    sfa.update!(account: linked)
-
-    # Also create another manual account to make manuals_exist true
-    Account.create!(family: @family, name: "Manual B", currency: "USD", balance: 0, accountable_type: "Depository", accountable: Depository.create!(subtype: "checking"))
-
-    get accounts_path
-    assert_response :success
-    # The SimpleFin-specific relink modal is removed in favor of unified provider flow
-    refute_includes @response.body, "Link existing accounts"
-  end
-
-  test "when no SFAs exist, shows neither CTA" do
-    item = SimplefinItem.create!(family: @family, name: "Conn3", access_url: "https://example.com/access")
-
-    get accounts_path
-    assert_response :success
-    refute_includes @response.body, setup_accounts_simplefin_item_path(item)
-    refute_includes @response.body, "Link existing accounts"
-  end
 end

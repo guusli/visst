@@ -206,7 +206,7 @@ class ActiveRecordEncryptionInitializerTest < ActiveSupport::TestCase
   test "reads a legacy plaintext jsonb value as its original Hash, not a String" do
     skip "Encryption not configured" unless SnaptradeAccount.encryption_ready?
 
-    account = snaptrade_accounts(:fidelity_401k)
+    account = create_enable_banking_account(item: enable_banking_items(:one))
     payload = { "account_category" => "DEPOSIT" }
     # jsonb columns need an explicit ::jsonb cast; a bare bind param would be
     # sent as text and rejected by the column type.

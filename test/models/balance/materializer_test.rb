@@ -767,8 +767,8 @@ class Balance::MaterializerTest < ActiveSupport::TestCase
       account = families(:empty).accounts.create!(
         name: "Linked brokerage", balance: 10_000, cash_balance: 10_000, currency: "USD", accountable: Investment.new
       )
-      item = account.family.coinstats_items.create!(name: "CoinStats", api_key: "test-key")
-      account.account_providers.create!(provider: item.coinstats_accounts.create!(name: "Provider", currency: "USD"))
+      item = create_enable_banking_item(family: account.family)
+      account.account_providers.create!(provider: create_enable_banking_account(item: item, name: "Provider", currency: "USD"))
       account
     end
 

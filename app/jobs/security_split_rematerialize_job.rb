@@ -36,7 +36,6 @@ class SecuritySplitRematerializeJob < ApplicationJob
       Time.use_zone(zone) do
         strategy = account.linked? ? :reverse : :forward
         Balance::Materializer.new(account, strategy: strategy, security_ids: [ security.id ]).materialize_balances
-        Account::Syncer.new(account).apply_provider_balance_overrides
       end
     end
 

@@ -109,7 +109,7 @@ class Ai::Generation
 
   # What one item costs a request, in tokens, for Ai::Batch: its text by default. A page image
   # costs a fixed estimate (PDF import).
-  def item_cost(item) = Assistant::TokenEstimator.estimate(item)
+  def item_cost(item) = Ai::TokenEstimator.estimate(item)
 
   # Files sent with this request's input (Ai::Attachment): a PDF or page images.
   def attachments = []
@@ -221,13 +221,6 @@ class Ai::Generation
           # Unusable answers before anything in the run worked still fail: the model may be the problem.
           raise if [ Ai::Error::InvalidOutput, Ai::Error::UnsupportedInput ].any? { error.is_a?(_1) } &&
                    values.empty? && !answered_before
-
-          log_unanswered(slice)
-          [ [], [] ]
-        rescue DocumentFile::Error
-          # A later page that can't be rendered (too large, blank) is skipped, so the extraction
-          # is incomplete rather than lost. Before any answer, the caller tries another way.
-          raise if values.empty? && !answered_before
 
           log_unanswered(slice)
           [ [], [] ]
@@ -552,8 +545,8 @@ class Ai::Generation
       @fixed_tokens[route] ||= begin
         empty = with_items([])
         prompt = Ai::Prompt.for(feature_key, default: prompt_key, route:, family:, locale: prompt_locale, locals: empty.prompt_locals)
-        Assistant::TokenEstimator.estimate(prompt.instructions) + Assistant::TokenEstimator.estimate(prompt.input) +
-          Assistant::TokenEstimator.estimate(empty.schema)
+        Ai::TokenEstimator.estimate(prompt.instructions) + Ai::TokenEstimator.estimate(prompt.input) +
+          Ai::TokenEstimator.estimate(empty.schema)
       end
     end
 

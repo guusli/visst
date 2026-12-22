@@ -33,34 +33,18 @@ class Setting < RailsSettings::Base
   # CATEGORIZATION_PROVIDER overrides it (Ai::LegacyEnvConfig.categorization_provider).
   field :categorization_provider, type: :string, default: nil
 
-  # LLM token budget (applies to every outbound LLM call: chat, auto-categorize,
-  # merchant detection, enhance-merchants, PDF processing). Defaults track
+  # LLM token budget (applies to every outbound LLM call). Defaults track
   # Ollama's historical 2048-token baseline so local small-context models work
   # out of the box. ENV overrides Setting at read time in Provider::Openai.
   field :llm_context_window, type: :integer, default: integer_from_env("LLM_CONTEXT_WINDOW")
   field :llm_max_response_tokens, type: :integer, default: integer_from_env("LLM_MAX_RESPONSE_TOKENS")
   field :llm_max_items_per_call, type: :integer, default: integer_from_env("LLM_MAX_ITEMS_PER_CALL")
 
-  # How long the chat UI waits for an assistant response before treating it as
-  # undelivered. Self-hosted users running local models on slow hardware need
-  # this well above the 90s default — a local model that takes minutes to
-  # generate would otherwise always trip the watchdog. Read via
-  # `Chat.response_timeout`, which applies ENV > Setting > default precedence.
-  field :ai_response_timeout, type: :integer, default: integer_from_env("AI_RESPONSE_TIMEOUT")
-  # Per-request bound for the admin "Run checks" AI probes on System Health.
-  # The PDF probes do a full extraction round trip, which cloud models often
-  # can't finish inside the 5s default. Read via `AiHealth::Probe.timeout`,
-  # which applies ENV > Setting > default precedence.
-  field :ai_health_probe_timeout, type: :integer, default: integer_from_env("AI_HEALTH_PROBE_TIMEOUT")
   # On, for one household on a local model with one worker process: the AI queues are taken in
   # lane order (Ai::LaneFetch), and each local model host has a gate where waiting requests go
   # first and interrupt background work (Ai::Sequencer.gate_for). Off, the default: prompt and
   # background work take turns, and a local server queues requests itself.
   field :ai_local_chat_first, type: :boolean, default: ENV["AI_LOCAL_CHAT_FIRST"] == "true"
-  field :external_assistant_url, type: :string
-  field :external_assistant_token, type: :string
-  field :external_assistant_model, type: :string
-  field :external_assistant_agent_id, type: :string
   field :brand_fetch_client_id, type: :string, default: ENV["BRAND_FETCH_CLIENT_ID"]
   field :brand_fetch_high_res_logos, type: :boolean, default: ENV.fetch("BRAND_FETCH_HIGH_RES_LOGOS", "false") == "true"
 
@@ -137,22 +121,6 @@ class Setting < RailsSettings::Base
   # which none of the providers above cover. See Provider::Mansa.
   field :mansa_api_key, type: :string, default: ENV["MANSA_API_KEY"]
 
-  # Property valuation (AVM) provider API keys
-  field :rentcast_api_key, type: :string, default: ENV["RENTCAST_API_KEY"]
-  field :realie_api_key, type: :string, default: ENV["REALIE_API_KEY"]
-  field :chimnie_api_key, type: :string, default: ENV["CHIMNIE_API_KEY"]
-  field :terrascoutx_api_key, type: :string, default: ENV["TERRASCOUTX_API_KEY"]
-
-  # Browser push (VAPID). WebPush::Client prefers the environment variables and
-  # falls back to these, so self-hosters can configure push without a console.
-  field :web_push_vapid_public_key, type: :string, default: ENV["WEB_PUSH_VAPID_PUBLIC_KEY"]
-  field :web_push_vapid_private_key, type: :string, default: ENV["WEB_PUSH_VAPID_PRIVATE_KEY"]
-  field :web_push_vapid_subject, type: :string, default: ENV["WEB_PUSH_VAPID_SUBJECT"]
-
-  # Instance-wide Plaid credentials; provider configuration handles ENV fallback.
-  field :plaid_secret, type: :string
-  field :plaid_eu_secret, type: :string
-
   # Transparent encryption for API key fields.  The `field` macro defines the
   # raw getter/setter on the class.  By prepending this module we intercept
   # reads (decrypt) and writes (encrypt) while `super` delegates to the
@@ -168,17 +136,9 @@ class Setting < RailsSettings::Base
       alpha_vantage_api_key
       tinkoff_invest_api_key
       mansa_api_key
-      rentcast_api_key
-      realie_api_key
-      chimnie_api_key
-      terrascoutx_api_key
       openai_access_token
       anthropic_access_token
       jev_api_key
-      external_assistant_token
-      plaid_secret
-      plaid_eu_secret
-      web_push_vapid_private_key
     ].freeze
 
     ENCRYPTED_FIELDS.each do |field_name|
@@ -267,50 +227,7 @@ class Setting < RailsSettings::Base
     end
   end
 
-  # Sync settings - check both provider env vars for default
-  # Only defaults to true if neither provider explicitly disables pending
-  SYNCS_INCLUDE_PENDING_DEFAULT = begin
-    simplefin = ENV.fetch("SIMPLEFIN_INCLUDE_PENDING", "1") == "1"
-    plaid = ENV.fetch("PLAID_INCLUDE_PENDING", "1") == "1"
-    simplefin && plaid
-  end
-  field :syncs_include_pending, type: :boolean, default: SYNCS_INCLUDE_PENDING_DEFAULT
-  # Controls when Plaid's billable `/transactions/refresh` endpoint is called:
-  # - "never": never call `/transactions/refresh` (rely solely on `/transactions/sync`, $0/call)
-  # - "manual" (default): only call `/transactions/refresh` on explicit user-triggered syncs
-  # - "all": also call `/transactions/refresh` on automatic and scheduled syncs
-  # PLAID_TRANSACTIONS_REFRESH_MODE overrides this setting when set to a valid mode.
-  PLAID_TRANSACTIONS_REFRESH_MODES = %w[never manual all].freeze
-  DEFAULT_PLAID_TRANSACTIONS_REFRESH_MODE = "manual"
-  field :plaid_transactions_refresh_mode, type: :string, default: DEFAULT_PLAID_TRANSACTIONS_REFRESH_MODE
-
-  def self.plaid_transactions_refresh_mode_env_value
-    raw = ENV["PLAID_TRANSACTIONS_REFRESH_MODE"].to_s.strip.downcase
-    return nil unless PLAID_TRANSACTIONS_REFRESH_MODES.include?(raw)
-
-    raw
-  end
-
-  def self.plaid_transactions_refresh_mode_in_effect
-    env_value = plaid_transactions_refresh_mode_env_value
-    return env_value if env_value
-
-    stored = plaid_transactions_refresh_mode.to_s.strip.downcase
-    PLAID_TRANSACTIONS_REFRESH_MODES.include?(stored) ? stored : DEFAULT_PLAID_TRANSACTIONS_REFRESH_MODE
-  end
-
-  def self.plaid_manual_refresh_transactions_enabled?
-    plaid_transactions_refresh_mode_in_effect != "never"
-  end
-
-  def self.plaid_auto_refresh_transactions_enabled?
-    plaid_transactions_refresh_mode_in_effect == "all"
-  end
-
-  def self.plaid_transactions_refresh_enabled?(automatic: false)
-    automatic ? plaid_auto_refresh_transactions_enabled? : plaid_manual_refresh_transactions_enabled?
-  end
-
+  field :syncs_include_pending, type: :boolean, default: true
   field :auto_sync_enabled, type: :boolean, default: ENV.fetch("AUTO_SYNC_ENABLED", "1") == "1"
   field :auto_sync_time, type: :string, default: ENV.fetch("AUTO_SYNC_TIME", "02:22")
   field :auto_sync_timezone, type: :string, default: ENV.fetch("AUTO_SYNC_TIMEZONE", "UTC")
@@ -400,10 +317,6 @@ class Setting < RailsSettings::Base
   field :require_invite_for_signup, type: :boolean, default: false
   field :require_email_confirmation, type: :boolean, default: ENV.fetch("REQUIRE_EMAIL_CONFIRMATION", "true") == "true"
   field :invite_only_default_family_id, type: :string, default: nil
-  # Opt-in for self-hosted demo refresh. Managed hosting retains its scheduled behavior.
-  field :demo_family_refresh_enabled, type: :boolean, default: false
-  field :demo_family_refresh_family_id, type: :string, default: nil
-
   def self.validate_onboarding_state!(state)
     return if ONBOARDING_STATES.include?(state)
 

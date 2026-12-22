@@ -757,7 +757,7 @@ class EntryTest < ActiveSupport::TestCase
     def create_pending(account, date:, amount:)
       create_transaction(
         account: account, date: date, amount: amount,
-        entryable: Transaction.new(extra: { "simplefin" => { "pending" => true } })
+        entryable: Transaction.new(extra: { "enable_banking" => { "pending" => true } })
       )
     end
 end

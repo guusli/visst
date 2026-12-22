@@ -4,18 +4,13 @@ class AccountsController < ApplicationController
 
   # Sparkline frames load lazily from the sidebar on every page and render no
   # layout: skip layout-only setup and never start an auto-sync from them.
-  skip_before_action :sync_family, :set_default_chat, :restore_active_tabs, :detect_os, only: :sparkline
-  before_action :set_account, only: %i[show activity_filters sparkline sync set_default remove_default clear_filter]
+  skip_before_action :sync_family, :restore_active_tabs, :detect_os, only: :sparkline
+  before_action :set_account, only: %i[show activity_filters sparkline sync clear_filter]
   before_action :set_manageable_account, only: %i[logo_options toggle_active toggle_exclude_from_reports reconcile_all destroy unlink confirm_unlink select_provider]
   before_action :ensure_linked_account, only: %i[confirm_unlink unlink]
   include Periodable
 
   helper_method :visible_card_accounts, :accounts_index_empty?
-
-  # The connections /accounts lists, each loaded with its adapter's declared query.
-  INDEX_CONNECTIONS = Provider::Factory.connection_declarations
-    .select { |declaration| declaration[:lists][:accounts_index] }
-    .freeze
 
   def index
     @accessible_account_ids = Current.user.accessible_accounts.pluck(:id)
@@ -23,29 +18,12 @@ class AccountsController < ApplicationController
           .listable_manual
           .where(id: @accessible_account_ids)
           .with_attached_logo
-          .includes(:accountable, :account_providers, :plaid_account, :simplefin_account)
+          .includes(:accountable, :account_providers)
           .order(:name)
-    @financekit_accounts = Current.family.accounts
-      .where(id: @accessible_account_ids).where.not(status: :pending_deletion)
-      .joins(:account_providers).where(account_providers: { provider_type: "FinancekitAccountLineage" })
-      .distinct.with_attached_logo.includes(:accountable, account_providers: :provider).order(:name)
-    INDEX_CONNECTIONS.each do |connection|
-      items = connection[:lists][:accounts_index].call(family.public_send(connection[:association]))
-      instance_variable_set(:"@#{connection[:key]}_items", visible_provider_items(items))
-    end
-
-    # An on-chain item is admitted as soon as ONE of its accounts is accessible,
-    # so the card is told which of them this viewer may actually see. nil is the
-    # admin case, which visible_provider_items already lets through whole.
-    allowed_ids = Current.user&.admin? ? nil : @accessible_account_ids
-    @onchain_wallet_cards = @onchain_wallet_items.to_h do |item|
-      visible = item.accounts_visible_to(allowed_ids)
-      [ item.id, { accounts: visible, address_count: item.address_count_for(visible) } ]
-    end
+    @enable_banking_items = visible_provider_items(family.enable_banking_items.ordered.with_attached_logo)
 
     preload_latest_sync_metadata_for_index!
 
-    # Build sync stats maps for all providers
     build_sync_stats_maps
 
     # Prevent Turbo Drive from caching this page to ensure fresh account lists
@@ -53,15 +31,7 @@ class AccountsController < ApplicationController
     render layout: "settings"
   end
 
-  def new
-    # Get all registered providers with any credentials configured
-    @provider_configs = Provider::Factory.registered_adapters.flat_map do |adapter_class|
-      adapter_class.connection_configs(family: family)
-    end
-  end
-
   def sync_all
-    family.request_plaid_transactions_refreshes_later(source: "AccountsController#sync_all")
     family.sync_later
     redirect_to accounts_path, notice: t("accounts.sync_all.syncing")
   end
@@ -95,18 +65,14 @@ class AccountsController < ApplicationController
     # The account and its provider links are preloaded once for every row: a
     # balance update's label depends on whether the account is linked.
     entries = @account.entries.excluding_split_parents.search(@q.except(:balance_updates), family).reverse_chronological
-      .includes(:entryable, account: [ :account_providers, :plaid_account, :simplefin_account ])
+      .includes(:entryable, account: [ :account_providers ])
     entries = entries.excluding_balance_updates unless show_balance_updates?
-    if statement_tab_active?
-      build_statement_tab_data
-      return render_statement_tab_frame if statement_tab_frame_request?
-    end
 
     # Only for a response that will actually show the chart card. The payload
     # runs the schedule and the projection; a Turbo frame request for the
     # activity feed's `entries` frame (its pagination) renders the whole page
     # and keeps one frame, so building it there was a full simulation per page
-    # turn for nothing. Same reasoning as the statements-frame return above.
+    # turn for nothing.
     #
     # The chart and the Schedule tab's forecast card read the same projection,
     # so it is built once here and handed to both. The Extra repayments tab's
@@ -174,14 +140,6 @@ class AccountsController < ApplicationController
       ).call
     end
 
-    trades = @entries.filter_map { |e| e.entryable if e.entryable_type == "Trade" }
-    if trades.any?
-      ActiveRecord::Associations::Preloader.new(
-        records: trades,
-        associations: [ :security ]
-      ).call
-    end
-
     @transfer_hint_transaction_ids = Current.family.transaction_ids_with_transfer_candidates(transactions, user: Current.user)
 
     entry_ids = @entries.map(&:id)
@@ -225,11 +183,7 @@ class AccountsController < ApplicationController
           item = account_provider.adapter&.item
           next unless item && !item.syncing?
 
-          if item.is_a?(PlaidItem)
-            item.sync_later_with_provider_refresh
-          else
-            item.sync_later
-          end
+          item.sync_later
         end
       else
         # Manual accounts just need balance materialization
@@ -268,13 +222,6 @@ class AccountsController < ApplicationController
     return redirect_to account_path(@account) unless turbo_frame_request?
 
     render_logo_options(@account)
-  end
-
-  # The same for the form of an account that is not created yet.
-  def new_logo_options
-    return redirect_to accounts_path unless turbo_frame_request?
-
-    render_logo_options(Current.family.accounts.build)
   end
 
   # Saves the drag-and-drop order of one account group for the current user.
@@ -326,21 +273,6 @@ class AccountsController < ApplicationController
       notice: t("accounts.reconcile_all.success", count: updated, status: t("transactions.reconcile.statuses.#{status}"))
   end
 
-  def set_default
-    unless @account.eligible_for_transaction_default?
-      redirect_to accounts_path, alert: t("accounts.set_default.depository_only")
-      return
-    end
-
-    Current.user.update!(default_account: @account)
-    redirect_to accounts_path
-  end
-
-  def remove_default
-    Current.user.update!(default_account: nil)
-    redirect_to accounts_path
-  end
-
   def destroy
     if @account.linked?
       redirect_to account_path(@account), alert: t("accounts.destroy.cannot_delete_linked")
@@ -364,33 +296,14 @@ class AccountsController < ApplicationController
   def unlink
     begin
       Account.transaction do
-        @account.provider_account_for("FinancekitAccountLineage")&.disconnect!
-
         # Detach holdings from provider links before destroying them
         provider_link_ids = @account.account_providers.pluck(:id)
         if provider_link_ids.any?
           Holding.where(account_provider_id: provider_link_ids).update_all(account_provider_id: nil)
         end
 
-        # Capture provider accounts before clearing links (so we can destroy them)
-        simplefin_account_to_destroy = @account.simplefin_account
-
-        # Remove new system links (account_providers join table)
-        # SnaptradeAccount records are preserved (not destroyed) so users can relink later.
-        # This follows the Plaid pattern where the provider account survives as "unlinked".
-        # SnapTrade has limited connection slots (5 free), so preserving the record avoids
-        # wasting a slot on reconnect.
+        # The EnableBankingAccount survives as "unlinked", so it can be linked again later.
         @account.account_providers.reload.destroy_all
-
-        # Remove legacy system links (foreign keys)
-        @account.update!(plaid_account_id: nil, simplefin_account_id: nil)
-
-        # Destroy the SimplefinAccount record so it doesn't cause stale account issues
-        # This is safe because:
-        # - Account data (transactions, holdings, balances) lives on the Account, not SimplefinAccount
-        # - SimplefinAccount only caches API data which is regenerated on reconnect
-        # - If user reconnects SimpleFin later, a new SimplefinAccount will be created
-        simplefin_account_to_destroy&.destroy!
       end
 
       redirect_to accounts_path, notice: t("accounts.unlink.success")
@@ -545,20 +458,15 @@ class AccountsController < ApplicationController
       end
     end
 
-    # Kit cards use the viewer's account access for every role. Older provider
-    # cards retain their family-wide admin view.
     def visible_card_accounts(item)
-      return item.accounts if Current.user.admin? && !item.is_a?(ProviderItem)
+      return item.accounts if Current.user.admin?
 
       @accessible_account_id_set ||= @accessible_account_ids.to_set
       item.accounts.select { |account| @accessible_account_id_set.include?(account.id) }
     end
 
-    # True when the index has nothing to list: no manual or Apple Wallet accounts
-    # and no provider connections the viewer may see.
     def accounts_index_empty?
-      @manual_accounts.empty? && @financekit_accounts.empty? &&
-        INDEX_CONNECTIONS.all? { |connection| instance_variable_get(:"@#{connection[:key]}_items").empty? }
+      @manual_accounts.empty? && @enable_banking_items.empty?
     end
 
     def visible_provider_items(items)
@@ -582,9 +490,9 @@ class AccountsController < ApplicationController
     end
 
     def preload_latest_sync_metadata_for_index!
-      items = INDEX_CONNECTIONS.map { |connection| instance_variable_get(:"@#{connection[:key]}_items") }.flatten.compact
+      items = @enable_banking_items
 
-      accounts = @manual_accounts.to_a + @financekit_accounts.to_a
+      accounts = @manual_accounts.to_a
       items.each do |item|
         next unless item.respond_to?(:accounts)
         accounts.concat(item.accounts)
@@ -598,264 +506,13 @@ class AccountsController < ApplicationController
       Current.syncing_by_syncable = Sync.syncing_by_syncable(syncables)
     end
 
-    def build_statement_tab_data
-      return unless statement_tab_active?
-
-      @statement_coverage = AccountStatement::Coverage.for_year(@account, params[:statement_year])
-      @account_statements = @account.account_statements.with_attached_original_file.by_period.to_a
-      @statement_reconciliation_statuses = AccountStatement.reconciliation_statuses_for(@account_statements, account: @account)
-      permission = @account.permission_for(Current.user)
-      @can_manage_statements = AccountStatement.statement_manager?(Current.user) &&
-        permission.in?([ :owner, :full_control ])
-    end
-
-    def statement_tab_frame_request?
-      turbo_frame_request? && request.headers["Turbo-Frame"] == helpers.dom_id(@account, :statements_tab)
-    end
-
-    def render_statement_tab_frame
-      render partial: "accounts/show/statements_frame", locals: statement_tab_locals, layout: false
-    end
-
-    def statement_tab_locals
-      {
-        account: @account,
-        coverage: @statement_coverage,
-        statements: @account_statements,
-        reconciliation_statuses: @statement_reconciliation_statuses,
-        can_manage_statements: @can_manage_statements
-      }
-    end
-
-    def statement_tab_active?
-      @tab == "statements"
-    end
-
-    # Builds sync stats maps for all provider types to avoid N+1 queries in views
     def build_sync_stats_maps
-      manual_accounts_exist = @manual_accounts.any?
-
-      # SimpleFIN sync stats
-      @simplefin_sync_stats_map = {}
-      @simplefin_has_unlinked_map = {}
-      @simplefin_unlinked_count_map = {}
-      @simplefin_show_relink_map = {}
-      @simplefin_duplicate_only_map = {}
-
-      simplefin_item_ids = @simplefin_items.map(&:id)
-      simplefin_accounts_counts_by_item_id =
-        if simplefin_item_ids.any?
-          SimplefinAccount.where(simplefin_item_id: simplefin_item_ids).group(:simplefin_item_id).count
-        else
-          {}
-        end
-      simplefin_unlinked_counts_by_item_id =
-        if simplefin_item_ids.any?
-          SimplefinAccount.where(simplefin_item_id: simplefin_item_ids)
-            .left_joins(:account, :account_provider)
-            .where(accounts: { id: nil }, account_providers: { id: nil })
-            .group(:simplefin_item_id)
-            .count
-        else
-          {}
-        end
-
-      @simplefin_items.each do |item|
-        latest_sync = item.latest_sync_record
-        stats = latest_sync&.sync_stats || {}
-        @simplefin_sync_stats_map[item.id] = stats
-        @simplefin_has_unlinked_map[item.id] = manual_accounts_exist
-
-        # Count unlinked accounts
-        count = simplefin_unlinked_counts_by_item_id[item.id].to_i
-        @simplefin_unlinked_count_map[item.id] = count
-
-        # CTA visibility
-        manuals_exist = @simplefin_has_unlinked_map[item.id]
-        sfa_any = simplefin_accounts_counts_by_item_id[item.id].to_i > 0
-        @simplefin_show_relink_map[item.id] = (count.to_i == 0 && manuals_exist && sfa_any)
-
-        # Check if all errors are duplicate-skips
-        errors = Array(stats["errors"]).map { |e| e.is_a?(Hash) ? e["message"] || e[:message] : e.to_s }
-        @simplefin_duplicate_only_map[item.id] = errors.present? && errors.all? { |m| m.to_s.downcase.include?("duplicate upstream account detected") }
-      rescue => e
-        Rails.logger.warn("SimpleFin stats map build failed for item #{item.id}: #{e.class} - #{e.message}")
-        @simplefin_sync_stats_map[item.id] = {}
-        @simplefin_show_relink_map[item.id] = false
-        @simplefin_duplicate_only_map[item.id] = false
-      end
-
-      # Plaid sync stats
-      @plaid_sync_stats_map = {}
-      @plaid_items.each do |item|
-        latest_sync = item.latest_sync_record
-        @plaid_sync_stats_map[item.id] = latest_sync&.sync_stats || {}
-      end
-
-      # Lunchflow sync stats
-      @lunchflow_sync_stats_map = {}
-      @lunchflow_items.each do |item|
-        latest_sync = item.latest_sync_record
-        @lunchflow_sync_stats_map[item.id] = latest_sync&.sync_stats || {}
-      end
-
-      # Akahu sync stats
-      @akahu_sync_stats_map = {}
-      @akahu_items.each do |item|
-        latest_sync = item.latest_sync_record
-        @akahu_sync_stats_map[item.id] = latest_sync&.sync_stats || {}
-      end
-
-      # Up sync stats
-      @up_sync_stats_map = {}
-      @up_items.each do |item|
-        latest_sync = item.latest_sync_record
-        @up_sync_stats_map[item.id] = latest_sync&.sync_stats || {}
-      end
-
-      # Monobank sync stats
-      @monobank_sync_stats_map = {}
-      @monobank_items.each do |item|
-        latest_sync = item.latest_sync_record
-        @monobank_sync_stats_map[item.id] = latest_sync&.sync_stats || {}
-      end
-
-      # Enable Banking sync stats
       @enable_banking_sync_stats_map = {}
       @enable_banking_latest_sync_error_map = {}
       @enable_banking_items.each do |item|
         latest_sync = item.latest_sync_record
         @enable_banking_sync_stats_map[item.id] = latest_sync&.sync_stats || {}
         @enable_banking_latest_sync_error_map[item.id] = latest_sync&.error
-      end
-
-      # TrueLayer sync stats
-      @truelayer_sync_stats_map = {}
-      @truelayer_items.each do |item|
-        latest_sync = item.latest_sync_record
-        @truelayer_sync_stats_map[item.id] = latest_sync&.sync_stats || {}
-      end
-
-      # CoinStats sync stats
-      @coinstats_sync_stats_map = {}
-      @coinstats_items.each do |item|
-        latest_sync = item.latest_sync_record
-        @coinstats_sync_stats_map[item.id] = latest_sync&.sync_stats || {}
-      end
-
-      # Sophtron sync stats
-      @sophtron_sync_stats_map = {}
-      @sophtron_items.each do |item|
-        latest_sync = item.latest_sync_record
-        @sophtron_sync_stats_map[item.id] = latest_sync&.sync_stats || {}
-      end
-
-      # Redbark sync stats
-      @redbark_sync_stats_map = {}
-      @redbark_items.each do |item|
-        latest_sync = item.latest_sync_record
-        @redbark_sync_stats_map[item.id] = latest_sync&.sync_stats || {}
-      end
-
-      # Mercury sync stats
-      @mercury_sync_stats_map = {}
-      @mercury_items.each do |item|
-        latest_sync = item.latest_sync_record
-        @mercury_sync_stats_map[item.id] = latest_sync&.sync_stats || {}
-      end
-
-      # Brex sync stats
-      @brex_sync_stats_map = {}
-      @brex_account_counts_map = {}
-      @brex_institutions_count_map = {}
-      @brex_items.each do |item|
-        latest_sync = item.latest_sync_record
-        @brex_sync_stats_map[item.id] = latest_sync&.sync_stats || {}
-        brex_accounts = item.brex_accounts.to_a
-        linked_count = brex_accounts.count { |brex_account| brex_account.account_provider.present? }
-        total_count = brex_accounts.count
-        @brex_account_counts_map[item.id] = {
-          linked: linked_count,
-          unlinked: total_count - linked_count,
-          total: total_count
-        }
-        @brex_institutions_count_map[item.id] = brex_accounts
-          .filter_map(&:institution_metadata)
-          .uniq { |institution| institution["name"] || institution["institution_name"] }
-          .count
-      end
-
-      # Coinbase sync stats
-      @coinbase_sync_stats_map = {}
-      @coinbase_unlinked_count_map = {}
-
-      coinbase_item_ids = @coinbase_items.map(&:id)
-      coinbase_unlinked_counts_by_item_id =
-        if coinbase_item_ids.any?
-          CoinbaseAccount.where(coinbase_item_id: coinbase_item_ids)
-            .left_joins(:account_provider)
-            .where(account_providers: { id: nil })
-            .group(:coinbase_item_id)
-            .count
-        else
-          {}
-        end
-
-      @coinbase_items.each do |item|
-        latest_sync = item.latest_sync_record
-        @coinbase_sync_stats_map[item.id] = latest_sync&.sync_stats || {}
-
-        # Count unlinked accounts
-        @coinbase_unlinked_count_map[item.id] = coinbase_unlinked_counts_by_item_id[item.id].to_i
-      end
-
-      # IndexaCapital sync stats
-      @indexa_capital_sync_stats_map = {}
-      @indexa_capital_items.each do |item|
-        latest_sync = item.latest_sync_record
-        @indexa_capital_sync_stats_map[item.id] = latest_sync&.sync_stats || {}
-      end
-
-      # Binance sync stats
-      @binance_sync_stats_map = {}
-      @binance_unlinked_count_map = {}
-      @binance_items.each do |item|
-        latest_sync = item.latest_sync_record
-        @binance_sync_stats_map[item.id] = latest_sync&.sync_stats || {}
-
-        # Count unlinked accounts
-        count = item.binance_accounts
-          .left_joins(:account_provider)
-          .where(account_providers: { id: nil })
-          .count
-        @binance_unlinked_count_map[item.id] = count
-      end
-
-      # Questrade sync stats and account counts
-      @questrade_sync_stats_map = {}
-      @questrade_account_counts_map = {}
-      @questrade_items.each do |item|
-        latest_sync = item.latest_sync_record
-        @questrade_sync_stats_map[item.id] = latest_sync&.sync_stats || {}
-        accounts = item.questrade_accounts.to_a
-        linked = accounts.count { |a| a.account_provider.present? }
-        @questrade_account_counts_map[item.id] = {
-          linked: linked, unlinked: accounts.size - linked, total: accounts.size
-        }
-      end
-
-      # Wise sync stats
-      @wise_sync_stats_map = {}
-      @wise_items.each do |item|
-        latest_sync = item.latest_sync_record
-        @wise_sync_stats_map[item.id] = latest_sync&.sync_stats || {}
-      end
-
-      # Fio sync stats
-      @fio_sync_stats_map = {}
-      @fio_items.each do |item|
-        latest_sync = item.latest_sync_record
-        @fio_sync_stats_map[item.id] = latest_sync&.sync_stats || {}
       end
     end
 end

@@ -167,23 +167,20 @@ module LedgerTestingHelper
   end
 
   def create_linked_loan_payment(account, amount, date)
-    Transfer::Creator.new(
-      family: account.family,
-      source_account_id: create_checking_account(account).id,
-      destination_account_id: account.id,
-      date: date,
-      amount: amount
-    ).create
+    create_ledger_transfer(from: create_checking_account(account), to: account, amount: amount, date: date)
   end
 
   def create_linked_loan_drawdown(account, amount, date)
-    Transfer::Creator.new(
-      family: account.family,
-      source_account_id: account.id,
-      destination_account_id: create_checking_account(account).id,
-      date: date,
-      amount: amount
-    ).create
+    create_ledger_transfer(from: account, to: create_checking_account(account), amount: amount, date: date)
+  end
+
+  # A confirmed transfer whose legs carry the kinds the app gives them.
+  def create_ledger_transfer(from:, to:, amount:, date:)
+    outflow = from.entries.create!(name: "Transfer to #{to.name}", date: date, amount: amount, currency: from.currency,
+                                   entryable: Transaction.new(kind: Transfer.kind_for_account(to, from_account: from)))
+    inflow = to.entries.create!(name: "Transfer from #{from.name}", date: date, amount: -amount, currency: to.currency,
+                                entryable: Transaction.new(kind: "funds_movement"))
+    Transfer.create!(outflow_transaction: outflow.entryable, inflow_transaction: inflow.entryable, status: "confirmed")
   end
 
   def enable_preview_features_for_family!(family)

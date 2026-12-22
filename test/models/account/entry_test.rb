@@ -115,12 +115,12 @@ class EntryTest < ActiveSupport::TestCase
     control_account = family.accounts.create! name: "Control", balance: 0, currency: "USD", accountable: Depository.new
 
     pending_entry = create_transaction(account: account, amount: 42, name: "Coffee")
-    pending_entry.entryable.update!(extra: { "simplefin" => { "pending" => true } })
-    create_transaction(account: account, amount: 42, name: "Coffee").entryable.update!(extra: { "simplefin" => { "pending" => "no" } })
+    pending_entry.entryable.update!(extra: { "enable_banking" => { "pending" => true } })
+    create_transaction(account: account, amount: 42, name: "Coffee").entryable.update!(extra: { "enable_banking" => { "pending" => "no" } })
 
     control_pending = create_transaction(account: control_account, amount: 42, name: "Coffee")
-    control_pending.entryable.update!(extra: { "simplefin" => { "pending" => true } })
-    create_transaction(account: control_account, amount: 42, name: "Coffee").entryable.update!(extra: { "simplefin" => { "pending" => false } })
+    control_pending.entryable.update!(extra: { "enable_banking" => { "pending" => true } })
+    create_transaction(account: control_account, amount: 42, name: "Coffee").entryable.update!(extra: { "enable_banking" => { "pending" => false } })
 
     assert_equal 0, Entry.reconcile_pending_duplicates(account: account)[:reconciled]
     assert_not pending_entry.reload.excluded?

@@ -16,26 +16,14 @@ class TransactionTest < ActiveSupport::TestCase
     assert_equal [ hotel, laptop, lunch ].map(&:id).sort, Transaction.with_any_tag([ travel.id, work.id ]).pluck(:id).sort
   end
 
-  test "pending? is true when extra.simplefin.pending is truthy" do
-    transaction = Transaction.new(extra: { "simplefin" => { "pending" => true } })
-
-    assert transaction.pending?
-  end
-
-  test "pending? is true when extra.plaid.pending is truthy" do
-    transaction = Transaction.new(extra: { "plaid" => { "pending" => "true" } })
-
-    assert transaction.pending?
-  end
-
-  test "pending? is true when extra.lunchflow.pending is truthy" do
-    transaction = Transaction.new(extra: { "lunchflow" => { "pending" => true } })
+  test "pending? is true for a pending flag stored as a string" do
+    transaction = Transaction.new(extra: { "enable_banking" => { "pending" => "true" } })
 
     assert transaction.pending?
   end
 
   test "pending? is false when no provider pending metadata is present" do
-    transaction = Transaction.new(extra: { "plaid" => { "pending" => false } })
+    transaction = Transaction.new(extra: { "enable_banking" => { "pending" => false } })
 
     assert_not transaction.pending?
   end
@@ -60,7 +48,7 @@ class TransactionTest < ActiveSupport::TestCase
 
     [ true, false, nil, "true", "false", "no", "False", "Off", " false", "", "0", "1", "t", "f", 1, 0, 0.0 ].each do |flag|
       transaction = create_transaction(account: account, amount: 10).entryable
-      transaction.update!(extra: { "plaid" => { "pending" => flag } })
+      transaction.update!(extra: { "enable_banking" => { "pending" => flag } })
 
       sql_pending_answers(transaction).each do |form, answer|
         assert_equal transaction.pending?, answer, "#{form} disagrees with pending? on #{flag.inspect}"
@@ -74,7 +62,7 @@ class TransactionTest < ActiveSupport::TestCase
   test "no SQL pending predicate raises on a flag PostgreSQL cannot cast" do
     account = families(:empty).accounts.create! name: "Pending parity", balance: 0, currency: "USD", accountable: Depository.new
     transaction = create_transaction(account: account, amount: 10).entryable
-    transaction.update!(extra: { "simplefin" => { "pending" => "maybe" } })
+    transaction.update!(extra: { "enable_banking" => { "pending" => "maybe" } })
 
     assert transaction.pending?
     sql_pending_answers(transaction).each do |form, answer|
@@ -106,7 +94,7 @@ class TransactionTest < ActiveSupport::TestCase
     akahu_false = create_transaction(account: account, amount: 11).entryable
     akahu_false.update!(extra: { "akahu" => { "pending" => "off" } })
     other_provider = create_transaction(account: account, amount: 12).entryable
-    other_provider.update!(extra: { "simplefin" => { "pending" => true } })
+    other_provider.update!(extra: { "enable_banking" => { "pending" => true } })
 
     matches = Transaction.where(Transaction.pending_sql("transactions", providers: [ :akahu ]))
 
@@ -124,7 +112,7 @@ class TransactionTest < ActiveSupport::TestCase
 
     [ true, false, nil, "true", "false", "no", "False", "Off", " false", "", "0", "1", "t", "f", "maybe", 1, 0 ].each do |flag|
       transaction = create_transaction(account: account, amount: 10).entryable
-      transaction.update!(extra: { "up" => { "pending" => flag }, "plaid" => { "pending" => true } })
+      transaction.update!(extra: { "up" => { "pending" => flag }, "enable_banking" => { "pending" => true } })
       expected = Transaction.new(extra: { "up" => { "pending" => flag } }).pending?
 
       assert_equal expected, Transaction.where(Transaction.pending_sql(providers: %w[up])).exists?(transaction.id),
@@ -155,7 +143,7 @@ class TransactionTest < ActiveSupport::TestCase
 
     [ "bad", [ "pending" ], 1 ].each do |malformed|
       transaction = create_transaction(account: account, amount: 10).entryable
-      transaction.update!(extra: { "simplefin" => malformed, "plaid" => { "pending" => true } })
+      transaction.update!(extra: { "simplefin" => malformed, "enable_banking" => { "pending" => true } })
 
       assert transaction.pending?, "pending? should see plaid's flag past simplefin => #{malformed.inspect}"
       sql_pending_answers(transaction).each do |form, answer|
@@ -167,11 +155,11 @@ class TransactionTest < ActiveSupport::TestCase
   test "pending_duplicate_candidates offers only transactions pending? calls posted" do
     account = families(:empty).accounts.create! name: "Merge", balance: 0, currency: "USD", accountable: Depository.new
     pending_entry = create_transaction(account: account, amount: 10)
-    pending_entry.entryable.update!(extra: { "plaid" => { "pending" => true } })
+    pending_entry.entryable.update!(extra: { "enable_banking" => { "pending" => true } })
 
     posted = create_transaction(account: account, amount: 10)
-    create_transaction(account: account, amount: 10).entryable.update!(extra: { "plaid" => { "pending" => "no" } })
-    create_transaction(account: account, amount: 10).entryable.update!(extra: { "plaid" => { "pending" => "maybe" } })
+    create_transaction(account: account, amount: 10).entryable.update!(extra: { "enable_banking" => { "pending" => "no" } })
+    create_transaction(account: account, amount: 10).entryable.update!(extra: { "enable_banking" => { "pending" => "maybe" } })
 
     assert_equal [ posted.id ], pending_entry.entryable.pending_duplicate_candidates.map(&:id)
   end

@@ -52,9 +52,6 @@
   <p class="text-xs text-secondary mt-1">
     <%= t(".model_required_help") %>
     <%= t(".model_function_calling_help") %>
-    <% if Current.user&.super_admin? %>
-      <%= link_to t(".model_function_calling_link"), admin_system_health_path(tab: "ai"), class: "underline" %>
-    <% end %>
   </p>
 
   <%= form.select :openai_json_mode,
@@ -79,7 +76,7 @@
     <%= form.number_field :llm_context_window,
                           label: t(".context_window_label"),
                           placeholder: "2048",
-                          value: ENV["LLM_CONTEXT_WINDOW"].present? ? Assistant::TokenBudget.context_window : Setting.llm_context_window,
+                          value: ENV["LLM_CONTEXT_WINDOW"].present? ? Ai::LegacyEnvConfig.context_window : Setting.llm_context_window,
                           min: 256,
                           disabled: ENV["LLM_CONTEXT_WINDOW"].present?,
                           data: { "auto-submit-form-target": "auto" } %>
@@ -88,7 +85,7 @@
     <%= form.number_field :llm_max_response_tokens,
                           label: t(".max_response_tokens_label"),
                           placeholder: "512",
-                          value: ENV["LLM_MAX_RESPONSE_TOKENS"].present? ? Provider::Openai.explicit_max_response_tokens : Setting.llm_max_response_tokens,
+                          value: ENV["LLM_MAX_RESPONSE_TOKENS"].presence || Setting.llm_max_response_tokens,
                           min: 64,
                           disabled: ENV["LLM_MAX_RESPONSE_TOKENS"].present?,
                           data: { "auto-submit-form-target": "auto" } %>
@@ -107,26 +104,6 @@
                           disabled: ENV["OPENAI_REQUEST_TIMEOUT"].present?,
                           data: { "auto-submit-form-target": "auto" } %>
     <p class="text-xs text-secondary mt-1 mb-3"><%= t(".openai_request_timeout_help") %></p>
-
-    <%= form.number_field :ai_response_timeout,
-                          label: t(".ai_response_timeout_label"),
-                          placeholder: Chat::DEFAULT_RESPONSE_TIMEOUT.to_i.to_s,
-                          value: ENV["AI_RESPONSE_TIMEOUT"].present? ? Chat.response_timeout.to_i : Setting.ai_response_timeout,
-                          min: Chat::MIN_RESPONSE_TIMEOUT.to_i,
-                          disabled: ENV["AI_RESPONSE_TIMEOUT"].present?,
-                          data: { "auto-submit-form-target": "auto" } %>
-    <p class="text-xs text-secondary mt-1 mb-3"><%= t(".ai_response_timeout_help") %></p>
-
-    <%# Probe.timeout ignores a non-positive env value, so only a positive one locks the field. %>
-    <% probe_timeout_from_env = ENV["AI_HEALTH_PROBE_TIMEOUT"].to_s.strip.to_i.positive? %>
-    <%= form.number_field :ai_health_probe_timeout,
-                          label: t(".ai_health_probe_timeout_label"),
-                          placeholder: AiHealth::Probe::DEFAULT_TIMEOUT.to_s,
-                          value: probe_timeout_from_env ? AiHealth::Probe.timeout : Setting.ai_health_probe_timeout,
-                          min: 1,
-                          disabled: probe_timeout_from_env,
-                          data: { "auto-submit-form-target": "auto" } %>
-    <p class="text-xs text-secondary mt-1"><%= t(".ai_health_probe_timeout_help") %></p>
   </div>
   <% end %>
 </div>
