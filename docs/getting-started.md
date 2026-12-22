@@ -51,35 +51,3 @@ docker compose run --rm backup create
 git pull
 docker compose up -d --build
 ```
-
-## Moving from Sure
-
-You can bring your accounts, transactions, categories and tags along. Update Sure to its latest version first, and leave it as it is afterwards: you work on a copy, so it stays your way back.
-
-1. In your Sure folder, stop the app and copy the database:
-
-   ```bash
-   docker compose stop web worker
-   docker compose exec -T db sh -c 'pg_dump -Fc -U "$POSTGRES_USER" "$POSTGRES_DB"' > sure.dump
-   ```
-
-2. Follow step 1 above in a new folder, but don't start the app yet. In `.env`, use the **same** `SECRET_KEY_BASE` as Sure, and the same `ACTIVE_RECORD_ENCRYPTION_*` values if you had set any.
-
-3. Copy `sure.dump` to that folder, load it, and see what would change:
-
-   ```bash
-   docker compose build
-   docker compose up -d --wait db redis
-   docker compose exec -T db sh -c 'pg_restore --no-owner -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < sure.dump
-   docker compose run --rm web bin/rails db:migrate
-   docker compose run --rm web bin/rails sure:convert
-   ```
-
-4. Convert, and start the app:
-
-   ```bash
-   docker compose run --rm web bin/rails "sure:convert[1]"
-   docker compose up -d
-   ```
-
-Investment, crypto, property and other accounts become plain accounts that keep their balance and its month-end history. Trades, budgets, rules, goals and the connections to other banks are removed from the copy. An Enable Banking connection keeps working if the app has the same address; otherwise add the new callback URL and reconnect. To connect an account that used another bank connection, open it and choose to link it. Attached files are not copied.
