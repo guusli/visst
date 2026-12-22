@@ -27,6 +27,8 @@ only when that environment work has been explicitly requested. In particular,
 | Safe Ruby autocorrection | `bin/rubocop -a` (`-A` also enables unsafe corrections) |
 | JavaScript/TypeScript lint / fix | `npm run lint` / `npm run lint:fix` |
 | Biome formatting check / fix | `npm run format:check` / `npm run format` |
+| New frontend, live (needs Rails on port 3000) | `cd frontend && npm ci && npm run dev`, then open `localhost:5173/next/` |
+| New frontend, build (system tests need it) | `cd frontend && npm ci && npm run build` |
 | Security analysis | `bin/brakeman --no-pager` |
 | Ruby dependency audit | `bundle exec bundler-audit check --update` |
 

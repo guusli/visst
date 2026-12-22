@@ -1,0 +1,23 @@
+@import "tailwindcss";
+@import "../../app/assets/tailwind/sure-design-system.css";
+@import "../../app/assets/tailwind/privacy-mode.css";
+
+/* Colors the API sends or inline styles use, which Tailwind would leave out. */
+@source inline("text-success text-destructive text-gray-500");
+
+@font-face {
+  font-family: "Geist";
+  src: url("../../app/assets/fonts/geist/Geist[wght].woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+@layer base {
+  body {
+    @apply bg-surface text-primary font-sans antialiased;
+  }
+}
+
+@utility control {
+  @apply h-9 rounded-lg border border-secondary bg-container px-3 text-sm text-primary outline-2 outline-transparent focus-visible:outline-(--color-focus-ring);
+}

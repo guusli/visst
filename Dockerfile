@@ -56,6 +56,22 @@ RUN bundle exec bootsnap precompile -j 0 app/ lib/
 # Precompiling assets for production without requiring secret RAILS_MASTER_KEY
 RUN SECRET_KEY_BASE_DUMMY=1 ./bin/rails assets:precompile
 
+# Build the new frontend. It shares styles, fonts and chart helpers with the
+# Rails pages and takes its types from the API contract.
+FROM node:24-slim AS frontend
+
+WORKDIR /rails/frontend
+
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci
+
+COPY frontend ./
+COPY docs/api ../docs/api
+COPY app/assets/tailwind ../app/assets/tailwind
+COPY app/assets/fonts ../app/assets/fonts
+COPY app/javascript/utils ../app/javascript/utils
+RUN npm run build
+
 # Final stage for app image
 FROM base
 
@@ -67,6 +83,7 @@ USER 1000:1000
 # Copy built artifacts: gems, application
 COPY --chown=rails:rails --from=build "${BUNDLE_PATH}" "${BUNDLE_PATH}"
 COPY --chown=rails:rails --from=build /rails /rails
+COPY --chown=rails:rails --from=frontend /rails/public/next /rails/public/next
 
 # Entrypoint prepares the database.
 ENTRYPOINT ["/rails/bin/docker-entrypoint"]

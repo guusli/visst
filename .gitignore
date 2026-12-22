@@ -37,6 +37,10 @@
 
 /public/assets
 
+# Built from frontend/
+/public/next
+/frontend/src/api-schema.d.ts
+
 # Ignore master key for decrypting credentials and more.
 /config/master.key
 

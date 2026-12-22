@@ -108,6 +108,12 @@ jobs:
       - name: Lint/Format js code
         run: npm run lint
 
+      - name: Build the new frontend
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+
   # The unit tests already use every CPU of a runner, so they are split by
   # file across two runners.
   test_unit_shard:
@@ -304,6 +310,17 @@ jobs:
           bin/rails db:create
           bin/rails db:schema:load
           bin/rails db:seed
+
+      - name: Setup Node.js environment
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: "24"
+
+      - name: Build the new frontend
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
 
       - name: System tests
         env:

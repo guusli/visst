@@ -36,6 +36,8 @@
 /app/assets/builds/*
 !/app/assets/builds/.keep
 /public/assets
+/public/next
+/frontend/node_modules/
 
 # Ignore CI service files.
 /.github

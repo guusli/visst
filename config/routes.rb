@@ -121,6 +121,10 @@ Rails.application.routes.draw do
   resources :accountable_sparklines, only: :show, param: :accountable_type
   resources :currencies, only: %i[show]
 
+  # The new frontend. Its files are under public/next, its pages are in frontend/src/main.tsx.
+  get "next", to: "frontend#show"
+  get "next/transactions", to: "frontend#show"
+
   # JSON API, described in docs/api/openapi.yml
   namespace :api do
     namespace :v1 do

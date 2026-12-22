@@ -44,6 +44,10 @@ When the bank ends the connection, usually after 90 to 180 days, the app shows a
 
 New transactions get a category after every bank sync. A category you pick yourself is never overwritten.
 
+## Try the new frontend
+
+The same containers serve it at `https://<your address>/next`. So far it has the dashboard and the transaction list. The rest is still in the full app.
+
 ## Update and back up
 
 ```bash

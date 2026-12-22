@@ -238,13 +238,14 @@ components:
     Me:
       type: object
       additionalProperties: false
-      required: [id, name, email, role, default_period, family, csrf_token]
+      required: [id, name, email, role, default_period, theme, family, csrf_token]
       properties:
         id: { type: string, format: uuid }
         name: { type: string }
         email: { type: string }
         role: { type: string, enum: [guest, member, admin, super_admin] }
         default_period: { $ref: "#/components/schemas/PeriodKey" }
+        theme: { type: string, enum: [light, dark, system] }
         family:
           type: object
           additionalProperties: false
