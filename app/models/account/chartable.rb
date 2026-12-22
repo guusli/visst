@@ -7,12 +7,14 @@ module Account::Chartable
   end
 
   # Returns the chart Series for this account over the given period.
-  # Supported views: :balance, :cash_balance, :holdings_balance, :gains.
-  def balance_series(period: Period.last_30_days, view: :balance, interval: nil)
-    raise ArgumentError, "Invalid view type" unless [ :balance, :cash_balance, :holdings_balance, :gains ].include?(view.to_sym)
-    builder = chart_series_builder(period: period, interval: interval)
-
-    normalize_linked_investment_series(builder.send("#{view}_series"), view: view)
+  def balance_series(period: Period.last_30_days, interval: nil)
+    Balance::ChartSeriesBuilder.new(
+      account_ids: [ id ],
+      currency: currency,
+      period: period,
+      favorable_direction: favorable_direction,
+      interval: interval
+    ).balance_series
   end
 
   def sparkline_series
@@ -22,8 +24,6 @@ module Account::Chartable
   end
 
   # Built from this account's own data, so a sync of another account keeps it cached.
-  # Investment series are normalized from holdings and entries that can change outside
-  # this account's syncs, so those keep the family-wide sync timestamp.
   def sparkline_cache_key
     @sparkline_cache_key ||= sparkline_cache_key_from(
       balances_version: self.class.rows_version(balances.pick(*self.class.rows_version_columns(Balance))),
@@ -35,8 +35,7 @@ module Account::Chartable
   def sparkline_cache_key_from(balances_version:, providers_version:, last_synced_at:)
     [
       "account_sparkline", SPARKLINE_CACHE_VERSION, id, updated_at.to_f, last_synced_at&.to_f,
-      balances_version, providers_version, Date.current,
-      (family.latest_sync_completed_at&.to_f if balance_type == :investment)
+      balances_version, providers_version, Date.current
     ].join("_")
   end
 
@@ -77,25 +76,4 @@ module Account::Chartable
       count_and_max_updated_at.map { |v| v&.to_f }.join("-")
     end
   end
-
-  private
-    # One builder per period and interval, so the views of one chart share its
-    # memoized balance query.
-    def chart_series_builder(period:, interval:)
-      @balance_series ||= {}
-
-      memo_key = [ period.start_date, period.end_date, interval ].compact.join("_")
-
-      @balance_series[memo_key] ||= Balance::ChartSeriesBuilder.new(
-        account_ids: [ id ],
-        currency: self.currency,
-        period: period,
-        favorable_direction: favorable_direction,
-        interval: interval
-      )
-    end
-
-    def normalize_linked_investment_series(series, view: :balance)
-      Balance::LinkedInvestmentSeriesNormalizer.new(account: self, series: series, view: view).normalize
-    end
 end

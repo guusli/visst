@@ -6,8 +6,6 @@ class TransactionsController < ApplicationController
   before_action :set_entry_for_tags, only: :update_tags
   before_action :store_params!, only: :index
 
-  helper_method :offer_create_rule?
-
   def index
     @q = search_params
     @accessible_account_ids = Current.user.accessible_accounts.pluck(:id)
@@ -47,36 +45,8 @@ class TransactionsController < ApplicationController
     end
 
     @pagy, @transactions = pagy(base_scope, limit: safe_per_page(effective_per_page))
-    Transaction::ActivitySecurityPreloader.new(@transactions).preload
 
-    @compact_view = Current.user.preview_features_enabled? && Current.user.transactions_compact?
-    @group_by_date = Current.user.transactions_group_by_date?
-
-    # Note: the global transactions page never shows a per-row balance column
-    # (compact partials only render it when view_ctx == "account"), so unlike
-    # AccountsController#show we intentionally don't compute running balances
-    # here — it would be an extra Balance query whose result is never displayed.
     @transfer_hint_transaction_ids = Current.family.transaction_ids_with_transfer_candidates(@transactions, user: Current.user)
-
-    # Preload split parent data
-    entry_ids = @transactions.map { |t| t.entry.id }
-
-    # Load split parent entries for grouped display (only when grouping is enabled)
-    @split_parents = if Current.user.show_split_grouped?
-      split_parent_ids = @transactions.filter_map { |t| t.entry.parent_entry_id }.uniq
-      if split_parent_ids.any?
-        Entry.where(id: split_parent_ids)
-             .includes(:account, entryable: [ :category, { merchant: { logo_attachment: :blob } } ])
-             .index_by(&:id)
-      else
-        {}
-      end
-    else
-      {}
-    end
-
-    # Preload which entries on this page are split parents (have children) to avoid N+1
-    @split_parent_entry_ids = Entry.split_parent_ids_among(entry_ids)
 
     # Counts what the categorize wizard can act on, so read-only shares don't
     # keep the "Categorize" menu item visible.
@@ -103,27 +73,15 @@ class TransactionsController < ApplicationController
   end
 
   def update
-    rule_input = @entry.rule_input_snapshot
-
     if @entry.update(permitted_entry_params)
       sync_needed = @entry.saved_changes_affect_balances?
       transaction = @entry.transaction
       transaction.record_category_usage!
 
-      if needs_rule_notification?(transaction)
-        flash[:cta] = {
-          type: "category_rule",
-          category_id: transaction.category_id,
-          category_name: transaction.category.name,
-          merchant_name: @entry.name
-        }
-      end
-
       @entry.lock_saved_attributes!
       @entry.mark_user_modified!
       @entry.transaction.lock_attr!(:tag_ids) if @entry.transaction.tags.any?
       @entry.sync_account_later if sync_needed
-      @entry.apply_immediate_rules_later(changed_from: rule_input)
 
       notes_changed = @entry.saved_change_to_notes?
 
@@ -133,36 +91,11 @@ class TransactionsController < ApplicationController
       respond_to do |format|
         format.html { redirect_back_or_to account_path(@entry.account), notice: t(".updated") }
         format.turbo_stream do
-          in_split_group = helpers.in_split_group?(@entry, params[:grouped])
           # The row draws the "Transfer?" hint, and its cache key records
           # whether it applies, so the hint is worked out as the list does.
           @transfer_hint_transaction_ids = Current.family.transaction_ids_with_transfer_candidates([ @entry.transaction ], user: Current.user)
 
-          # Compact-aware row replace: keep flat/grouped compact avatar-free (only CATEGORY pill recolors)
-          is_compact = Current.user.preview_features_enabled? && Current.user.transactions_compact?
-          is_flat_compact = is_compact && !Current.user.transactions_group_by_date?
-          @accessible_account_ids ||= Current.user.accessible_accounts.pluck(:id) if is_compact
-          assign_compact_row_context
-          view_ctx, is_filtered = @view_ctx, @is_filtered
-          running_balance = nil
-          hide_balance = true
-          if is_flat_compact
-            running_balance = Account::RunningBalanceCalculator.new([ @entry ]).running_balances[@entry.id]
-            hide_balance = view_ctx != "account" || is_filtered ? true : false
-          end
-          entry_row_stream = if is_compact
-            turbo_stream.replace(
-              dom_id(@entry),
-              partial: "transactions/compact_transaction",
-              locals: { entry: @entry, view_ctx: view_ctx || "global", is_filtered: is_filtered, in_split_group: in_split_group, running_balance: running_balance, hide_balance: hide_balance, flat: is_flat_compact }
-            )
-          else
-            turbo_stream.replace(
-              dom_id(@entry),
-              partial: "entries/entry",
-              locals: { entry: @entry, in_split_group: in_split_group }
-            )
-          end
+          assign_row_context
 
           render turbo_stream: [
             turbo_stream.replace(
@@ -180,23 +113,22 @@ class TransactionsController < ApplicationController
               partial: "transactions/notes",
               locals: { entry: @entry, can_annotate: can_annotate_entry? }
             ) if params[:entry]&.key?(:notes) && notes_changed),
-            (turbo_stream.replace(
-              dom_id(@entry, :create_rule),
-              partial: "transactions/create_rule",
-              locals: { entry: @entry }
-            ) if offer_create_rule?),
             turbo_stream.replace(
               dom_id(@entry, :category_provenance),
               partial: "transactions/category_provenance",
               locals: { entry: @entry }
             ),
-            entry_row_stream,
+            turbo_stream.replace(
+              dom_id(@entry),
+              partial: "entries/entry",
+              locals: { entry: @entry, view_ctx: @view_ctx, is_filtered: @is_filtered }
+            ),
             *flash_notification_stream_items
           ].compact
         end
       end
     else
-      assign_compact_row_context
+      assign_row_context
       render :show, status: :unprocessable_entity
     end
   end
@@ -204,11 +136,9 @@ class TransactionsController < ApplicationController
   def update_tags
     return unless require_account_permission!(@entry.account, :annotate, redirect_path: transaction_path(@entry))
 
-    rule_input = @entry.rule_input_snapshot
-
     # The transaction-row tag picker toggles one tag at a time; the drawer's
     # multiselect sends the full set, plus the set it last saved so only its
-    # own changes apply and tags a rule added meanwhile stay.
+    # own changes apply and tags added meanwhile stay.
     if params[:toggle_tag_id].present?
       @toggled_tag = Current.family.tags.find(params[:toggle_tag_id])
       @entry.transaction.toggle_tag!(@toggled_tag)
@@ -222,7 +152,6 @@ class TransactionsController < ApplicationController
     @entry.lock_saved_attributes!
     @entry.mark_user_modified!
     @entry.transaction.lock_attr!(:tag_ids)
-    @entry.apply_immediate_rules_later(changed_from: rule_input)
 
     respond_to do |format|
       # JSON stays first so Accept: */* callers keep the original response.
@@ -347,11 +276,6 @@ class TransactionsController < ApplicationController
         "#{Current.family.entries_version}/#{Current.family.accounts_status_version}/#{Current.account_share_version}"
     end
 
-    # Guests cannot open the rule form, so they get no link to it.
-    def offer_create_rule?
-      can_edit_entry? && !@entry.split_child? && !Current.user.guest?
-    end
-
     def accessible_transactions
       Current.family.transactions
         .joins(entry: :account)
@@ -363,23 +287,10 @@ class TransactionsController < ApplicationController
       @entry = transaction.entry
     end
 
-    def needs_rule_notification?(transaction)
-      return false if Current.user.guest?
-      return false if Current.user.rule_prompts_disabled
-
-      if Current.user.rule_prompt_dismissed_at.present?
-        time_since_last_rule_prompt = Time.current - Current.user.rule_prompt_dismissed_at
-        return false if time_since_last_rule_prompt < 1.day
-      end
-
-      transaction.saved_change_to_category_id? && transaction.category_id.present? &&
-      transaction.eligible_for_category_rule?
-    end
-
     def entry_params
       entry_params = params.require(:entry).permit(
         :name, :date, :amount, :currency, :excluded, :notes, :nature, :entryable_type,
-        entryable_attributes: [ :id, :category_id, :merchant_id, :kind, :investment_activity_label, :exchange_rate, { tag_ids: [] } ]
+        entryable_attributes: [ :id, :category_id, :merchant_id, :kind, :exchange_rate, { tag_ids: [] } ]
       )
 
       nature = entry_params.delete(:nature)
@@ -419,14 +330,6 @@ class TransactionsController < ApplicationController
         ep
       else
         {} # read_only — no edits allowed
-      end
-
-      # A split part's amount, currency and kind belong to the split; the editor
-      # disables them, and a change would make the parts stop adding up to the
-      # parent or turn a transfer leg back into a plain transaction.
-      if @entry.split_child?
-        permitted = permitted.except(:amount, :currency)
-        permitted[:entryable_attributes] = permitted[:entryable_attributes].except(:kind) if permitted[:entryable_attributes]
       end
 
       # A matched transfer's category lives on its outflow leg; a category

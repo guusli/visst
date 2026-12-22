@@ -172,35 +172,6 @@ class SidebarAnimationRowsTest < ApplicationSystemTestCase
     page.execute_script("localStorage.clear()") rescue nil
   end
 
-  # A split transaction's parent row (created here: no fixture has one).
-  test "split parent rows skip layout only while a sidebar animates" do
-    entry = create_transaction(amount: 100, name: "Split for the sidebar test", account: accounts(:depository))
-    entry.split!([ { name: "Part one", amount: 60, category_id: nil }, { name: "Part two", amount: 40, category_id: nil } ])
-    page.driver.browser.manage.window.resize_to(1400, 1000)
-    visit account_path(accounts(:depository))
-    row = "#main .split-group > div:first-child"
-    assert_selector row, minimum: 1
-    page.execute_script(%(if (!document.querySelector("[name='csrf-token']")) { const m = document.createElement("meta"); m.name = "csrf-token"; m.content = "test"; document.head.append(m) }))
-
-    page.execute_script(<<~JS)
-      window.__frames = [];
-      const sample = () => {
-        window.__frames.push([document.documentElement.hasAttribute("data-layout-animating"), getComputedStyle(document.querySelector(#{row.to_json})).contentVisibility]);
-        if (window.__frames.length < 90) requestAnimationFrame(sample);
-      };
-      requestAnimationFrame(sample);
-    JS
-    find("[data-action='app-layout#toggleLeftSidebar']").click
-    sleep 1.5
-
-    marked = page.evaluate_script("window.__frames").select(&:first)
-    assert marked.any?, "the page was never marked while the sidebar animated"
-    assert marked.all? { |_, visibility| visibility == "auto" }, "split parent rows did not skip layout while the page was marked: #{marked.uniq.inspect}"
-    assert_equal [ "visible", "auto 72px" ], page.evaluate_script(%((() => { const s = getComputedStyle(document.querySelector(#{row.to_json})); return [s.contentVisibility, s.containIntrinsicSize] })()))
-  ensure
-    page.execute_script("localStorage.clear()") rescue nil
-  end
-
   # A drag started while a toggle is still animating turns the sidebar's
   # transition off, cancelling it with nothing replacing it: the toggle's
   # mark must come off with it, not linger until its fallback.
@@ -232,33 +203,6 @@ class SidebarAnimationRowsTest < ApplicationSystemTestCase
 
     assert marks["cancelled"], "the drag did not cancel the toggle's transition: #{marks.inspect}"
     assert_not marks["afterDrag"], "the toggle's mark stayed on after the drag cancelled its transition"
-  ensure
-    page.execute_script("localStorage.clear()") rescue nil
-  end
-
-  # Trades are investment accounts' activity rows.
-  test "trade rows skip layout only while a sidebar animates" do
-    page.driver.browser.manage.window.resize_to(1400, 1000)
-    visit account_path(accounts(:investment))
-    row = "#main turbo-frame[id^='trade_'] > div"
-    assert_selector row, minimum: 1
-    page.execute_script(%(if (!document.querySelector("[name='csrf-token']")) { const m = document.createElement("meta"); m.name = "csrf-token"; m.content = "test"; document.head.append(m) }))
-
-    page.execute_script(<<~JS)
-      window.__frames = [];
-      const sample = () => {
-        window.__frames.push([document.documentElement.hasAttribute("data-layout-animating"), getComputedStyle(document.querySelector(#{row.to_json})).contentVisibility]);
-        if (window.__frames.length < 90) requestAnimationFrame(sample);
-      };
-      requestAnimationFrame(sample);
-    JS
-    find("[data-action='app-layout#toggleLeftSidebar']").click
-    sleep 1.5
-
-    marked = page.evaluate_script("window.__frames").select(&:first)
-    assert marked.any?, "the page was never marked while the sidebar animated"
-    assert marked.all? { |_, visibility| visibility == "auto" }, "trade rows did not skip layout while the page was marked: #{marked.uniq.inspect}"
-    assert_equal [ "visible", "auto 72px" ], page.evaluate_script(%((() => { const s = getComputedStyle(document.querySelector(#{row.to_json})); return [s.contentVisibility, s.containIntrinsicSize] })()))
   ensure
     page.execute_script("localStorage.clear()") rescue nil
   end
@@ -499,49 +443,6 @@ class SidebarAnimationRowsTest < ApplicationSystemTestCase
     assert styles["marked"], "the drag did not mark the page"
     assert_equal "visible", styles["open"], "the row with an open tag picker was contained (clipping the picker) during the drag"
     assert_equal "auto", styles["other"], "the other rows stopped skipping layout during the drag"
-  ensure
-    page.execute_script("localStorage.clear()") rescue nil
-  end
-
-  # The investment activity-label quick-edit opens its own dropdown (not a
-  # DS menu), which also stays open until a click outside it: its badge says
-  # so (aria-expanded), and its row is not contained either.
-  test "a trade row with an open activity-label dropdown is not contained while a sidebar is dragged" do
-    page.driver.browser.manage.window.resize_to(1400, 1000)
-    visit account_path(accounts(:investment))
-    row = "#main turbo-frame[id^='trade_'] > div"
-    badge = "button[data-activity-label-quick-edit-target='badge']"
-    assert_selector "#{row} #{badge}", minimum: 1
-    page.execute_script(%(document.querySelector(#{row.to_json}).scrollIntoView({ block: "center" })))
-    first(:css, "#{row} #{badge}").click
-    assert_selector "#{row} [data-activity-label-quick-edit-target='dropdown']:not(.hidden)"
-    assert_selector "#{row} #{badge}[aria-expanded='true']"
-
-    styles = page.evaluate_script(<<~JS)
-      (() => {
-        const handle = document.querySelector("[data-action~='pointerdown->sidebar-resize#startLeft']");
-        handle.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true, clientX: 300, pointerId: 1 }));
-        const rows = Array.from(document.querySelectorAll(#{row.to_json}));
-        const open = rows.find((r) => r.querySelector("[data-activity-label-quick-edit-target='dropdown']:not(.hidden)"));
-        const other = rows.find((r) => r !== open);
-        const result = {
-          marked: document.documentElement.hasAttribute("data-layout-animating"),
-          open: getComputedStyle(open).contentVisibility,
-          other: other && getComputedStyle(other).contentVisibility,
-        };
-        window.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, clientX: 300, pointerId: 1 }));
-        return result;
-      })()
-    JS
-
-    assert styles["marked"], "the drag did not mark the page"
-    assert_equal "visible", styles["open"], "the row with an open activity-label dropdown was contained (clipping it) during the drag"
-    assert_equal "auto", styles["other"], "the other rows stopped skipping layout during the drag" if styles["other"]
-
-    # Closing it (a click outside) says so too.
-    find("#main h1, #main h2", match: :first).click
-    assert_selector "#{row} #{badge}[aria-expanded='false']", minimum: 1
-    assert_no_selector "#{row} #{badge}[aria-expanded='true']"
   ensure
     page.execute_script("localStorage.clear()") rescue nil
   end

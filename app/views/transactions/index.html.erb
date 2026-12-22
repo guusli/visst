@@ -3,7 +3,7 @@
     <h1 class="text-xl"><%= t(".title") %></h1>
     <div class="flex items-center gap-5">
       <div class="flex items-center gap-2">
-        <% if @uncategorized_count > 0 && !ai_feature_needs_user_switch?(:categorize) %>
+        <% if @uncategorized_count > 0 && !ai_categorization_off? %>
           <%= render DS::Button.new(
                 text: t(".ai_categorize"),
                 title: t(".ai_categorize_hint", count: @uncategorized_count),
@@ -14,10 +14,6 @@
               ) %>
         <% end %>
         <%= render DS::Menu.new do |menu| %>
-          <% unless Current.user&.guest? %>
-            <% menu.with_item(variant: "link", text: t(".new_rule"), href: new_rule_path(resource_type: "transaction"), icon: "plus", data: { turbo_frame: :modal }) %>
-          <% end %>
-          <% menu.with_item(variant: "link", text: t(".edit_rules"), href: rules_path, icon: "git-branch", data: { turbo_frame: :_top }) %>
           <% menu.with_item(variant: "link", text: t(".edit_categories"), href: categories_path, icon: "shapes", data: { turbo_frame: :_top }) %>
           <% menu.with_item(variant: "link", text: t(".edit_tags"), href: tags_path, icon: "tags", data: { turbo_frame: :_top }) %>
           <% menu.with_item(variant: "link", text: t(".edit_merchants"), href: family_merchants_path, icon: "store", data: { turbo_frame: :_top }) %>
@@ -29,12 +25,21 @@
     </div>
   </header>
 
-  <%= render "shared/ai_turn_on", feature: :categorize %>
+  <% if @uncategorized_count > 0 && ai_categorization_off? %>
+    <%= render DS::Alert.new(title: t(".ai_turn_on.title"), variant: :info, live: false) do %>
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <p><%= t(".ai_turn_on.description") %></p>
+        <%= render DS::Button.new(
+              text: t(".ai_turn_on.action"),
+              size: :sm,
+              href: user_path(Current.user),
+              method: :patch,
+              params: { user: { ai_enabled: true, redirect_to: "back" } }
+            ) %>
+      </div>
+    <% end %>
+  <% end %>
   <%= render "shared/exchange_rate_notes", family: Current.family %>
   <%= render "summary", totals: @search.totals, transactions_count: @pagy.count %>
-  <% if @compact_view %>
-    <%= render "transactions/compact_list", transactions: @transactions, q: params[:q], pagy: @pagy %>
-  <% else %>
-    <%= render "transactions/list", transactions: @transactions, q: params[:q], pagy: @pagy %>
-  <% end %>
+  <%= render "transactions/list", transactions: @transactions, q: params[:q], pagy: @pagy %>
 </div>

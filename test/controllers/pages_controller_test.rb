@@ -29,52 +29,11 @@ class PagesControllerTest < ActionDispatch::IntegrationTest
     assert_equal [], @user.reload.net_cash_account_ids
   end
 
-  test "dashboard lists a top holding with no exchange rate without a value" do
-    ExchangeRate.stubs(:provider).returns(nil)
-    account = @family.accounts.create!(owner: @user, name: "Brokerage JPY", balance: 750_000, cash_balance: 0, currency: "JPY", accountable: Investment.new)
-    Holding.create!(account: account, security: Security.create!(ticker: "JPL", name: "Tokyo Listed"), date: Date.current, qty: 5, price: 150_000, amount: 750_000, currency: "JPY")
-
-    get root_path
-    assert_response :ok
-
-    row = css_select("tr").find { |tr| tr.text.include?("JPL") }
-    assert row, "the holding is listed"
-    weight_cell, value_cell = css_select(row, "td.text-right").first(2)
-    assert_equal I18n.t("shared.holding_value.unavailable"), weight_cell.text.squish
-    # The value cell also carries the return as a phone-only line.
-    value = value_cell.dup.tap { |td| td.css("p").each(&:remove) }.text.squish
-    assert_equal "#{I18n.t("shared.holding_value.unavailable")} #{I18n.t("shared.holding_value.no_exchange_rate")}", value
-  end
-
-  test "dashboard notes the positions a top holding's value leaves out" do
-    ExchangeRate.stubs(:provider).returns(nil)
-    account = @family.accounts.create!(owner: @user, name: "Brokerage JPY", balance: 750_000, cash_balance: 0, currency: "JPY", accountable: Investment.new)
-    Holding.create!(account: account, security: securities(:aapl), date: Date.current, qty: 5, price: 150_000, amount: 750_000, currency: "JPY")
-
-    get root_path
-
-    assert_select "tr [data-holding-value-note]", text: I18n.t("shared.holding_value.unvalued_positions", count: 1)
-  end
-
   test "dashboard renders the net worth chart as drag-selectable, opting it out of card drag-and-drop" do
     get root_path
 
     assert_response :ok
     assert_select "#netWorthChart[data-time-series-chart-selectable-value='true'][draggable='false']"
-  end
-
-  test "dashboard has no chat sidebar or toggle when the assistant type is mcp_only" do
-    get root_path
-    assert_select "#chat-container", count: 1
-    assert_select "[data-action='app-layout#toggleRightSidebar']", count: 1
-
-    @family.update!(assistant_type: "mcp_only")
-    get root_path
-
-    assert_response :ok
-    assert_select "#chat-container", count: 0
-    assert_select "[data-action='app-layout#toggleRightSidebar']", count: 0
-    assert_select "a[href='#{chats_path}']", count: 0
   end
 
   test "inactive user's existing session is revoked" do
@@ -94,15 +53,6 @@ class PagesControllerTest < ActionDispatch::IntegrationTest
 
     assert_response :ok
     assert_equal "compact", @user.reload.dashboard_section_height("net_worth_chart")
-  end
-
-  test "update_preferences saves the preview Sankey grouping and ignores unknown ones" do
-    patch "/dashboard/preferences", params: { preferences: { cashflow_sankey_group_by: "account" } }, as: :json
-    assert_response :success
-    assert_equal "account", @user.reload.cashflow_sankey_group_by
-
-    patch "/dashboard/preferences", params: { preferences: { cashflow_sankey_group_by: "merchant" } }, as: :json
-    assert_equal "account", @user.reload.cashflow_sankey_group_by
   end
 
   test "update_preferences persists dashboard section width" do
@@ -125,40 +75,6 @@ class PagesControllerTest < ActionDispatch::IntegrationTest
     end
   end
 
-  test "dashboard investment summary shows the top holdings region only when there are holdings" do
-    get root_path
-    assert_select "#investment-summary [role='region'][aria-label='Top holdings']", count: 1
-    assert_select "#investment-summary [aria-label='Top holdings'] tbody tr" do |rows|
-      rows.each { |row| assert_select row, "th[scope='row']", count: 1 }
-    end
-
-    Holding.where(account: accounts(:investment)).delete_all
-    get root_path
-
-    assert_response :ok
-    assert_select "#investment-summary"
-    assert_select "#investment-summary [aria-label='Top holdings']", count: 0
-  end
-
-  test "the phone-only weight and return lines are labelled, with a dash when there is no return" do
-    Holding.create!(
-      account: accounts(:investment), security: Security.create!(ticker: "NOCB", name: "No cost basis"),
-      date: Date.current, qty: 1, price: 100, amount: 100, currency: "USD"
-    )
-
-    get root_path
-
-    assert_select "#investment-summary [aria-label='Top holdings'] tbody tr" do |rows|
-      rows.each do |row|
-        assert_select row, "th span.sr-only", text: I18n.t("pages.dashboard.investment_summary.weight"), count: 1
-        assert_select row, "td p span.sr-only", text: I18n.t("pages.dashboard.investment_summary.return"), count: 1
-      end
-    end
-    no_trend = css_select("#investment-summary [aria-label='Top holdings'] tbody tr").find { |row| row.text.include?("NOCB") }
-    assert no_trend, "the holding without a cost basis is not among the top holdings"
-    assert_equal "-", no_trend.css("td p span:not(.sr-only)").text.strip
-  end
-
   test "dashboard leaves hidden sections out" do
     @user.update_dashboard_section_hidden("net_worth_chart", true)
 
@@ -179,29 +95,6 @@ class PagesControllerTest < ActionDispatch::IntegrationTest
     assert_select "section[data-section-key='balance_sheet'] form[action='#{dashboard_section_hidden_path("balance_sheet")}'] input[name='hidden'][value='true']"
     assert_select "form[action='#{dashboard_section_hidden_path("net_worth_chart")}'] input[name='hidden'][value='false']"
     assert_select "button", text: I18n.t("pages.dashboard.net_worth_chart.title")
-  end
-
-  test "customize mode does not offer back a hidden section with nothing to show" do
-    @user.update_dashboard_section_hidden("investment_summary", true)
-    InvestmentStatement.any_instance.stubs(:investment_accounts).returns(Account.none)
-
-    get root_path(customize: true)
-
-    assert_response :ok
-    assert_select "form[action='#{dashboard_section_hidden_path("investment_summary")}']", count: 0
-  end
-
-  test "customize mode offers back a hidden insights feed only while it has insights" do
-    @user.update!(preferences: (@user.preferences || {}).merge("preview_features_enabled" => true))
-    @user.update_dashboard_section_hidden("insights_feed", true)
-
-    get root_path(customize: true)
-    assert_select "form[action='#{dashboard_section_hidden_path("insights_feed")}']"
-
-    @family.insights.update_all(status: "dismissed")
-
-    get root_path(customize: true)
-    assert_select "form[action='#{dashboard_section_hidden_path("insights_feed")}']", count: 0
   end
 
   # A user who never reordered has only the default order saved, which leaves
@@ -390,21 +283,6 @@ class PagesControllerTest < ActionDispatch::IntegrationTest
     assert_response :ok
   end
 
-  test "intro page requires guest role" do
-    get intro_path
-
-    assert_redirected_to root_path
-    assert_equal "Intro is only available to guest users.", flash[:alert]
-  end
-
-  test "intro page is accessible for guest users" do
-    sign_in @intro_user
-
-    get intro_path
-
-    assert_response :ok
-  end
-
   test "dashboard renders sankey chart with subcategories" do
     # Create parent category with subcategory
     parent_category = @family.categories.create!(name: "Shopping", color: "#FF5733")
@@ -558,56 +436,6 @@ class PagesControllerTest < ActionDispatch::IntegrationTest
 
     assert_response :ok
     assert_select "#segment_#{category.id} [data-donut-chart-target='amount']", text: "Lei\u00A01,234.56"
-  end
-
-  test "dashboard sankey shows investment contributions as invested when they are not spending" do
-    @family.update!(investment_contributions_as_spending: false)
-    category = @family.categories.create!(name: "Shopping", color: "#FF5733")
-    income_category = @family.categories.create!(name: "Salary", color: "#33FF57")
-    create_transaction(account: @family.accounts.first, name: "Payday", amount: -1000, category: income_category)
-    create_transaction(account: @family.accounts.first, name: "Shopping trip", amount: 100, category: category)
-    create_transaction(account: @family.accounts.first, name: "To ISA", amount: 400, category: nil, kind: "investment_contribution")
-
-    get root_path
-    assert_response :ok
-
-    chart = css_select("[data-controller='sankey-chart']").first
-    nodes = JSON.parse(chart["data-sankey-chart-data-value"]).fetch("nodes").index_by { |node| node.fetch("id") }
-
-    assert_equal 400.0, nodes.fetch("invested_node").fetch("value")
-    assert_equal I18n.t("pages.dashboard.cashflow_preview.node_labels.invested"), nodes.fetch("invested_node").fetch("name")
-    assert nodes.keys.none? { |id| id.start_with?("expense_") && nodes[id].fetch("value") == 400.0 }
-  end
-
-  test "dashboard sankey balances a deficit when outflows exceed income" do
-    @family.update!(investment_contributions_as_spending: false)
-    category = @family.categories.create!(name: "Shopping", color: "#FF5733")
-    income_category = @family.categories.create!(name: "Salary", color: "#33FF57")
-    create_transaction(account: @family.accounts.first, name: "Payday", amount: -1000, category: income_category)
-    create_transaction(account: @family.accounts.first, name: "Shopping trip", amount: 700, category: category)
-    create_transaction(account: @family.accounts.first, name: "To ISA", amount: 500, category: nil, kind: "investment_contribution")
-
-    get root_path
-    assert_response :ok
-
-    data = JSON.parse(css_select("[data-controller='sankey-chart']").first["data-sankey-chart-data-value"])
-    nodes = data.fetch("nodes")
-    index = nodes.each_with_index.to_h { |node, i| [ node.fetch("id"), i ] }
-    links = data.fetch("links")
-    center = index.fetch("cash_flow_node")
-
-    assert_not index.key?("surplus_node")
-    deficit = nodes[index.fetch("deficit_node")]
-    assert_equal I18n.t("pages.dashboard.cashflow_preview.node_labels.deficit"), deficit.fetch("name")
-    inflow = links.select { |link| link.fetch("target") == center }.sum { |link| link.fetch("value") }
-    outflow = links.select { |link| link.fetch("source") == center }.sum { |link| link.fetch("value") }
-    assert_in_delta outflow, inflow, 0.01, "the Cash Flow node must balance"
-    assert links.any? { |link| link.fetch("source") == index.fetch("deficit_node") && link.fetch("target") == center },
-      "the deficit flows into Cash Flow"
-    assert_operator deficit.fetch("value"), :>=, 200.0, "at least the 200 by which this month's new outflows exceed the payday"
-    capacity = nodes[center].fetch("value")
-    assert_in_delta (500 / capacity * 100).round(1), nodes[index.fetch("invested_node")].fetch("percentage"), 0.05,
-      "invested is a share of the Cash Flow node, which outflows size when they exceed income"
   end
 
   test "dashboard sankey nodes carry a stable filter_value, including opposite-direction subcategories" do
@@ -801,69 +629,6 @@ class PagesControllerTest < ActionDispatch::IntegrationTest
     account_filter = "q%5Baccount_ids%5D%5B%5D="
     assert_equal 1, income_href.scan(account_filter).length
     assert_equal 1, expense_href.scan(account_filter).length
-  end
-
-  test "dashboard mounts the release highlight when the deployed release is unseen" do
-    @user.update!(preferences: {})
-
-    get root_path
-
-    assert_response :ok
-    assert_select "[data-controller='release-highlight'][data-release-highlight-tag-value=?]", Sure.version.to_release_tag
-  end
-
-  test "dashboard omits the release highlight once the deployed release was seen" do
-    @user.mark_release_seen!(Sure.version.to_release_tag)
-
-    get root_path
-
-    assert_response :ok
-    assert_select "[data-controller='release-highlight']", count: 0
-  end
-
-  test "changelog" do
-    VCR.use_cassette("git_repository_provider/fetch_latest_release_notes") do
-      get changelog_path
-      assert_response :ok
-      assert_select "[data-breadcrumbs]", text: /What's new/
-    end
-  end
-
-  test "changelog with nil release notes" do
-    # Mock the GitHub provider to return nil (simulating API failure or no releases)
-    github_provider = mock
-    github_provider.expects(:fetch_latest_release_notes).returns(nil)
-    Provider::Registry.stubs(:get_provider).with(:github).returns(github_provider)
-
-    get changelog_path
-    assert_response :ok
-    assert_select "h2", text: "Release notes unavailable"
-    assert_select "a[href='https://github.com/we-promise/sure/releases']"
-  end
-
-  test "changelog with incomplete release notes" do
-    # Mock the GitHub provider to return incomplete data (missing some fields)
-    github_provider = mock
-    incomplete_data = {
-      avatar: nil,
-      username: "maybe-finance",
-      name: "Test Release",
-      published_at: nil,
-      body: nil
-    }
-    github_provider.expects(:fetch_latest_release_notes).returns(incomplete_data)
-    Provider::Registry.stubs(:get_provider).with(:github).returns(github_provider)
-
-    get changelog_path
-    assert_response :ok
-    assert_select "h2", text: "Test Release"
-    # Should not crash even with nil values
-  end
-
-  test "feedback" do
-    get feedback_path
-    assert_response :ok
-    assert_select "[data-breadcrumbs]", text: /Feedback/
   end
 
   test "dashboard renders spending trend widget" do
@@ -1553,69 +1318,6 @@ class PagesControllerTest < ActionDispatch::IntegrationTest
     }
 
     assert_redirected_to root_path(spending_month: selected_month.iso8601, customize: true, hidden_section: "spending_trend")
-  end
-
-  test "dashboard hides the experimental Sankey comparison unless the user opts in" do
-    @user.update!(preferences: (@user.preferences || {}).merge("preview_features_enabled" => true))
-
-    get root_path
-
-    assert_response :ok
-    assert_select "section[data-section-key='cashflow_sankey']"
-    assert_select "#cashflow-preview", count: 0
-    assert_cashflow_preview_opt_in checked: false
-  end
-
-  test "dashboard renders the experimental Sankey comparison once the user opts in" do
-    @user.update!(preferences: (@user.preferences || {}).merge(
-      "preview_features_enabled" => true,
-      "cashflow_preview_enabled" => true
-    ))
-
-    get root_path
-
-    assert_response :ok
-    assert_select "#cashflow-preview"
-    assert_cashflow_preview_opt_in checked: true
-  end
-
-  test "dashboard hides the Sankey comparison opt-in without preview features" do
-    @user.update!(preferences: (@user.preferences || {}).merge(
-      "preview_features_enabled" => false,
-      "cashflow_preview_enabled" => true
-    ))
-
-    get root_path
-
-    assert_response :ok
-    assert_select "#cashflow-preview", count: 0
-    assert_select "input[name='preferences[cashflow_preview_enabled]']", count: 0
-  end
-
-  test "update_preferences persists the Sankey comparison opt-in" do
-    patch "/dashboard/preferences", params: { preferences: { cashflow_preview_enabled: true } }, as: :json
-    assert_response :ok
-    assert_equal true, @user.reload.cashflow_preview_enabled?
-
-    patch "/dashboard/preferences", params: { preferences: { cashflow_preview_enabled: false } }, as: :json
-    assert_response :ok
-    assert_equal false, @user.reload.cashflow_preview_enabled?
-  end
-
-  test "an html Sankey comparison toggle redirects back to the dashboard" do
-    patch "/dashboard/preferences",
-      params: { preferences: { cashflow_preview_enabled: "1" } },
-      headers: { "HTTP_REFERER" => root_url(period: "last_30_days") }
-
-    assert_redirected_to root_url(period: "last_30_days")
-    assert_equal true, @user.reload.cashflow_preview_enabled?
-
-    patch "/dashboard/preferences",
-      params: { preferences: { cashflow_preview_enabled: "0" } },
-      headers: { "HTTP_REFERER" => root_url(period: "last_30_days") }
-
-    assert_redirected_to root_url(period: "last_30_days")
-    assert_equal false, @user.reload.cashflow_preview_enabled?
   end
 
   private

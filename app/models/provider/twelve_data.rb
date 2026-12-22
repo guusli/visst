@@ -1,11 +1,10 @@
 class Provider::TwelveData < Provider
-  include ExchangeRateConcept, SecurityConcept, EnvTuning
+  include ExchangeRateConcept, EnvTuning
   extend SslConfigurable
 
   # Subclass so errors caught in this provider are raised as Provider::TwelveData::Error
   Error = Class.new(Provider::Error)
   InvalidExchangeRateError = Class.new(Error)
-  InvalidSecurityPriceError = Class.new(Error)
   RateLimitError = Class.new(Error)
 
   # Minimum delay between requests to avoid rate limiting (in seconds)
@@ -15,22 +14,6 @@ class Provider::TwelveData < Provider
   # they get a 60 s read limit rather than the client's 20 s.
   # A retry after a timeout is not counted against the per-minute credits.
   HISTORY_READ_TIMEOUT = 60
-
-  # Pattern to detect plan upgrade errors in API responses
-  PLAN_UPGRADE_PATTERN = /available starting with (\w+)/i
-
-  # Returns true if the error message indicates a plan upgrade is required
-  def self.plan_upgrade_required?(error_message)
-    return false if error_message.blank?
-    PLAN_UPGRADE_PATTERN.match?(error_message)
-  end
-
-  # Extracts the required plan name from an error message, or nil if not found
-  def self.extract_required_plan(error_message)
-    return nil if error_message.blank?
-    match = error_message.match(PLAN_UPGRADE_PATTERN)
-    match ? match[1] : nil
-  end
 
   def initialize(api_key)
     @api_key = api_key
@@ -144,139 +127,8 @@ class Provider::TwelveData < Provider
     end
   end
 
-  # ================================
-  #           Securities
-  # ================================
-
-  def search_securities(symbol, country_code: nil, exchange_operating_mic: nil)
-    with_provider_response do
-      throttle_request
-      response = client.get("#{base_url}/symbol_search") do |req|
-        req.params["symbol"] = symbol
-        req.params["outputsize"] = 25
-      end
-
-      parsed = JSON.parse(response.body)
-      check_api_error!(parsed)
-      data = parsed.dig("data")
-
-      if data.nil?
-        error_message = parsed.dig("message") || "No data returned"
-        error_code = parsed.dig("code") || "unknown"
-        raise Error, "API error (code: #{error_code}): #{error_message}"
-      end
-
-      data.reject { |row| crypto_row?(row) }.map do |security|
-        country = ISO3166::Country.find_country_by_any_name(security.dig("country"))
-
-        Security.new(
-          symbol: security.dig("symbol"),
-          name: security.dig("instrument_name"),
-          logo_url: nil,
-          exchange_operating_mic: security.dig("mic_code"),
-          country_code: country ? country.alpha2 : nil,
-          currency: security.dig("currency")
-        )
-      end
-    end
-  end
-
-  def fetch_security_info(symbol:, exchange_operating_mic:)
-    with_provider_response do
-      throttle_request
-      response = client.get("#{base_url}/profile") do |req|
-        req.params["symbol"] = symbol
-        req.params["mic_code"] = exchange_operating_mic
-      end
-
-      profile = JSON.parse(response.body)
-      check_api_error!(profile)
-
-      throttle_request
-      response = client.get("#{base_url}/logo") do |req|
-        req.params["symbol"] = symbol
-        req.params["mic_code"] = exchange_operating_mic
-      end
-
-      logo = JSON.parse(response.body)
-      check_api_error!(logo)
-
-      SecurityInfo.new(
-        symbol: symbol,
-        name: profile.dig("name"),
-        links: profile.dig("website"),
-        logo_url: logo.dig("url"),
-        description: profile.dig("description"),
-        kind: profile.dig("type"),
-        exchange_operating_mic: exchange_operating_mic
-      )
-    end
-  end
-
-  def fetch_security_price(symbol:, exchange_operating_mic: nil, date:)
-    with_provider_response do
-      historical_data = fetch_security_prices(symbol:, exchange_operating_mic:, start_date: date, end_date: date)
-
-      raise historical_data.error if historical_data.error.present?
-      raise InvalidSecurityPriceError, "No prices found for security #{symbol} on date #{date}" if historical_data.data.blank?
-
-      historical_data.data.first
-    end
-  end
-
-  def fetch_security_prices(symbol:, exchange_operating_mic: nil, start_date:, end_date:)
-    with_provider_response do
-      throttle_request
-      response = client.get("#{base_url}/time_series") do |req|
-        req.options.timeout = HISTORY_READ_TIMEOUT
-        req.params["symbol"] = symbol
-        req.params["mic_code"] = exchange_operating_mic
-        req.params["start_date"] = start_date.to_s
-        req.params["end_date"] = end_date.to_s
-        req.params["interval"] = "1day"
-      end
-
-      parsed = JSON.parse(response.body)
-      check_api_error!(parsed)
-      values = parsed.dig("values")
-
-      if values.nil?
-        error_message = parsed.dig("message") || "No data returned"
-        error_code = parsed.dig("code") || "unknown"
-        raise InvalidSecurityPriceError, "API error (code: #{error_code}): #{error_message}"
-      end
-
-      values.map do |resp|
-        price = resp.dig("close")
-        date = resp.dig("datetime")
-        if price.nil? || price.to_f <= 0
-          Rails.logger.warn("#{self.class.name} returned invalid price data for security #{symbol} on: #{date}.  Price data: #{price.inspect}")
-          next
-        end
-
-        Price.new(
-          symbol: symbol,
-          date: date.to_date,
-          price: price,
-          currency: parsed.dig("meta", "currency") || parsed.dig("currency"),
-          exchange_operating_mic: exchange_operating_mic
-        )
-      end.compact
-    end
-  end
-
   private
     attr_reader :api_key
-
-    # TwelveData tags crypto symbols with `instrument_type: "Digital Currency"` and
-    # `mic_code: "DIGITAL_CURRENCY"`, and returns an empty `currency` field for them.
-    # We exclude them so crypto is handled exclusively by Provider::BinancePublic —
-    # TD's empty currency would otherwise cascade into Security::Price rows defaulting
-    # to USD, silently mispricing EUR/GBP crypto holdings.
-    def crypto_row?(row)
-      row["instrument_type"].to_s.casecmp?("Digital Currency") ||
-        row["mic_code"].to_s.casecmp?("DIGITAL_CURRENCY")
-    end
 
     def base_url
       ENV["TWELVE_DATA_URL"] || "https://api.twelvedata.com"

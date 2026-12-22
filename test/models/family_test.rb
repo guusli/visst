@@ -8,43 +8,6 @@ class FamilyTest < ActiveSupport::TestCase
     @syncable = families(:dylan_family)
   end
 
-  # The foreign key refuses to delete a statement an import carries, so a
-  # family's imports must go before its statements.
-  test "destroys a family whose import carries a statement" do
-    family = Family.create!(name: "Statements", currency: "USD")
-    statement = AccountStatement.create_from_upload!(
-      family: family,
-      account: nil,
-      file: uploaded_file(filename: "statement.csv", content_type: "text/csv", content: "date,amount\n2024-01-01,1\n")
-    )
-    import = TransactionImport.create!(family: family, account_statement: statement)
-
-    family.destroy!
-
-    assert_not Family.exists?(family.id)
-    assert_not AccountStatement.exists?(statement.id)
-    assert_not Import.exists?(import.id)
-  end
-
-  test "missing_data_provider? is false under the keyless securities fallback" do
-    family = Family.create!(name: "Fallback", currency: "USD")
-    account = family.accounts.create!(name: "Brokerage", currency: "USD", balance: 0, accountable: Investment.new)
-    trade = Trade.new(security: securities(:aapl), qty: 1, price: 100, currency: "USD", investment_activity_label: "Buy")
-    account.entries.create!(name: "Buy AAPL", date: 1.day.ago.to_date, amount: 100, currency: "USD", entryable: trade)
-
-    yahoo = mock("yahoo_finance")
-    yahoo.stubs(:class).returns(Provider::YahooFinance)
-    Provider::Registry.stubs(:yahoo_finance).returns(yahoo)
-    Setting.stubs(:enabled_securities_providers).returns([ "twelve_data" ])
-    Setting.stubs(:twelve_data_api_key).returns(nil)
-
-    with_env_overrides("TWELVE_DATA_API_KEY" => nil) do
-      assert family.requires_securities_data_provider?
-      assert_not family.requires_exchange_rates_data_provider?
-      assert_not family.missing_data_provider?
-    end
-  end
-
   test "local_date is the date in the family's zone" do
     family = families(:dylan_family)
     evening_utc = Time.utc(2026, 1, 15, 19, 0, 0)
@@ -65,205 +28,6 @@ class FamilyTest < ActiveSupport::TestCase
 
     family.update_column(:timezone, "Mars/Olympus_Mons")
     assert_equal evening_utc.in_time_zone(Time.zone).to_date, family.local_date(evening_utc)
-  end
-
-  test "investment_contributions_category creates category when missing" do
-    family = families(:dylan_family)
-    family.categories.where(name: Category.investment_contributions_name).destroy_all
-
-    assert_nil family.categories.find_by(name: Category.investment_contributions_name)
-
-    category = family.investment_contributions_category
-
-    assert category.persisted?
-    assert_equal Category.investment_contributions_name, category.name
-    assert_equal "#0d9488", category.color
-    assert_equal "trending-up", category.lucide_icon
-  end
-
-  test "investment_contributions_category returns existing category" do
-    family = families(:dylan_family)
-    existing = family.categories.find_or_create_by!(name: Category.investment_contributions_name) do |c|
-      c.color = "#0d9488"
-      c.lucide_icon = "trending-up"
-    end
-
-    assert_no_difference "Category.count" do
-      result = family.investment_contributions_category
-      assert_equal existing, result
-    end
-  end
-
-  test "investment_contributions_category uses family locale consistently" do
-    family = families(:dylan_family)
-    family.update!(locale: "fr")
-    family.categories.where(name: [ "Investment Contributions", "Contributions aux investissements" ]).destroy_all
-
-    # Simulate different request locales (e.g., from Accept-Language header)
-    # The category should always be created with the family's locale (French)
-    category_from_english_request = I18n.with_locale(:en) do
-      family.investment_contributions_category
-    end
-
-    assert_equal "Contributions aux investissements", category_from_english_request.name
-
-    # Second request with different locale should find the same category
-    assert_no_difference "Category.count" do
-      category_from_dutch_request = I18n.with_locale(:nl) do
-        family.investment_contributions_category
-      end
-
-      assert_equal category_from_english_request.id, category_from_dutch_request.id
-      assert_equal "Contributions aux investissements", category_from_dutch_request.name
-    end
-  end
-
-  test "investment_contributions_category prevents duplicate categories across locales" do
-    family = families(:dylan_family)
-    family.update!(locale: "en")
-    family.categories.where(name: [ "Investment Contributions", "Contributions aux investissements" ]).destroy_all
-
-    # Create category under English family locale
-    english_category = family.investment_contributions_category
-    assert_equal "Investment Contributions", english_category.name
-
-    # Simulate a request with French locale (e.g., from browser Accept-Language)
-    # Should still return the English category, not create a French one
-    assert_no_difference "Category.count" do
-      I18n.with_locale(:fr) do
-        french_request_category = family.investment_contributions_category
-        assert_equal english_category.id, french_request_category.id
-        assert_equal "Investment Contributions", french_request_category.name
-      end
-    end
-  end
-
-  test "investment_contributions_category reuses legacy category with wrong locale" do
-    family = families(:dylan_family)
-    family.update!(locale: "fr")
-    family.categories.where(name: [ "Investment Contributions", "Contributions aux investissements" ]).destroy_all
-
-    # Simulate legacy: category was created with English name (old bug behavior)
-    legacy_category = family.categories.create!(
-      name: "Investment Contributions",
-      color: "#0d9488",
-      lucide_icon: "trending-up"
-    )
-
-    # Should find and reuse the legacy category, updating its name to French
-    assert_no_difference "Category.count" do
-      result = family.investment_contributions_category
-      assert_equal legacy_category.id, result.id
-      assert_equal "Contributions aux investissements", result.name
-    end
-  end
-
-  test "investment_contributions_category merges multiple locale variants" do
-    family = families(:dylan_family)
-    family.update!(locale: "en")
-    family.categories.where(name: [ "Investment Contributions", "Contributions aux investissements" ]).destroy_all
-
-    # Simulate legacy: multiple categories created under different locales
-    english_category = family.categories.create!(
-      name: "Investment Contributions",
-      color: "#0d9488",
-      lucide_icon: "trending-up"
-    )
-
-    french_category = family.categories.create!(
-      name: "Contributions aux investissements",
-      color: "#0d9488",
-      lucide_icon: "trending-up"
-    )
-
-    # Create transactions pointing to both categories
-    account = family.accounts.first
-    txn1 = Transaction.create!(category: english_category)
-    Entry.create!(
-      account: account,
-      entryable: txn1,
-      amount: 100,
-      currency: "USD",
-      date: Date.current,
-      name: "Test 1"
-    )
-
-    txn2 = Transaction.create!(category: french_category)
-    Entry.create!(
-      account: account,
-      entryable: txn2,
-      amount: 200,
-      currency: "USD",
-      date: Date.current,
-      name: "Test 2"
-    )
-
-    txn2_entry_updated_at = txn2.entry.updated_at
-
-    # Should merge both categories into one, keeping the oldest
-    assert_difference "Category.count", -1 do
-      result = travel_to(1.minute.from_now) { family.investment_contributions_category }
-      assert_equal english_category.id, result.id
-      assert_equal "Investment Contributions", result.name
-
-      # Both transactions should now point to the keeper
-      assert_equal english_category.id, txn1.reload.category_id
-      assert_equal english_category.id, txn2.reload.category_id
-
-      # Reassignment must touch entries so entry-keyed caches bust
-      # (only txn2 is reassigned — txn1 already points at the keeper)
-      assert txn2.entry.reload.updated_at > txn2_entry_updated_at
-
-      # French category should be deleted
-      assert_nil Category.find_by(id: french_category.id)
-    end
-  end
-
-  test "investment_contributions_category merges duplicates across accounts" do
-    family = families(:dylan_family)
-    family.update!(locale: "en")
-    family.categories.where(name: [ "Investment Contributions", "Contributions aux investissements" ]).destroy_all
-
-    english_category = family.categories.create!(
-      name: "Investment Contributions",
-      color: "#0d9488",
-      lucide_icon: "trending-up"
-    )
-
-    french_category = family.categories.create!(
-      name: "Contributions aux investissements",
-      color: "#0d9488",
-      lucide_icon: "trending-up"
-    )
-
-    # Transactions on two different accounts of the same family: the
-    # transactions-through-accounts scope must reach both.
-    txn1 = Transaction.create!(category: english_category)
-    Entry.create!(
-      account: accounts(:depository),
-      entryable: txn1,
-      amount: 100,
-      currency: "USD",
-      date: Date.current,
-      name: "First account txn"
-    )
-
-    txn2 = Transaction.create!(category: french_category)
-    Entry.create!(
-      account: accounts(:credit_card),
-      entryable: txn2,
-      amount: 50,
-      currency: "USD",
-      date: Date.current,
-      name: "Second account txn"
-    )
-
-    result = family.investment_contributions_category
-
-    assert_equal english_category.id, result.id
-    assert_equal english_category.id, txn1.reload.category_id
-    assert_equal english_category.id, txn2.reload.category_id,
-      "transaction on the second account must also be reassigned to the keeper"
   end
 
   test "moniker helpers return expected singular and plural labels" do
@@ -289,16 +53,6 @@ class FamilyTest < ActiveSupport::TestCase
     assert_tags_version_changes(family) { transaction.toggle_tag!(other) }
     assert_tags_version_changes(family) { other.replace_and_destroy!(tag) }
     assert_tags_version_changes(family) { tag.destroy! }
-  end
-
-  test "holdings_version changes when a holding is edited or removed, and only then" do
-    family = families(:dylan_family)
-    holding = holdings(:one)
-
-    assert_equal family.holdings_version, family.holdings_version, "stable while nothing changes"
-    assert_holdings_version_changes(family) { holding.set_manual_cost_basis!(80) }
-    assert_holdings_version_changes(family) { holding.unlock_cost_basis! }
-    assert_holdings_version_changes(family) { holdings(:two).destroy! }
   end
 
   test "entries_cache_version changes when an older entry is destroyed" do
@@ -481,37 +235,6 @@ class FamilyTest < ActiveSupport::TestCase
     assert_equal Money::Currency.as_options.map(&:iso_code), family.reload.enabled_currency_codes
   end
 
-  test "upload_document stores provided metadata on family document" do
-    family = families(:dylan_family)
-    family.update!(vector_store_id: nil)
-
-    adapter = mock("vector_store_adapter")
-    adapter.expects(:create_store).with(name: "Family #{family.id} Documents").returns(
-      VectorStore::Response.new(success?: true, data: { id: "vs_test123" }, error: nil)
-    )
-    adapter.expects(:upload_file).with(
-      store_id: "vs_test123",
-      file_content: "hello",
-      filename: "notes.txt",
-      family:
-    ).returns(
-      VectorStore::Response.new(success?: true, data: { file_id: "file-xyz" }, error: nil)
-    )
-
-    VectorStore::Registry.stubs(:adapter).returns(adapter)
-
-    document = family.upload_document(
-      file_content: "hello",
-      filename: "notes.txt",
-      metadata: { "type" => "financial_document" }
-    )
-
-    assert_not_nil document
-    assert_equal "financial_document", document.metadata["type"]
-    assert document.metadata.key?("vector_store"), "the store that accepted it, for its index poll"
-    assert_equal "vs_test123", family.reload.vector_store_id
-  end
-
   # auto_share_existing_accounts_with -----------------------------------------
 
   test "auto_share_existing_accounts_with shares existing family accounts read_write when sharing is default" do
@@ -588,45 +311,6 @@ class FamilyTest < ActiveSupport::TestCase
 
     assert_equal count_after_first, AccountShare.where(user: newcomer).count,
       "re-running must not create duplicate shares"
-  end
-
-  # Preview access is per-user, but jobs that act on family-scoped data have no
-  # Current.user. One opted-in member enables the family.
-  test "preview_features_enabled? is true when any member has opted in" do
-    family = families(:dylan_family)
-    family.users.each { |user| set_preview_features(user, false) }
-
-    assert_not family.reload.preview_features_enabled?
-
-    set_preview_features(family.users.first, true)
-
-    assert family.reload.preview_features_enabled?
-  end
-
-  test "with_preview_features scope agrees with the predicate" do
-    family = families(:dylan_family)
-    family.users.each { |user| set_preview_features(user, false) }
-
-    assert_not_includes Family.with_preview_features, family.reload
-
-    set_preview_features(family.users.first, true)
-
-    assert_includes Family.with_preview_features, family.reload
-  end
-
-  # The family rollup is a jsonb containment match; the UI gates on
-  # User#preview_features_enabled?'s strict `== true`. If containment were the
-  # looser of the two, the nightly job would generate for families whose UI
-  # still hides the feature — so assert the user-level predicate agrees.
-  test "with_preview_features ignores truthy non-boolean values" do
-    family = families(:dylan_family)
-    family.users.each { |user| set_preview_features(user, false) }
-    set_preview_features(family.users.first, "yes")
-
-    assert_not family.users.first.reload.preview_features_enabled?,
-      "the per-user predicate the UI reads must reject a non-boolean"
-    assert_not family.reload.preview_features_enabled?
-    assert_not_includes Family.with_preview_features, family
   end
 
   test "rejects a timezone ActiveSupport::TimeZone doesn't recognize" do
@@ -729,62 +413,6 @@ class FamilyTest < ActiveSupport::TestCase
       "different users must not share a memoized BalanceSheet (family sharing scoping)"
   end
 
-  test "investment_statement memoizes per user for the same family instance" do
-    family = families(:dylan_family)
-    admin = users(:family_admin)
-    member = users(:family_member)
-
-    first_call_for_admin = family.investment_statement(user: admin)
-
-    assert_same first_call_for_admin, family.investment_statement(user: admin),
-      "repeated calls for the same user must reuse the same InvestmentStatement instance"
-
-    refute_same first_call_for_admin, family.investment_statement(user: member),
-      "different users must not share a memoized InvestmentStatement (family sharing scoping)"
-  end
-
-  test "requests transaction refreshes for syncable Plaid items" do
-    family = families(:dylan_family)
-    Setting.stubs(:plaid_manual_refresh_transactions_enabled?).returns(true)
-
-    assert_enqueued_with job: PlaidTransactionsRefreshAllJob, args: [ family, { source: "TestSync" } ] do
-      family.request_plaid_transactions_refreshes_later(source: "TestSync")
-    end
-  end
-
-  test "skips Plaid transaction refreshes when refresh mode is never" do
-    family = families(:dylan_family)
-    Setting.stubs(:plaid_manual_refresh_transactions_enabled?).returns(false)
-
-    assert_no_enqueued_jobs only: PlaidTransactionsRefreshAllJob do
-      assert_nil family.request_plaid_transactions_refreshes_later(source: "TestSync")
-    end
-  end
-
-  test "records a sanitized diagnostic and returns when Plaid refresh orchestration cannot be enqueued" do
-    family = families(:dylan_family)
-    Setting.stubs(:plaid_manual_refresh_transactions_enabled?).returns(true)
-
-    PlaidTransactionsRefreshAllJob.stubs(:perform_later).raises(RedisClient::Error, "Redis unavailable")
-
-    assert_difference "DebugLogEntry.count", 1 do
-      assert_nil family.request_plaid_transactions_refreshes_later(source: "TestSync")
-    end
-
-    debug_entry = DebugLogEntry.order(:created_at).last
-    assert_equal "TestSync", debug_entry.source
-    assert_equal "RedisClient::Error", debug_entry.metadata["error_class"]
-  end
-
-  test "does not raise when both Plaid refresh enqueue and diagnostic capture fail" do
-    family = families(:dylan_family)
-
-    PlaidTransactionsRefreshAllJob.stubs(:perform_later).raises(RedisClient::Error, "Redis unavailable")
-    DebugLogEntry.stubs(:capture).raises(ActiveRecord::ConnectionNotEstablished, "DB unavailable")
-
-    assert_nil family.request_plaid_transactions_refreshes_later(source: "TestSync")
-  end
-
   # The host's AI variables, and the settings that take their defaults from them at boot, cleared
   # first, so the host's own configuration can't change the plan.
   def with_ai_env(env, &)
@@ -799,48 +427,6 @@ class FamilyTest < ActiveSupport::TestCase
     "JEV_ENDPOINT" => "https://internal-gateway.example.com/v1/jev",
     "CATEGORIZATION_PROVIDER" => "jev"
   }.freeze
-
-  test "the categorize plan names the Jev model when Jev will categorize" do
-    family = families(:dylan_family)
-
-    with_ai_env("JEV_API_KEY" => "test_api_key", "JEV_MODEL" => "jev-1.13", "OPENAI_ACCESS_TOKEN" => "sk-test",
-                       "CATEGORIZATION_PROVIDER" => "jev") do
-      assert_equal "jev-1.13", Ai.plan(:categorize, family:).model.name
-    end
-  end
-
-  test "the categorize plan names the Anthropic model when Anthropic will categorize" do
-    family = families(:dylan_family)
-
-    with_ai_env("ANTHROPIC_API_KEY" => "test-key", "ANTHROPIC_MODEL" => "claude-sonnet-test", "LLM_PROVIDER" => "anthropic") do
-      assert_equal "claude-sonnet-test", Ai.plan(:categorize, family:).model.name
-    end
-  end
-
-  test "the categorize plan falls back to the LLM when the Jev endpoint is unsupported" do
-    family = families(:dylan_family)
-
-    with_ai_env(UNSUPPORTED_JEV_ENV.merge("OPENAI_ACCESS_TOKEN" => "sk-test")) do
-      assert_equal "openai", Ai.plan(:categorize, family:).route.endpoint.name
-    end
-  end
-
-  test "the categorize plan leaves out an unsupported Jev endpoint and logs it once" do
-    family = families(:dylan_family)
-    Ai::LegacyEnvConfig.unreachably_warned = nil
-
-    assert_difference -> { DebugLogEntry.where(category: "ai_configuration").count }, 1 do
-      with_ai_env(UNSUPPORTED_JEV_ENV) do
-        assert_nil Ai.plan(:categorize, family:)
-      end
-    end
-
-    entry = DebugLogEntry.order(:created_at).last
-    assert_equal "ai_configuration", entry.category
-    assert_equal "error", entry.level
-    assert_equal "jev", entry.provider_key
-    assert_equal "path", entry.metadata["reason"]
-  end
 
   # The currencies whose amounts every converted total leaves out (#3640).
   test "currencies_without_exchange_rate names used currencies with no rate on any date" do
@@ -877,28 +463,6 @@ class FamilyTest < ActiveSupport::TestCase
     assert_empty family.stale_exchange_rate_dates
   end
 
-  test "stale_exchange_rate_dates names the currency of a current holding" do
-    family = families(:empty)
-    account = family.accounts.create!(name: "Brokerage", balance: 1, currency: family.currency, accountable: Investment.new)
-    security = Security.create!(ticker: "JPH#{SecureRandom.hex(2)}", name: "Tokyo Listed")
-    account.holdings.create!(security: security, date: Date.current, qty: 1, price: 1_000, amount: 1_000, currency: "JPY")
-    ExchangeRate.create!(from_currency: "JPY", to_currency: family.currency, date: 30.days.ago.to_date, rate: 0.0067)
-
-    assert_equal({ "JPY" => 30.days.ago.to_date }, family.stale_exchange_rate_dates)
-  end
-
-  # A trade can be priced in a currency neither its entry nor its account
-  # uses, and holding cost converts that currency.
-  test "currencies_without_exchange_rate includes currencies only a trade uses" do
-    family = families(:empty)
-    account = family.accounts.create!(name: "Brokerage", balance: 1, currency: family.currency, accountable: Investment.new)
-    security = Security.create!(ticker: "SEK#{SecureRandom.hex(2)}", name: "Stockholm Listed")
-    account.entries.create!(name: "Buy", date: Date.current, amount: 100, currency: family.currency,
-                            entryable: Trade.new(security: security, qty: 1, price: 1000, currency: "SEK"))
-
-    assert_equal %w[SEK], family.currencies_without_exchange_rate
-  end
-
   test "a disabled account's currency is not named" do
     family = families(:empty)
     family.accounts.create!(name: "Old KRW", balance: 1, currency: "KRW", accountable: Depository.new, status: "disabled")
@@ -917,49 +481,6 @@ class FamilyTest < ActiveSupport::TestCase
     assert_empty family.currencies_without_exchange_rate(accounts: family.accounts.where(id: home.id))
   end
 
-  # The notes render on every dashboard, transactions and reports load, so
-  # the currency lists are cached rather than read from every entry each time.
-  test "exchange rate notes read their currencies from the cache on a repeat load" do
-    Rails.stubs(:cache).returns(ActiveSupport::Cache::MemoryStore.new)
-    family = families(:empty)
-    account = family.accounts.create!(name: "Brokerage", balance: 1, currency: family.currency, accountable: Investment.new)
-    security = Security.create!(ticker: "SEK#{SecureRandom.hex(2)}", name: "Stockholm Listed")
-    account.entries.create!(name: "Buy", date: Date.current, amount: 100, currency: family.currency,
-                            entryable: Trade.new(security: security, qty: 1, price: 1000, currency: "SEK"))
-    account.holdings.create!(security: security, date: Date.current, qty: 1, price: 1_000, amount: 1_000, currency: "JPY")
-    ExchangeRate.create!(from_currency: "JPY", to_currency: family.currency, date: 30.days.ago.to_date, rate: 0.0067)
-
-    assert_equal %w[SEK], family.currencies_without_exchange_rate
-    assert_equal({ "JPY" => 30.days.ago.to_date }, family.stale_exchange_rate_dates)
-
-    # Uncached, so the query cache cannot hide a repeat read.
-    ActiveRecord::Base.uncached do
-      warm = Family.find(family.id)
-      assert_no_queries_match(/FROM "(entries|trades|holdings)"/) do
-        assert_equal %w[SEK], warm.currencies_without_exchange_rate
-        assert_equal({ "JPY" => 30.days.ago.to_date }, warm.stale_exchange_rate_dates)
-      end
-    end
-  end
-
-  # The two lists are different sets: the stale note counts only balances and
-  # current holdings, so it must not read back the wider in-use list.
-  test "a cached in-use list does not make an old trade's currency stale" do
-    family = families(:empty)
-    account = family.accounts.create!(name: "Brokerage", balance: 1, currency: family.currency, accountable: Investment.new)
-    security = Security.create!(ticker: "JPT#{SecureRandom.hex(2)}", name: "Tokyo Listed")
-    account.entries.create!(name: "Old buy", date: 400.days.ago.to_date, amount: 100, currency: family.currency,
-                            entryable: Trade.new(security: security, qty: 1, price: 1000, currency: "JPY"))
-    ExchangeRate.create!(from_currency: "JPY", to_currency: family.currency, date: 400.days.ago.to_date, rate: 0.0067)
-    uncached = Family.find(family.id).stale_exchange_rate_dates
-
-    Rails.stubs(:cache).returns(ActiveSupport::Cache::MemoryStore.new)
-    Family.find(family.id).currencies_without_exchange_rate
-
-    assert_empty uncached
-    assert_equal uncached, Family.find(family.id).stale_exchange_rate_dates
-  end
-
   # A failed sync never moves latest_sync_completed_at, so the cache keys on
   # sync activity instead.
   test "currencies_without_exchange_rate names a new currency after a failed sync" do
@@ -976,43 +497,6 @@ class FamilyTest < ActiveSupport::TestCase
     assert_equal %w[CAD], Family.find(family.id).currencies_without_exchange_rate
   end
 
-  test "stale_exchange_rate_dates names a newly held currency once a sync starts" do
-    Rails.stubs(:cache).returns(ActiveSupport::Cache::MemoryStore.new)
-    family = families(:empty)
-    account = family.accounts.create!(name: "Brokerage", balance: 1, currency: family.currency, accountable: Investment.new)
-    assert_empty Family.find(family.id).stale_exchange_rate_dates
-
-    security = Security.create!(ticker: "JPH#{SecureRandom.hex(2)}", name: "Tokyo Listed")
-    account.holdings.create!(security: security, date: Date.current, qty: 1, price: 1_000, amount: 1_000, currency: "JPY")
-    ExchangeRate.create!(from_currency: "JPY", to_currency: family.currency, date: 30.days.ago.to_date, rate: 0.0067)
-    assert_empty Family.find(family.id).stale_exchange_rate_dates, "the cached list stands until sync activity moves"
-
-    account.syncs.create!
-
-    assert_equal({ "JPY" => 30.days.ago.to_date }, Family.find(family.id).stale_exchange_rate_dates)
-  end
-
-  test "cached exchange rate note currencies expire after a day without sync activity" do
-    Rails.stubs(:cache).returns(ActiveSupport::Cache::MemoryStore.new)
-    family = families(:empty)
-    account = family.accounts.create!(name: "Brokerage", balance: 1, currency: family.currency, accountable: Investment.new)
-    assert_empty Family.find(family.id).currencies_without_exchange_rate
-    assert_empty Family.find(family.id).stale_exchange_rate_dates
-
-    security = Security.create!(ticker: "JPH#{SecureRandom.hex(2)}", name: "Tokyo Listed")
-    account.holdings.create!(security: security, date: Date.current, qty: 1, price: 1_000, amount: 1_000, currency: "JPY")
-    ExchangeRate.create!(from_currency: "JPY", to_currency: family.currency, date: 30.days.ago.to_date, rate: 0.0067)
-    account.entries.create!(name: "Toronto fee", date: Date.current, amount: 5, currency: "CAD", entryable: Transaction.new)
-    assert_empty Family.find(family.id).currencies_without_exchange_rate, "the cached list stands until it expires"
-    assert_empty Family.find(family.id).stale_exchange_rate_dates, "the cached list stands until it expires"
-
-    travel 25.hours do
-      family = Family.find(family.id)
-      assert_equal %w[CAD], family.currencies_without_exchange_rate
-      assert_equal [ "JPY" ], family.stale_exchange_rate_dates.keys
-    end
-  end
-
   test "members who see different accounts get different notes from a warm cache" do
     Rails.stubs(:cache).returns(ActiveSupport::Cache::MemoryStore.new)
     family = families(:dylan_family)
@@ -1027,37 +511,6 @@ class FamilyTest < ActiveSupport::TestCase
 
     assert_not_includes Family.find(family.id).currencies_without_exchange_rate(accounts: member.accessible_accounts), "KRW"
     assert_not_includes Family.find(family.id).stale_exchange_rate_dates(accounts: member.accessible_accounts), "JPY"
-  end
-
-  test "earliest_activity_date ignores valuations, using earliest Transaction/Trade entry" do
-    family = families(:empty)
-    account = family.accounts.create!(name: "Checking", balance: 0, currency: "USD", accountable: Depository.new)
-
-    account.entries.create!(date: Date.new(2000, 1, 15), name: "Old valuation",
-                            amount: 5000, currency: "USD", entryable: Valuation.new)
-    transaction_date = Date.new(2025, 3, 10)
-    account.entries.create!(date: transaction_date, name: "Groceries",
-                            amount: -50, currency: "USD", entryable: Transaction.new)
-
-    assert_equal transaction_date, family.earliest_activity_date
-
-    # A Trade earlier than the Transaction must win, so a regression that
-    # drops Trade from the filter is caught (#4007).
-    trade_date = Date.new(2020, 6, 15)
-    account.entries.create!(date: trade_date, name: "Investment purchase",
-                            amount: 100, currency: "USD",
-                            entryable: Trade.new(security: securities(:aapl), qty: 1, price: 100, currency: "USD"))
-
-    assert_equal trade_date, family.earliest_activity_date
-  end
-
-  test "earliest_activity_date returns nil when family has no Transaction/Trade entries" do
-    family = families(:empty)
-    account = family.accounts.create!(name: "House", balance: 0, currency: "USD", accountable: Depository.new)
-    account.entries.create!(date: Date.new(2000, 1, 15), name: "Old valuation",
-                            amount: 5000, currency: "USD", entryable: Valuation.new)
-
-    assert_nil family.earliest_activity_date
   end
 
   private

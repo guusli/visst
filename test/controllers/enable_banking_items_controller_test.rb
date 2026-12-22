@@ -214,7 +214,9 @@ class EnableBankingItemsControllerTest < ActionDispatch::IntegrationTest
   end
 
   test "the panel does not send the stored certificate back to the browser" do
-    get connect_form_settings_providers_url(provider_key: "enable_banking")
+    enable_banking_items(:one).destroy!
+
+    get settings_providers_url
 
     assert_response :success
     assert_not_includes response.body, @item.client_certificate.lines.second.strip
@@ -224,24 +226,12 @@ class EnableBankingItemsControllerTest < ActionDispatch::IntegrationTest
     assert_includes response.body, I18n.t("settings.providers.enable_banking_panel.keep_client_certificate_hint")
   end
 
-  # An authenticated connection locks the credential fields, and a disabled
-  # field is never submitted, so "leave blank to keep" does not apply there.
-  test "the panel hides the keep-certificate hint while the credentials are locked" do
-    @item.update!(session_id: "authenticated-session")
-
-    get connect_form_settings_providers_url(provider_key: "enable_banking")
-
-    assert_response :success
-    assert_select "textarea[name='enable_banking_item[client_certificate]'][disabled]"
-    assert_not_includes response.body, I18n.t("settings.providers.enable_banking_panel.keep_client_certificate_hint")
-  end
-
   # The application id is the key id of every signed request, so the panel
   # treats it like the certificate: never echoed back, blank keeps it.
   test "the panel does not send the stored application id back to the browser" do
     @item.update_columns(application_id: "stored-app-id-#{SecureRandom.hex(8)}")
 
-    get connect_form_settings_providers_url(provider_key: "enable_banking")
+    get settings_providers_url
 
     assert_response :success
     assert_not_includes response.body, @item.application_id
@@ -656,19 +646,16 @@ class EnableBankingItemsControllerTest < ActionDispatch::IntegrationTest
     end
   end
 
-  test "setup modal shows account types and subtypes in the user's language" do
+  test "setup modal shows account types and subtypes" do
     @item.enable_banking_accounts.create!(name: "Checking", uid: "eb_setup_1", currency: "EUR", current_balance: 0)
 
-    get setup_accounts_enable_banking_item_url(@item, locale: :de)
+    get setup_accounts_enable_banking_item_url(@item)
 
     assert_response :success
-    I18n.with_locale(:de) do
-      assert_select "option[value=Depository]", text: I18n.t("enable_banking_items.setup_accounts.account_types.depository")
-      assert_select "option[value=checking]", text: Depository.long_subtype_label_for("checking")
-      assert_select "option[value=mortgage]", text: Loan.long_subtype_label_for("mortgage")
-      assert_select "label", text: I18n.t("enable_banking_items.setup_accounts.subtype_labels.loan")
-    end
-    assert_no_match(/Checking or Savings Account|Loan or Mortgage|Account Subtype:/, response.body)
+    assert_select "option[value=Depository]", text: I18n.t("enable_banking_items.setup_accounts.account_types.depository")
+    assert_select "option[value=checking]", text: Depository.long_subtype_label_for("checking")
+    assert_select "option[value=mortgage]", text: Loan.long_subtype_label_for("mortgage")
+    assert_select "label", text: I18n.t("enable_banking_items.setup_accounts.subtype_labels.loan")
   end
 
   test "setup modal shows a start date that is already set" do
@@ -706,6 +693,27 @@ class EnableBankingItemsControllerTest < ActionDispatch::IntegrationTest
     post complete_account_setup_enable_banking_item_url(@item), params: { account_types: {} }
 
     assert_equal Date.new(2024, 1, 15), @item.reload.sync_start_date
+  end
+
+  # Redirecting back to Bank sync would collapse the open connection row.
+
+  # The Accounts page's Sync button posts here too, without the panel's source.
+
+  # Redirecting back to Bank sync collapses the open connection row.
+
+  # The panel never sends a stored certificate back to the browser, so a save
+  # that leaves the field blank must keep the one already stored.
+
+  # An authenticated connection locks the credential fields, and a disabled
+  # field is never submitted, so "leave blank to keep" does not apply there.
+  test "the panel hides the keep-certificate hint while the credentials are locked" do
+    @item.update!(session_id: "authenticated-session")
+
+    get settings_providers_url
+
+    assert_response :success
+    assert_select "textarea[name='enable_banking_item[client_certificate]'][disabled]"
+    assert_not_includes response.body, I18n.t("settings.providers.enable_banking_panel.keep_client_certificate_hint")
   end
 
   private

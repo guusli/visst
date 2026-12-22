@@ -1,51 +1,17 @@
 <%# locals: (account:, entry:, reconciliation_dry_run:, is_update:, action_verb:) %>
 
 <div class="space-y-4 text-sm text-secondary">
-  <% if account.investment? %>
-    <% brokerage_cash = reconciliation_dry_run.new_cash_balance || 0 %>
-    <% holdings_value = reconciliation_dry_run.new_balance - brokerage_cash %>
-
-    <p><%= t(".this_will", action_verb: action_verb) %> <span class="font-medium text-primary"><%= l(entry.date, format: :long) %></span> <%= t(".to_colon") %></p>
-
-    <div class="bg-container rounded-lg p-4 space-y-2 border border-primary">
-      <div class="flex justify-between">
-        <span><%= t(".total_account_value") %></span>
-        <span class="font-medium text-primary"><%= Money.new(reconciliation_dry_run.new_balance, account.currency).format %></span>
-      </div>
-      <div class="flex justify-between text-xs">
-        <span><%= t(".holdings_value") %></span>
-        <span><%= Money.new(holdings_value, account.currency).format %></span>
-      </div>
-      <div class="flex justify-between text-xs">
-        <span><%= t(".brokerage_cash") %></span>
-        <span class="<%= brokerage_cash.negative? ? "text-red-500" : "text-green-500" %>"><%= Money.new(brokerage_cash, account.currency).format %></span>
-      </div>
-    </div>
-  <% else %>
-    <p><%= action_verb.capitalize %>
-      <% if account.depository? %>
-        <%= t(".account_balance") %>
-      <% elsif account.credit_card? %>
-        <%= t(".credit_card_balance") %>
-      <% elsif account.loan? %>
-        <%= t(".loan_balance") %>
-      <% elsif account.property? %>
-        <%= t(".property_value") %>
-      <% elsif account.vehicle? %>
-        <%= t(".vehicle_value") %>
-      <% elsif account.crypto? %>
-        <%= t(".crypto_balance") %>
-      <% elsif account.other_asset? %>
-        <%= t(".asset_value") %>
-      <% elsif account.other_liability? %>
-        <%= t(".liability_balance") %>
-      <% else %>
-        <%= t(".balance") %>
-      <% end %>
-      <%= t(".on") %> <span class="font-medium text-primary"><%= l(entry.date, format: :long) %></span> <%= t(".to") %>
-      <span class="font-medium text-primary"><%= entry.amount_money.format %></span>.
-    </p>
-  <% end %>
+  <p><%= action_verb.capitalize %>
+    <% if account.credit_card? %>
+      <%= t(".credit_card_balance") %>
+    <% elsif account.loan? %>
+      <%= t(".loan_balance") %>
+    <% else %>
+      <%= t(".account_balance") %>
+    <% end %>
+    <%= t(".on") %> <span class="font-medium text-primary"><%= l(entry.date, format: :long) %></span> <%= t(".to") %>
+    <span class="font-medium text-primary"><%= entry.amount_money.format %></span>.
+  </p>
 
   <p><%= t(".recalculate_notice", change_or_update: is_update ? t(".change") : t(".update")) %></p>
 </div>

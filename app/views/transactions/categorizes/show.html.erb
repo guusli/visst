@@ -2,9 +2,7 @@
 <div class="w-full space-y-6 pb-12"
      data-controller="categorize"
      data-categorize-assign-entry-url-value="<%= assign_entry_transactions_categorize_path %>"
-     data-categorize-preview-rule-url-value="<%= preview_rule_transactions_categorize_path %>"
-     data-categorize-position-value="<%= @position %>"
-     data-categorize-transaction-type-value="<%= @group.transaction_type %>">
+     data-categorize-position-value="<%= @position %>">
   <%# Top bar: remaining count + skip %>
   <div class="flex items-center justify-between">
     <%= turbo_frame_tag "categorize_remaining" do %>
@@ -37,55 +35,10 @@
   <%# Main form %>
   <%= form_with url: transactions_categorize_path, method: :post, id: "categorize-form", class: "w-full" do |form| %>
     <%= form.hidden_field :position, value: @position %>
-    <%= form.hidden_field :transaction_type, value: @group.transaction_type %>
 
     <div class="grid grid-cols-[3fr_2fr] gap-4 items-start w-full">
-      <%# Left column (60%): rule creation + transaction list %>
+      <%# Left column (60%): transaction list %>
       <div class="space-y-4">
-        <%# Rule creation %>
-        <div class="bg-container shadow-border-xs rounded-xl p-4 space-y-3">
-          <label class="flex items-center gap-2.5 cursor-pointer">
-            <input type="checkbox" name="create_rule" value="1"
-                   <%= "checked" if @group.entries.size > 1 %>
-                   class="checkbox checkbox--light"
-                   data-categorize-target="createRuleCheckbox"
-                   data-action="change->categorize#toggleRuleDetails">
-            <span class="text-sm font-medium text-primary"><%= t(".create_rule_label") %></span>
-          </label>
-
-          <div data-categorize-target="ruleDetails" class="<%= "opacity-40" unless @group.entries.size > 1 %>">
-            <input type="hidden" name="grouping_key"
-                   value="<%= @group.grouping_key %>"
-                   data-categorize-target="groupingKeyHidden">
-
-            <p class="text-sm text-secondary leading-relaxed">
-              <%= t(".rule_description_prefix", type: t(".type_#{@group.transaction_type}").downcase) %>
-              <span class="inline-flex items-center gap-1 align-middle">
-                <span class="font-medium text-primary" data-categorize-target="filterDisplay">"<%= @group.grouping_key %>"</span>
-                <button type="button"
-                        class="text-secondary hover:text-primary transition-colors"
-                        data-action="click->categorize#startFilterEdit"
-                        data-categorize-target="filterEditTrigger">
-                  <%= icon("pencil", size: "sm") %>
-                </button>
-                <span class="hidden items-center gap-1" data-categorize-target="filterEditArea">
-                  <input type="text" value="<%= @group.grouping_key %>"
-                         autocomplete="off"
-                         class="text-sm border border-primary rounded-lg px-2 py-0.5 bg-container focus:outline-none focus:ring-1 focus:ring-offset-0 w-36 shadow-md"
-                         data-categorize-target="filterInput"
-                         data-action="keydown.enter->categorize#confirmFilterEdit keydown.escape->categorize#cancelFilterEdit">
-                  <button type="button"
-                          class="flex items-center justify-center w-6 h-6 rounded-md button-bg-primary text-inverse hover:opacity-80 transition-opacity shrink-0"
-                          data-action="click->categorize#confirmFilterEdit">
-                    <%= icon("check", size: "sm") %>
-                  </button>
-                </span>
-              </span>
-              <%= t(".rule_description_suffix") %>
-            </p>
-          </div>
-        </div>
-
         <%# Transaction list %>
         <div class="bg-container rounded-xl shadow-border-xs p-4 space-y-3">
           <p class="text-xs text-secondary"><%= t(".transactions_hint") %></p>

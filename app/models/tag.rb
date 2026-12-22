@@ -54,12 +54,6 @@ class Tag < ApplicationRecord
     persisted? ? name : UNTAGGED_FILTER_VALUE
   end
 
-  # Read-only: Security#set_tags_for is the one writer, so tagging a security
-  # always takes its lock and stays inside the family.
-  def securities
-    Security.where(id: taggings.where(taggable_type: "Security").select(:taggable_id))
-  end
-
   def replace_and_destroy!(replacement)
     raise ActiveRecord::RecordInvalid, "Replacement tag cannot be the same as the tag being destroyed" if replacement == self
 
@@ -69,8 +63,6 @@ class Tag < ApplicationRecord
       transaction(requires_new: true) do
         if replacement
           move_taggings_to(replacement)
-          # Properties counting this tag's transactions as costs follow them.
-          Property.where(cost_tag_id: id).update_all cost_tag_id: replacement.id
         end
         destroy!
       end

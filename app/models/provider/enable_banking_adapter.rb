@@ -63,10 +63,6 @@ class Provider::EnableBankingAdapter < Provider::Base
     provider_account.enable_banking_item
   end
 
-  def can_delete_holdings?
-    false
-  end
-
   def institution_domain
     metadata = provider_account.institution_metadata
     return nil unless metadata.present?

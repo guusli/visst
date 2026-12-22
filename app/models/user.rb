@@ -8,7 +8,6 @@ class User < ApplicationRecord
   # Encrypt sensitive fields if ActiveRecord encryption is configured
   if encryption_ready?
     # Unused since two-factor codes were removed, but the column still exists
-    encrypts :otp_secret, deterministic: true
 
     # PII - emails (deterministic for lookups, downcase for case-insensitive)
     encrypts :email, deterministic: true, downcase: true
@@ -33,7 +32,6 @@ class User < ApplicationRecord
   validate :ensure_valid_profile_image
   validates :default_period, inclusion: { in: Period::PERIODS.keys }
   validates :default_account_order, inclusion: { in: AccountOrder::ORDERS.keys }
-  validates :locale, inclusion: { in: I18n.available_locales.map(&:to_s) }, allow_nil: true
 
   validates :password, presence: true, on: :create
   validates :password, length: { minimum: PasswordPolicy::MIN_LENGTH }, allow_nil: true
@@ -45,20 +43,10 @@ class User < ApplicationRecord
   validate :password_meets_complexity_requirements
   normalizes :email, with: ->(email) { email.strip.downcase }
   normalizes :unconfirmed_email, with: ->(email) { email&.strip&.downcase }
-  normalizes :locale, with: ->(locale) { locale.presence }
 
   normalizes :first_name, :last_name, with: ->(value) { value.strip.presence }
 
   enum :role, { guest: "guest", member: "member", admin: "admin", super_admin: "super_admin" }, validate: true
-
-  # SQL counterpart to #preview_features_enabled?, for callers that filter
-  # users (or their families) in one query instead of loading and iterating.
-  # The `@>` containment operator uses index_users_on_preferences (GIN) and
-  # matches only a JSON boolean true, so it agrees with that predicate's
-  # strict `== true` — a stray "yes" enables neither.
-  scope :with_preview_features, -> {
-    where("preferences @> ?", { preview_features_enabled: true }.to_json)
-  }
 
   # Returns the appropriate role for a new user creating a family.
   # The very first user of an instance becomes super_admin; subsequent users
@@ -125,10 +113,7 @@ class User < ApplicationRecord
 
   class << self
     def human_attribute_name(attribute, options = {})
-      locale = options[:locale] || I18n.locale
-      moniker = I18n.with_locale(locale) do
-        Current.family&.moniker_label || I18n.t("shared.family_moniker.singular", default: "Family")
-      end
+      moniker = Current.family&.moniker_label || I18n.t("shared.family_moniker.singular", default: "Family")
 
       options = {
         moniker: moniker
@@ -223,15 +208,11 @@ class User < ApplicationRecord
   def ai_available?
     return true unless Rails.application.config.app_mode.self_hosted?
 
-    openai_configured? || anthropic_configured?
+    openai_configured?
   end
 
   def openai_configured?
     Provider::Openai.configured?
-  end
-
-  def anthropic_configured?
-    Provider::Anthropic.configured?
   end
 
   def ai_enabled?
@@ -266,14 +247,14 @@ class User < ApplicationRecord
       return unless check_last_super_admin_invariant_failed?
 
       attribute = role_changed? ? :role : :base
-      errors.add(attribute, :cannot_remove_last_super_admin, message: I18n.t("admin.users.update.last_super_admin_error"))
+      errors.add(attribute, :cannot_remove_last_super_admin, message: I18n.t("users.update.last_super_admin_error"))
     end
 
     def ensure_not_last_super_admin_on_destroy
       return unless role == "super_admin" && active?
 
       if check_last_super_admin_invariant_failed?
-        errors.add(:base, :cannot_remove_last_super_admin, message: I18n.t("admin.users.update.last_super_admin_error"))
+        errors.add(:base, :cannot_remove_last_super_admin, message: I18n.t("users.update.last_super_admin_error"))
         throw(:abort)
       end
     end
@@ -355,16 +336,7 @@ class User < ApplicationRecord
       end
 
       provider_items_to_move.each do |provider_item|
-        attrs = { family: new_family }
-
-        # provider_items_for_transfer only returns items whose accounts all
-        # belong to this user, so the connection genuinely follows them. Its
-        # owner has to follow too: the previous owner stays behind in the old
-        # family, and ProviderItemOwnable validates that an owner and its item
-        # share a family.
-        attrs[:owner] = self if provider_item.respond_to?(:owner_id)
-
-        provider_item.update!(**attrs)
+        provider_item.update!(family: new_family)
       end
 
       new_family.auto_share_existing_accounts_with(self)
@@ -551,24 +523,7 @@ class User < ApplicationRecord
 
   TRANSACTIONS_PER_PAGE_OPTIONS = [ 10, 20, 30, 50, 100 ].freeze
 
-
   # Transactions preferences management
-  def show_split_grouped?
-    preferences&.dig("show_split_grouped") != false
-  end
-
-  def transactions_compact?
-    preferences&.dig("transactions_compact") == true
-  end
-
-  def transactions_group_by_date?
-    preferences&.dig("transactions_group_by_date") != false
-  end
-
-  def transactions_show_notes?
-    preferences&.dig("transactions_show_notes") == true
-  end
-
   def transactions_per_page
     value = preferences&.dig("transactions_per_page").to_i
     TRANSACTIONS_PER_PAGE_OPTIONS.include?(value) ? value : nil

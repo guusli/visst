@@ -14,8 +14,7 @@ class UI::Account::ActivityDateTest < ViewComponent::TestCase
       entries: [],
       balance: nil,
       projected_balance_money: projected,
-      transfers: [],
-      split_parents: {}
+      transfers: []
     )
 
     component = UI::Account::ActivityDate.new(account: account, data: data)
@@ -42,8 +41,7 @@ class UI::Account::ActivityDateTest < ViewComponent::TestCase
       entries: [],
       balance: nil,
       projected_balance_money: nil,
-      transfers: [],
-      split_parents: {}
+      transfers: []
     )
 
     component = UI::Account::ActivityDate.new(account: account, data: data)
@@ -66,8 +64,7 @@ class UI::Account::ActivityDateTest < ViewComponent::TestCase
       entries: [],
       balance: balance,
       projected_balance_money: nil,
-      transfers: [],
-      split_parents: {}
+      transfers: []
     )
 
     component = UI::Account::ActivityDate.new(account: account, data: data)

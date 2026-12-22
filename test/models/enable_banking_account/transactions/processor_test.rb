@@ -822,8 +822,7 @@ class EnableBankingAccount::Transactions::ProcessorTest < ActiveSupport::TestCas
     entry = @account.entries.find_by!(external_id: "enable_banking_tid-x")
 
     assert_equal "r-a", entry.transaction.provider_entry_reference
-    filter = Rule::ConditionFilter::TransactionDetails.new(Rule.new(family: @family, resource_type: "transaction"))
-    assert_includes filter.apply(@family.transactions.joins(:entry), "is_null", nil).pluck(:id), entry.entryable_id
+    assert_nil entry.transaction.extra.dig("enable_banking", "details")
   end
 
   [ [ "manual duplicate", 0 ], [ "scheduled bill", 5 ] ].each do |kind, days_ahead|

@@ -361,7 +361,6 @@ class Transaction::Search
       Digest::SHA256.hexdigest(attributes.sort.to_h.to_json), # cached by filters
       family.entries_cache_version,
       ExchangeRate.updated_at_version, # a rate stored later can complete the totals
-      Digest::SHA256.hexdigest(family.tax_advantaged_account_ids.sort.to_json), # stable across processes
       accessible_account_ids ? Digest::SHA256.hexdigest(accessible_account_ids.sort.to_json) : "all",
       include_split_parents,
       search_merchant_names,
@@ -387,15 +386,9 @@ class Transaction::Search
     # happened yet, so they shouldn't count toward this period's income/expenses
     # (see Entry#scheduled?). An explicit end_date filter, or a start_date after
     # today, is a deliberate request to look ahead (e.g. "next 30 days",
-    # "everything from next month"), so they stay in then. Tax-advantaged
-    # accounts always stay out.
+    # "everything from next month"), so they stay in then.
     def totals_scope
-      scope = transactions_scope
-      scope = scope.where("entries.date <= ?", Date.current) unless look_ahead?
-
-      tax_advantaged_ids = family.tax_advantaged_account_ids
-      scope = scope.where.not(accounts: { id: tax_advantaged_ids }) if tax_advantaged_ids.present?
-      scope
+      look_ahead? ? transactions_scope : transactions_scope.where("entries.date <= ?", Date.current)
     end
 
     def look_ahead?

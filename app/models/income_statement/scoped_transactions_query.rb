@@ -10,18 +10,14 @@
 # aliases (`ae`, `a`). The including class must set `@family`.
 module IncomeStatement::ScopedTransactionsQuery
   private
-    # Contributions and loan payments are cash outflows whatever their
-    # sign, so they classify as expense; other negative amounts classify as
-    # income. A family that does not count investing as spending gets its
-    # contributions classified as 'investment' instead, which keeps them out
-    # of income and expense totals while still letting callers sum them.
+    # Loan payments are cash outflows whatever their sign, so they classify as
+    # expense; other negative amounts classify as income.
     def classification_sql(t)
-      contribution = @family.investment_contributions_as_spending? ? "expense" : "investment"
-      "CASE WHEN #{t}.kind = 'investment_contribution' THEN '#{contribution}' WHEN #{t}.kind = 'loan_payment' THEN 'expense' WHEN ae.amount < 0 THEN 'income' ELSE 'expense' END"
+      "CASE WHEN #{t}.kind = 'loan_payment' THEN 'expense' WHEN ae.amount < 0 THEN 'income' ELSE 'expense' END"
     end
 
     # Entry amount converted to the family currency (see ExchangeRate.rate_sql).
-    # Contribution/loan-payment outflows are flipped positive so they add to
+    # Loan-payment outflows are flipped positive so they add to
     # expense totals. NULL for a currency with no rate at all, so the entry is
     # left out of a SUM rather than counted at 1. Totals wrap their SUM
     # in COALESCE so a group with nothing convertible reads 0; the stats leave
@@ -29,7 +25,7 @@ module IncomeStatement::ScopedTransactionsQuery
     # and average rather than counted as a period with no spending.
     def converted_amount_sql(t)
       rate = ExchangeRate.rate_sql(from: "ae.currency", to: ":target_currency", on: "ae.date")
-      "CASE WHEN #{t}.kind IN ('investment_contribution', 'loan_payment') THEN ABS(ae.amount * #{rate}) ELSE ae.amount * #{rate} END"
+      "CASE WHEN #{t}.kind = 'loan_payment' THEN ABS(ae.amount * #{rate}) ELSE ae.amount * #{rate} END"
     end
 
     def entries_join_sql(t)
@@ -40,31 +36,18 @@ module IncomeStatement::ScopedTransactionsQuery
       "JOIN accounts a ON a.id = ae.account_id"
     end
 
-    # Investment activity rows that move money within a portfolio
-    # (transfers, sweeps, exchanges) are neither income nor expenses.
-    def investment_activity_label_sql(t)
-      <<~SQL.chomp
-        AND (
-          #{t}.investment_activity_label IS NULL
-          OR #{t}.investment_activity_label NOT IN ('Transfer', 'Sweep In', 'Sweep Out', 'Exchange')
-        )
-      SQL
-    end
-
     def budget_excluded_kinds_sql
       @budget_excluded_kinds_sql ||= Transaction::BUDGET_EXCLUDED_KINDS.map { |k| "'#{k}'" }.join(", ")
     end
 
     # The same row eligibility serves the totals and their transaction drill-down.
-    def reportable_conditions_sql(t, filter_investment_activity: true)
+    def reportable_conditions_sql(t)
       <<~SQL
         #{t}.kind NOT IN (#{budget_excluded_kinds_sql})
-        #{investment_activity_label_sql(t) if filter_investment_activity}
         AND ae.excluded = false
         AND a.family_id = :family_id
         AND a.status IN ('draft', 'active')
         AND a.exclude_from_reports = false
-        #{exclude_tax_advantaged_sql}
         #{include_finance_accounts_sql}
       SQL
     end
@@ -84,14 +67,6 @@ module IncomeStatement::ScopedTransactionsQuery
       "AND ae.date <= :today"
     end
 
-    # Tax-advantaged accounts (401k, IRA, HSA, etc.) are retirement savings,
-    # not daily expenses, so they're excluded from budget calculations.
-    def exclude_tax_advantaged_sql
-      ids = @family.tax_advantaged_account_ids
-      return "" if ids.empty?
-      "AND a.id NOT IN (:tax_advantaged_account_ids)"
-    end
-
     # Named-parameter account scoping, for queries bound with sql_params.
     def include_finance_accounts_sql
       return "" if @included_account_ids.nil?
@@ -107,10 +82,7 @@ module IncomeStatement::ScopedTransactionsQuery
     # Bind params every income statement query needs; classes merge their
     # extras (date range, interval, account ids) on top.
     def base_sql_params(extra = {})
-      { target_currency: @family.currency, family_id: @family.id, today: Date.current }.merge(extra).tap do |params|
-        ids = @family.tax_advantaged_account_ids
-        params[:tax_advantaged_account_ids] = ids if ids.present?
-      end
+      { target_currency: @family.currency, family_id: @family.id, today: Date.current }.merge(extra)
     end
 
     def validate_date_range!

@@ -1,9 +1,9 @@
 # frozen_string_literal: true
 
-# A read-only snapshot of optional installation configuration. Resolving a
-# provider constructs its client; it never tests credentials or fetches data.
+# A read-only snapshot of optional installation configuration. It never tests
+# credentials or connects to anything.
 class ConfigurationHealth
-  Check = Data.define(:key, :status, :issues, :providers, :backend) do
+  Check = Data.define(:key, :status, :issues) do
     def tone
       status.in?([ :not_configured, :incomplete ]) ? :warning : :neutral
     end
@@ -37,8 +37,8 @@ class ConfigurationHealth
   end
 
   private
-    def check(key, status, issues: [], providers: [], backend: nil)
-      Check.new(key: key, status: status, issues: issues, providers: providers, backend: backend)
+    def check(key, status, issues: [])
+      Check.new(key: key, status: status, issues: issues)
     end
 
     def email_sender_configured?
@@ -47,5 +47,4 @@ class ConfigurationHealth
     rescue Mail::Field::ParseError
       false
     end
-
 end

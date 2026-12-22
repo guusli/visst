@@ -3,7 +3,6 @@ require "test_helper"
 class SyncScheduledItemsJobTest < ActiveJob::TestCase
   setup do
     @bank_item = enable_banking_items(:one)
-    @wise_item = wise_items(:one)
   end
 
   test "syncs the connections whose schedule is due and advances them" do
@@ -15,24 +14,6 @@ class SyncScheduledItemsJobTest < ActiveJob::TestCase
 
     assert_enqueued_with(job: SyncJob)
     assert_operator schedule.reload.next_run_at, :>, Time.current
-  end
-
-  test "a Plaid connection uses regular sync without provider refresh by default" do
-    with_env_overrides("PLAID_TRANSACTIONS_REFRESH_MODE" => nil) do
-      due_schedule(@bank_item)
-      EnableBankingItem.any_instance.expects(:sync_later_with_provider_refresh).never
-      EnableBankingItem.any_instance.expects(:sync_later).once
-
-      SyncScheduledItemsJob.perform_now
-    end
-  end
-
-  test "a Plaid connection is asked to refresh when opted in" do
-    Setting.stubs(:plaid_auto_refresh_transactions_enabled?).returns(true)
-    due_schedule(@bank_item)
-    EnableBankingItem.any_instance.expects(:sync_later_with_provider_refresh).with(automatic: true).once
-
-    SyncScheduledItemsJob.perform_now
   end
 
   test "does not sync a schedule that is no longer due once locked" do
@@ -87,17 +68,20 @@ class SyncScheduledItemsJobTest < ActiveJob::TestCase
 
   test "keeps going when one connection fails to sync, and records the failure for support" do
     due_schedule(@bank_item)
-    due_schedule(@wise_item)
-    EnableBankingItem.any_instance.stubs(:sync_later).raises(StandardError, "boom")
+    other = create_enable_banking_item(family: @bank_item.family)
+    due_schedule(other)
+    EnableBankingItem.any_instance.stubs(:sync_later).raises(StandardError, "boom").then.returns(true)
 
-    assert_difference -> { @wise_item.syncs.count }, 1 do
+    assert_difference -> { DebugLogEntry.count }, 1 do
       assert_nothing_raised { SyncScheduledItemsJob.perform_now }
     end
 
     entry = DebugLogEntry.order(:created_at).last
-    assert_equal [ "provider_sync", "error", "SyncScheduledItemsJob", "plaid" ], [ entry.category, entry.level, entry.source, entry.provider_key ]
+    failed = [ @bank_item, other ].find { |item| item.id == entry.metadata["syncable_id"] }
+    assert_equal [ "provider_sync", "error", "SyncScheduledItemsJob", "enable_banking" ], [ entry.category, entry.level, entry.source, entry.provider_key ]
     assert_equal @bank_item.family, entry.family
-    assert_equal({ "syncable_type" => "EnableBankingItem", "syncable_id" => @bank_item.id, "error_class" => "StandardError" }, entry.metadata)
+    assert SyncSchedule.all.none? { |schedule| schedule.next_run_at.past? }
+    assert_equal({ "syncable_type" => "EnableBankingItem", "syncable_id" => failed.id, "error_class" => "StandardError" }, entry.metadata)
   end
 
   private

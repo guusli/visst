@@ -7,14 +7,6 @@ class AccountShareTest < ActiveSupport::TestCase
     @account = accounts(:depository)
   end
 
-  test "valid share" do
-    # Use an account that doesn't already have a share with member
-    account = accounts(:investment)
-    account.account_shares.where(user: @member).destroy_all
-    share = AccountShare.new(account: account, user: @member, permission: "read_only")
-    assert share.valid?
-  end
-
   test "invalid permission" do
     share = AccountShare.new(account: @account, user: @member, permission: "invalid")
     assert_not share.valid?

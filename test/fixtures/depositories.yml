@@ -1,2 +1,5 @@
 one: { }
-two: { subtype: checking }
+two:
+  subtype: checking
+savings:
+  subtype: savings

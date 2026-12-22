@@ -345,7 +345,7 @@ class Provider::YahooFinanceTest < ActiveSupport::TestCase
     end
   end
 
-  test "rate-limited health status does not gate or change normal price and exchange-rate operations" do
+  test "rate-limited health status does not gate or change exchange-rate operations" do
     stub_successful_health_authentication
     stub_health_chart_responses(health_response(status: 429))
     assert_equal :rate_limited, @provider.refresh_health_status
@@ -361,12 +361,6 @@ class Provider::YahooFinanceTest < ActiveSupport::TestCase
     )
     @provider.stubs(:throttle_request)
 
-    price_response = @provider.fetch_security_prices(
-      symbol: "AAPL",
-      exchange_operating_mic: "XNAS",
-      start_date: Date.new(2026, 7, 17),
-      end_date: Date.new(2026, 7, 17)
-    )
     exchange_rate_response = @provider.fetch_exchange_rates(
       from: "USD",
       to: "EUR",
@@ -374,7 +368,6 @@ class Provider::YahooFinanceTest < ActiveSupport::TestCase
       end_date: Date.new(2026, 7, 17)
     )
 
-    assert price_response.success?
     assert exchange_rate_response.success?
     assert_equal :rate_limited, @provider.refresh_health_status
   end
@@ -521,362 +514,9 @@ class Provider::YahooFinanceTest < ActiveSupport::TestCase
   #       Security Search Tests
   # ================================
 
-  test "search_securities handles invalid symbols" do
-    # With validation removed, invalid symbols will result in API errors
-    response = @provider.search_securities("")
-    assert_not response.success?
-    assert_instance_of Provider::YahooFinance::Error, response.error
-
-    response = @provider.search_securities("VERYLONGSYMBOLNAME")
-    assert_not response.success?
-    assert_instance_of Provider::YahooFinance::Error, response.error
-
-    response = @provider.search_securities("INVALID@SYMBOL")
-    assert_not response.success?
-    assert_instance_of Provider::YahooFinance::Error, response.error
-  end
-
-  test "search_securities returns empty array for no results with short symbol" do
-    # Mock empty results response
-    mock_response = mock
-    mock_response.stubs(:body).returns('{"quotes":[]}')
-
-    @provider.stubs(:client).returns(mock_client = mock)
-    mock_client.stubs(:get).returns(mock_response)
-
-    response = @provider.search_securities("XYZ")
-    assert response.success?
-    assert_equal [], response.data
-  end
-
-  test "search_securities ignores cached results written with the six-member Security layout" do
-    concept = Provider::SecurityConcept
-    current = concept::Security
-    legacy_members = current.members - [ :isin ]
-
-    # Write a cache entry the way the previous release did: with a Security
-    # that has no isin member, under the key that release used.
-    legacy = Data.define(*legacy_members)
-    concept.send(:remove_const, :Security)
-    concept.const_set(:Security, legacy)
-    begin
-      stale = [ legacy.new(symbol: "STALE", name: "Stale", logo_url: nil, exchange_operating_mic: "XNAS", country_code: "US", currency: nil) ]
-      @cache.write("yahoo_finance_search_ABC__", stale, expires_in: 5.minutes)
-    ensure
-      concept.send(:remove_const, :Security)
-      concept.const_set(:Security, current)
-    end
-
-    mock_response = mock
-    mock_response.stubs(:body).returns({ quotes: [ { symbol: "ABC", longname: "Abc Inc", exchange: "NMS", exchDisp: "NASDAQ" } ] }.to_json)
-    @provider.stubs(:client).returns(mock_client = mock)
-    mock_client.stubs(:get).returns(mock_response)
-
-    response = @provider.search_securities("ABC")
-
-    assert response.success?, "stale entry should not break the search: #{response.error&.message}"
-    assert_equal [ "ABC" ], response.data.map(&:symbol)
-  end
-
-  test "search_securities returns canonical Colombian identity for Yahoo BVC listings" do
-    mock_response = mock
-    mock_response.stubs(:body).returns({
-      quotes: [ {
-        symbol: "CIBEST.CL",
-        longname: "Grupo Cibest S.A.",
-        exchange: "BVC",
-        exchDisp: "Colombia"
-      } ]
-    }.to_json)
-
-    @provider.stubs(:client).returns(mock_client = mock)
-    mock_client.stubs(:get).returns(mock_response)
-
-    response = @provider.search_securities("CIBEST.CL")
-
-    assert response.success?
-    security = response.data.sole
-    assert_equal "CIBEST.CL", security.symbol
-    assert_equal "XBOG", security.exchange_operating_mic
-    assert_equal "CO", security.country_code
-  end
-
-  test "search_securities maps Yahoo's Xetra exchange code to XETR" do
-    mock_response = mock
-    mock_response.stubs(:body).returns({
-      quotes: [
-        { symbol: "SXR8.DE", shortname: "iShares Core S&P 500", exchange: "GER", exchDisp: "XETRA" },
-        { symbol: "SXR8.AS", shortname: "iShares Core S&P 500", exchange: "AMS", exchDisp: "Amsterdam" }
-      ]
-    }.to_json)
-
-    @provider.stubs(:client).returns(mock_client = mock)
-    mock_client.stubs(:get).returns(mock_response)
-
-    response = @provider.search_securities("SXR8")
-
-    assert response.success?
-    xetra = response.data.index_by(&:symbol).fetch("SXR8.DE")
-    assert_equal "XETR", xetra.exchange_operating_mic
-    assert_equal "DE", xetra.country_code
-    assert_equal "EUR", @provider.send(:default_currency_for_exchange, "GER")
-  end
-
-  test "search_securities maps Yahoo's Canadian exchange codes to their MICs" do
-    mock_response = mock
-    mock_response.stubs(:body).returns({
-      quotes: [
-        { symbol: "XRE.TO", shortname: "iShares S&P/TSX Capped REIT", exchange: "TOR", exchDisp: "Toronto" },
-        { symbol: "BTCW.V", shortname: "Bitcoin Well Inc.", exchange: "VAN", exchDisp: "CDNX" },
-        { symbol: "LOBE.CN", shortname: "Lobe Sciences Ltd.", exchange: "CNQ", exchDisp: "CNQ" },
-        { symbol: "CHE-UN.NE", shortname: "Chemtrade Logistics Income Fund", exchange: "NEO", exchDisp: "NEO" }
-      ]
-    }.to_json)
-
-    @provider.stubs(:client).returns(mock_client = mock)
-    mock_client.stubs(:get).returns(mock_response)
-
-    response = @provider.search_securities("canada")
-
-    assert response.success?
-    by_symbol = response.data.index_by(&:symbol)
-    { "XRE.TO" => "XTSE", "BTCW.V" => "XTSX", "LOBE.CN" => "XCNQ", "CHE-UN.NE" => "NEOE" }.each do |symbol, mic|
-      assert_equal mic, by_symbol.fetch(symbol).exchange_operating_mic, symbol
-      assert_equal "CA", by_symbol.fetch(symbol).country_code, symbol
-    end
-    %w[TOR VAN CNQ NEO].each do |code|
-      assert_equal "CAD", @provider.send(:default_currency_for_exchange, code), code
-    end
-  end
-
-
-  test "search_securities preserves catalog countries and display-name fallback" do
-    mock_response = mock
-    mock_response.stubs(:body).returns({
-      quotes: [
-        { symbol: "AAPL", shortname: "Apple", exchange: "NMS", exchDisp: "NASDAQ" },
-        { symbol: "SAP.F", shortname: "SAP", exchange: "FRA", exchDisp: "Frankfurt" },
-        { symbol: "FALLBACK", shortname: "Fallback", exchange: "UNKNOWN", exchDisp: "Frankfurt" }
-      ]
-    }.to_json)
-
-    @provider.stubs(:client).returns(mock_client = mock)
-    mock_client.stubs(:get).returns(mock_response)
-
-    response = @provider.search_securities("company")
-
-    assert response.success?
-    results_by_symbol = response.data.index_by(&:symbol)
-    assert_equal "US", results_by_symbol.fetch("AAPL").country_code
-    assert_equal "DE", results_by_symbol.fetch("SAP.F").country_code
-    assert_equal "DE", results_by_symbol.fetch("FALLBACK").country_code
-  end
-
-  test "search_securities falls back to a direct chart lookup when the search index has no results" do
-    empty_search_response = mock
-    empty_search_response.stubs(:body).returns('{"quotes":[]}')
-
-    chart_response = mock
-    chart_response.stubs(:body).returns({
-      chart: {
-        result: [ {
-          meta: {
-            symbol: "VAN0111AU.AX",
-            exchangeName: "YHD",
-            currency: "AUD",
-            longName: "Vanguard High Growth Index"
-          }
-        } ]
-      }
-    }.to_json)
-
-    mock_client = mock
-    mock_client.stubs(:get).with(regexp_matches(%r{/v1/finance/search})).returns(empty_search_response)
-    mock_client.expects(:get).with(regexp_matches(%r{/v8/finance/chart/VAN0111AU\.AX$})).returns(chart_response)
-    @provider.stubs(:client).returns(mock_client)
-    @provider.stubs(:throttle_request)
-
-    response = @provider.search_securities("VAN0111AU.AX")
-
-    assert response.success?
-    security = response.data.sole
-    assert_equal "VAN0111AU.AX", security.symbol
-    assert_equal "Vanguard High Growth Index", security.name
-    assert_equal "AUD", security.currency
-    # "YHD" is Yahoo's generic placeholder exchange -- it must NOT be guessed
-    # as NASDAQ (map_exchange_mic's default for unrecognized US-style tickers)
-    # for a fallback result, since this path exists for non-US instruments.
-    assert_nil security.exchange_operating_mic
-    assert_nil security.country_code
-  end
-
-  test "search_securities direct chart fallback returns no results when the symbol doesn't exist" do
-    empty_search_response = mock
-    empty_search_response.stubs(:body).returns('{"quotes":[]}')
-
-    not_found_response = mock
-    not_found_response.stubs(:body).returns({ chart: { result: nil, error: { code: "Not Found" } } }.to_json)
-
-    mock_client = mock
-    mock_client.stubs(:get).with(regexp_matches(%r{/v1/finance/search})).returns(empty_search_response)
-    mock_client.stubs(:get).with(regexp_matches(%r{/v8/finance/chart/})).returns(not_found_response)
-    @provider.stubs(:client).returns(mock_client)
-    @provider.stubs(:throttle_request)
-
-    response = @provider.search_securities("NOTAREAL.XX")
-
-    assert response.success?
-    assert_equal [], response.data
-  end
-
-  test "search_securities does not attempt a direct chart fallback for a bare (non-exchange-qualified) symbol" do
-    empty_search_response = mock
-    empty_search_response.stubs(:body).returns('{"quotes":[]}')
-    @provider.stubs(:client).returns(mock_client = mock)
-    mock_client.stubs(:get).returns(empty_search_response)
-
-    # "XYZ" is a real, unrelated NYSE ticker (Block, Inc.) that the chart
-    # endpoint would happily resolve -- but a bare symbol missing from Yahoo's
-    # own search index should not surface a surprising spurious match. If the
-    # fallback fired here, this would raise (unstubbed method call) rather
-    # than silently pass.
-    @provider.expects(:fetch_cookie_and_crumb).never
-
-    response = @provider.search_securities("XYZ")
-
-    assert response.success?
-    assert_equal [], response.data
-  end
-
-  test "search_securities does not attempt a direct chart fallback for multi-word queries" do
-    empty_search_response = mock
-    empty_search_response.stubs(:body).returns('{"quotes":[]}')
-    @provider.stubs(:client).returns(mock_client = mock)
-    mock_client.stubs(:get).returns(empty_search_response)
-
-    # No chart client stub at all -- if the fallback fired for a multi-word
-    # query, this would raise (unstubbed method call) rather than silently pass.
-    @provider.expects(:fetch_cookie_and_crumb).never
-
-    response = @provider.search_securities("Vanguard High Growth Index")
-
-    assert response.success?
-    assert_equal [], response.data
-  end
-
-  test "search_securities does not run the direct chart fallback when normal search already found results" do
-    search_response = mock
-    search_response.stubs(:body).returns({
-      quotes: [ { symbol: "AAPL", shortname: "Apple", exchange: "NMS", exchDisp: "NASDAQ" } ]
-    }.to_json)
-    @provider.stubs(:client).returns(mock_client = mock)
-    mock_client.stubs(:get).returns(search_response)
-
-    @provider.expects(:fetch_cookie_and_crumb).never
-
-    response = @provider.search_securities("AAPL")
-
-    assert response.success?
-    assert_equal [ "AAPL" ], response.data.map(&:symbol)
-  end
-
   # ================================
   #     Security Price Tests
   # ================================
-
-  test "fetch_security_price handles invalid symbol" do
-    date = Date.parse("2024-01-15")
-
-    # With validation removed, invalid symbols will result in API errors
-    response = @provider.fetch_security_price(symbol: "", exchange_operating_mic: "XNAS", date: date)
-    assert_not response.success?
-    assert_instance_of Provider::YahooFinance::Error, response.error
-  end
-
-  # The ASX opens at 10:00 in Sydney, 23:00 UTC the day before, and Yahoo
-  # stamps each daily bar with that opening time.
-  test "fetch_security_prices dates each bar on the exchange's calendar" do
-    @provider.stubs(:throttle_request)
-    @provider.stubs(:fetch_authenticated_chart).with("CBA.AX", anything).returns("chart" => { "result" => [ {
-      "meta" => { "currency" => "AUD", "exchangeName" => "ASX", "exchangeTimezoneName" => "Australia/Sydney" },
-      "timestamp" => [ Time.utc(2026, 11, 11, 23).to_i ],
-      "indicators" => { "quote" => [ { "close" => [ 172.5 ] } ] }
-    } ] })
-
-    response = @provider.fetch_security_prices(symbol: "CBA.AX", start_date: Date.new(2026, 11, 12), end_date: Date.new(2026, 11, 12))
-
-    assert_equal [ Date.new(2026, 11, 12) ], response.data.map(&:date)
-  end
-
-  test "fetch_security_prices uses the Colombian Yahoo suffix once and COP fallback" do
-    date = Date.new(2024, 1, 15)
-    chart_response = mock
-    chart_response.stubs(:body).returns({
-      chart: {
-        result: [ {
-          meta: { exchangeName: "BVC" },
-          timestamp: [ Time.utc(2024, 1, 15).to_i ],
-          indicators: { quote: [ { close: [ 42_350.0 ] } ] }
-        } ]
-      }
-    }.to_json)
-    chart_client = mock
-    chart_client.expects(:get).with(regexp_matches(%r{/v8/finance/chart/CIBEST\.CL$})).twice.returns(chart_response)
-    @provider.stubs(:client).returns(chart_client)
-    @provider.stubs(:throttle_request)
-
-    responses = [ "CIBEST", "CIBEST.CL" ].map do |symbol|
-      @provider.fetch_security_prices(
-        symbol: symbol,
-        exchange_operating_mic: "XBOG",
-        start_date: date,
-        end_date: date
-      )
-    end
-
-    responses.each do |response|
-      assert response.success?
-      price = response.data.sole
-      assert_equal "CIBEST.CL", price.symbol
-      assert_equal "COP", price.currency
-      assert_equal "XBOG", price.exchange_operating_mic
-    end
-  end
-
-  test "fetch_security_prices asks Yahoo for the Toronto listing with CAD fallback" do
-    date = Date.new(2024, 1, 15)
-    chart_response = mock
-    chart_response.stubs(:body).returns({
-      chart: {
-        result: [ {
-          meta: { exchangeName: "TOR" },
-          timestamp: [ Time.utc(2024, 1, 15).to_i ],
-          indicators: { quote: [ { close: [ 21.22 ] } ] }
-        } ]
-      }
-    }.to_json)
-    chart_client = mock
-    chart_client.expects(:get).with(regexp_matches(%r{/v8/finance/chart/CSH-UN\.TO$})).times(3).returns(chart_response)
-    @provider.stubs(:client).returns(chart_client)
-    @provider.stubs(:throttle_request)
-
-    responses = [ "CSH.UN", "CSH-UN", "CSH-UN.TO" ].map do |symbol|
-      @provider.fetch_security_prices(
-        symbol: symbol,
-        exchange_operating_mic: "XTSE",
-        start_date: date,
-        end_date: date
-      )
-    end
-
-    responses.each do |response|
-      assert response.success?
-      price = response.data.sole
-      assert_equal "CSH-UN.TO", price.symbol
-      assert_equal "CAD", price.currency
-      assert_equal "XTSE", price.exchange_operating_mic
-    end
-  end
 
   # ================================
   #         Caching Tests
@@ -970,10 +610,7 @@ class Provider::YahooFinanceTest < ActiveSupport::TestCase
     @provider.stubs(:auth_client).returns(auth_client)
     @provider.stubs(:throttle_request)
 
-    result = @provider.fetch_security_info(symbol: "AAPL", exchange_operating_mic: "XNAS")
-
-    assert_not result.success?
-    assert_instance_of Provider::YahooFinance::RateLimitError, result.error
+    assert_raises(Provider::YahooFinance::RateLimitError) { @provider.send(:fetch_cookie_and_crumb) }
   end
 
   test "handles 401 unauthorized as authentication error" do
@@ -1185,43 +822,6 @@ class Provider::YahooFinanceTest < ActiveSupport::TestCase
   #       Helper Method Tests
   # ================================
 
-  test "map_country_code returns correct codes for exchanges" do
-    assert_equal "US", @provider.send(:map_country_code, "NASDAQ")
-    assert_equal "US", @provider.send(:map_country_code, "NYSE")
-    assert_equal "GB", @provider.send(:map_country_code, "LSE")
-    assert_equal "JP", @provider.send(:map_country_code, "TOKYO")
-    assert_equal "CA", @provider.send(:map_country_code, "TSX")
-    assert_equal "DE", @provider.send(:map_country_code, "FRANKFURT")
-    assert_nil @provider.send(:map_country_code, "UNKNOWN")
-    assert_nil @provider.send(:map_country_code, "")
-  end
-
-  test "map_exchange_mic returns correct MIC codes" do
-    assert_equal "XNAS", @provider.send(:map_exchange_mic, "NMS")
-    assert_equal "XNAS", @provider.send(:map_exchange_mic, "NGM")
-    assert_equal "XNYS", @provider.send(:map_exchange_mic, "NYQ")
-    assert_equal "XLON", @provider.send(:map_exchange_mic, "LSE")
-    assert_equal "XTSE", @provider.send(:map_exchange_mic, "TSE")
-    assert_equal "UNKNOWN", @provider.send(:map_exchange_mic, "UNKNOWN")
-    assert_nil @provider.send(:map_exchange_mic, "")
-  end
-
-  test "map_exchange_mic returns XIDX for JKT" do
-    assert_equal "XIDX", @provider.send(:map_exchange_mic, "JKT")
-    assert_equal "XIDX", @provider.send(:map_exchange_mic, "jkt")
-  end
-
-  test "map_security_type returns correct types" do
-    assert_equal "common stock", @provider.send(:map_security_type, "equity")
-    assert_equal "etf", @provider.send(:map_security_type, "etf")
-    assert_equal "mutual fund", @provider.send(:map_security_type, "mutualfund")
-    assert_equal "index", @provider.send(:map_security_type, "index")
-    assert_equal "unknown", @provider.send(:map_security_type, "unknown")
-    assert_nil @provider.send(:map_security_type, nil)
-  end
-
-
-
   test "validate_date_range! raises errors for invalid ranges" do
     assert_raises(Provider::YahooFinance::Error) do
       @provider.send(:validate_date_range!, Date.current, Date.current - 1.day)
@@ -1242,236 +842,21 @@ class Provider::YahooFinanceTest < ActiveSupport::TestCase
   #   Currency Normalization Tests
   # ================================
 
-  test "normalize_currency_and_price converts GBp to GBP" do
-    currency, price = @provider.send(:normalize_currency_and_price, "GBp", 1234.56)
-    assert_equal "GBP", currency
-    assert_equal 12.3456, price
-  end
-
-  test "normalize_currency_and_price converts ZAc to ZAR" do
-    currency, price = @provider.send(:normalize_currency_and_price, "ZAc", 5000.0)
-    assert_equal "ZAR", currency
-    assert_equal 50.0, price
-  end
-
-  test "normalize_currency_and_price leaves standard currencies unchanged" do
-    currency, price = @provider.send(:normalize_currency_and_price, "USD", 100.50)
-    assert_equal "USD", currency
-    assert_equal 100.50, price
-
-    currency, price = @provider.send(:normalize_currency_and_price, "GBP", 50.25)
-    assert_equal "GBP", currency
-    assert_equal 50.25, price
-
-    currency, price = @provider.send(:normalize_currency_and_price, "EUR", 75.75)
-    assert_equal "EUR", currency
-    assert_equal 75.75, price
-  end
-
   # ================================
   #   Exchange Mapping Tests
   # ================================
-
-  test "map_exchange_mic returns XNSE for NSE and NSI" do
-    assert_equal "XNSE", @provider.send(:map_exchange_mic, "NSE")
-    assert_equal "XNSE", @provider.send(:map_exchange_mic, "NSI")
-    assert_equal "XNSE", @provider.send(:map_exchange_mic, "nse")
-  end
-
-  test "map_exchange_mic returns XBOM for BSE and BOM" do
-    assert_equal "XBOM", @provider.send(:map_exchange_mic, "BSE")
-    assert_equal "XBOM", @provider.send(:map_exchange_mic, "BOM")
-  end
-
-  test "map_country_code returns IN for Indian exchanges" do
-    assert_equal "IN", @provider.send(:map_country_code, "NSE")
-    assert_equal "IN", @provider.send(:map_country_code, "BSE")
-    assert_equal "IN", @provider.send(:map_country_code, "MUMBAI")
-  end
-
-  test "map_country_code returns ID for Indonesian exchanges" do
-    assert_equal "ID", @provider.send(:map_country_code, "JAKARTA")
-    assert_equal "ID", @provider.send(:map_country_code, "IDX")
-  end
 
   # ================================
   #   normalize_symbol Tests
   # ================================
 
-  test "normalize_symbol appends configured suffix for known MICs" do
-    assert_equal "RELIANCE.NS", @provider.send(:normalize_symbol, "RELIANCE", "XNSE")
-    assert_equal "INFY.NS",     @provider.send(:normalize_symbol, "INFY", "XNSE")
-    assert_equal "500325.BO",   @provider.send(:normalize_symbol, "500325", "XBOM")
-    assert_equal "BBCA.JK",     @provider.send(:normalize_symbol, "BBCA", "XIDX")
-  end
-
-  test "normalize_symbol gives an ASX listing its .AX suffix once" do
-    assert_equal "BHP.AX", @provider.send(:normalize_symbol, "BHP", "XASX")
-    assert_equal "BHP.AX", @provider.send(:normalize_symbol, "BHP.AX", "XASX")
-  end
-
-  test "venue_supported? accepts unsuffixed US venues and mapped ones, not unmapped ones" do
-    assert Provider::YahooFinance.venue_supported?("XNAS")
-    assert Provider::YahooFinance.venue_supported?("XASX")
-    assert Provider::YahooFinance.venue_supported?(nil)
-    assert_not Provider::YahooFinance.venue_supported?("XHKG")
-  end
-
-  test "venue_supported? accepts every US venue in the exchange list" do
-    us_mics = Security::EXCHANGES.select { |_mic, info| info["country"] == "US" }.keys
-
-    assert_includes us_mics, "XNGS"
-    us_mics.each do |mic|
-      assert Provider::YahooFinance.venue_supported?(mic), "#{mic} should be supported"
-    end
-  end
-
-  test "venue_supported? still refuses a non-US venue with no Yahoo suffix" do
-    assert_not Provider::YahooFinance.venue_supported?("XHKG", ticker: "0005")
-  end
-
-  test "venue_supported? accepts US over-the-counter venues" do
-    %w[OTCM OOTC PINX XOTC PNK].each do |mic|
-      assert Provider::YahooFinance.venue_supported?(mic), "#{mic} should be supported"
-    end
-  end
-
-  test "venue_supported? accepts a ticker that already carries a Yahoo suffix" do
-    assert Provider::YahooFinance.venue_supported?("XHKG", ticker: "0005.HK")
-    assert Provider::YahooFinance.venue_supported?("XJPX", ticker: "7203.T")
-    assert_not Provider::YahooFinance.venue_supported?("XHKG", ticker: "0005")
-  end
-
-  test "venue_supported? rejects a crypto ticker" do
-    assert_not Provider::YahooFinance.venue_supported?(nil, ticker: "CRYPTO:BTC")
-  end
-
-  test "normalize_symbol does not double-suffix already suffixed symbols" do
-    assert_equal "RELIANCE.NS", @provider.send(:normalize_symbol, "RELIANCE.NS", "XNSE")
-    assert_equal "500325.BO",   @provider.send(:normalize_symbol, "500325.BO", "XBOM")
-    assert_equal "BBCA.JK",     @provider.send(:normalize_symbol, "BBCA.JK", "XIDX")
-  end
-
-  test "normalize_symbol leaves unconfigured MIC symbols unchanged" do
-    assert_equal "AAPL", @provider.send(:normalize_symbol, "AAPL", "XNAS")
-    assert_equal "0005", @provider.send(:normalize_symbol, "0005", "XHKG")
-    assert_equal "AAPL", @provider.send(:normalize_symbol, "AAPL", nil)
-  end
-
-  # A European listing sent bare is a 404 at Yahoo; the security then fails
-  # every fetch and silently never gets a price.
-  test "normalize_symbol appends the Yahoo suffix for European exchanges" do
-    assert_equal "IUSQ.DE",   @provider.send(:normalize_symbol, "IUSQ", "XETR")
-    assert_equal "SAP.F",     @provider.send(:normalize_symbol, "SAP", "XFRA")
-    assert_equal "BARC.L",    @provider.send(:normalize_symbol, "BARC", "XLON")
-    assert_equal "MC.PA",     @provider.send(:normalize_symbol, "MC", "XPAR")
-    assert_equal "ASML.AS",   @provider.send(:normalize_symbol, "ASML", "XAMS")
-    assert_equal "NESN.SW",   @provider.send(:normalize_symbol, "NESN", "XSWX")
-    assert_equal "VOLV-B.ST", @provider.send(:normalize_symbol, "VOLV-B", "XSTO")
-    assert_equal "OMV.VI",    @provider.send(:normalize_symbol, "OMV", "XWBO")
-  end
-
-  test "normalize_symbol does not double-suffix a European symbol stored with its suffix" do
-    assert_equal "IUSQ.DE", @provider.send(:normalize_symbol, "IUSQ.DE", "XETR")
-    assert_equal "BARC.L",  @provider.send(:normalize_symbol, "BARC.L", "XLON")
-  end
-
-  # Sent bare, "XRE" is a different instrument at Yahoo, with no price; units
-  # and share classes take a dash there ("CSH.UN.TO" is a 404, "CSH-UN.TO" is not).
-  test "normalize_symbol appends the Yahoo suffix for Canadian exchanges" do
-    assert_equal "XRE.TO",    @provider.send(:normalize_symbol, "XRE", "XTSE")
-    assert_equal "BTCW.V",    @provider.send(:normalize_symbol, "BTCW", "XTSX")
-    assert_equal "LOBE.CN",   @provider.send(:normalize_symbol, "LOBE", "XCNQ")
-    assert_equal "TSLA.NE",   @provider.send(:normalize_symbol, "TSLA", "NEOE")
-  end
-
-  test "normalize_symbol writes Canadian units and share classes with a dash, suffixed once" do
-    assert_equal "CSH-UN.TO", @provider.send(:normalize_symbol, "CSH.UN", "XTSE")
-    assert_equal "CSH-UN.TO", @provider.send(:normalize_symbol, "CSH-UN", "XTSE")
-    assert_equal "CSH-UN.TO", @provider.send(:normalize_symbol, "CSH-UN.TO", "XTSE")
-    assert_equal "CSH-UN.TO", @provider.send(:normalize_symbol, "CSH.UN.TO", "XTSE")
-    assert_equal "CCL-B.TO",  @provider.send(:normalize_symbol, "CCL.B", "XTSE")
-    assert_equal "CHE-UN.NE", @provider.send(:normalize_symbol, "CHE.UN", "NEOE")
-    assert_equal "XRE.TO",    @provider.send(:normalize_symbol, "XRE.TO", "XTSE")
-  end
-
-  test "default_currency_for_exchange knows the European venues Yahoo names" do
-    assert_equal "GBP", @provider.send(:default_currency_for_exchange, "LSE")
-    assert_equal "EUR", @provider.send(:default_currency_for_exchange, "FRA")
-    assert_equal "EUR", @provider.send(:default_currency_for_exchange, "PAR")
-    assert_equal "CHF", @provider.send(:default_currency_for_exchange, "SWX")
-  end
-
-  # IBKR Flex reports write share classes with a space; sent as-is the URL is
-  # invalid and the security never gets a price.
-  test "normalize_symbol writes a space-separated share class with a dash" do
-    assert_equal "BRK-B",     @provider.send(:normalize_symbol, "BRK B", nil)
-    assert_equal "BRK-B",     @provider.send(:normalize_symbol, "BRK B", "XNYS")
-    assert_equal "CSH-UN.TO", @provider.send(:normalize_symbol, "CSH UN", "XTSE")
-    assert_equal "AAPL",      @provider.send(:normalize_symbol, "AAPL", nil)
-  end
-
-  test "normalize_symbol appends suffix to dotted symbols that do not already end with the configured suffix" do
-    assert_equal "BRK.A.NS", @provider.send(:normalize_symbol, "BRK.A", "XNSE")
-    assert_equal "BRK.B.BO", @provider.send(:normalize_symbol, "BRK.B", "XBOM")
-  end
-
   # ================================
   #  default_currency_for_exchange Tests
   # ================================
 
-  test "default_currency_for_exchange returns configured currency for known Yahoo exchange names" do
-    assert_equal "INR", @provider.send(:default_currency_for_exchange, "NSE")
-    assert_equal "INR", @provider.send(:default_currency_for_exchange, "BSE")
-    assert_equal "IDR", @provider.send(:default_currency_for_exchange, "JKT")
-  end
-
-  test "default_currency_for_exchange returns nil for unknown exchanges" do
-    assert_nil @provider.send(:default_currency_for_exchange, "UNKNOWN")
-    assert_nil @provider.send(:default_currency_for_exchange, "NMS")
-  end
-
   # ================================
   #  deduplicate_dual_listings Tests
   # ================================
-
-  test "deduplicate_dual_listings keeps preferred exchange when both are present" do
-    nse = Provider::SecurityConcept::Security.new(symbol: "RELIANCE.NS", name: "Reliance", logo_url: nil, exchange_operating_mic: "XNSE", country_code: "IN")
-    bse = Provider::SecurityConcept::Security.new(symbol: "500325.BO",   name: "Reliance", logo_url: nil, exchange_operating_mic: "XBOM", country_code: "IN")
-    other = Provider::SecurityConcept::Security.new(symbol: "OTHER", name: "Other", logo_url: nil, exchange_operating_mic: "XNAS", country_code: "US")
-
-    result = @provider.send(:deduplicate_dual_listings, [ nse, bse, other ])
-
-    assert_equal "XNSE", result.first.exchange_operating_mic
-    assert_not result.map(&:exchange_operating_mic).include?("XBOM"), "Lower-ranked exchange should be removed"
-    assert result.map(&:exchange_operating_mic).include?("XNAS"), "Non-dual-listed exchanges should be preserved"
-  end
-
-  test "deduplicate_dual_listings preserves unrelated securities in the same dual_list_group" do
-    reliance_nse = Provider::SecurityConcept::Security.new(symbol: "RELIANCE.NS", name: "Reliance Industries", logo_url: nil, exchange_operating_mic: "XNSE", country_code: "IN")
-    reliance_bse = Provider::SecurityConcept::Security.new(symbol: "500325.BO",   name: "Reliance Industries", logo_url: nil, exchange_operating_mic: "XBOM", country_code: "IN")
-    infy_nse     = Provider::SecurityConcept::Security.new(symbol: "INFY.NS",     name: "Infosys",             logo_url: nil, exchange_operating_mic: "XNSE", country_code: "IN")
-    other        = Provider::SecurityConcept::Security.new(symbol: "AAPL",        name: "Apple",               logo_url: nil, exchange_operating_mic: "XNAS", country_code: "US")
-
-    result = @provider.send(:deduplicate_dual_listings, [ reliance_nse, reliance_bse, infy_nse, other ])
-
-    symbols = result.map(&:symbol)
-    assert_includes symbols, "RELIANCE.NS", "Preferred listing should be kept"
-    assert_not_includes symbols, "500325.BO", "Duplicate listing should be removed"
-    assert_includes symbols, "INFY.NS", "Unrelated security in same group should be preserved"
-    assert_includes symbols, "AAPL", "Non-dual-listed security should be preserved"
-    assert_equal 3, result.size
-  end
-
-  test "deduplicate_dual_listings returns original list when no dual-listed exchanges present" do
-    securities = [
-      Provider::SecurityConcept::Security.new(symbol: "AAPL", name: "Apple", logo_url: nil, exchange_operating_mic: "XNAS", country_code: "US"),
-      Provider::SecurityConcept::Security.new(symbol: "MSFT", name: "Microsoft", logo_url: nil, exchange_operating_mic: "XNAS", country_code: "US")
-    ]
-
-    result = @provider.send(:deduplicate_dual_listings, securities)
-    assert_equal securities, result
-  end
 
   private
 

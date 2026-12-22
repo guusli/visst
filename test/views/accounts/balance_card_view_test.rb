@@ -4,7 +4,7 @@ class AccountsBalanceCardViewTest < ActionView::TestCase
   # The fixture holds 10000 USD, so a card that drops the amount or its
   # currency, or shows zero, fails the text match.
   setup do
-    @account = accounts(:investment)
+    @account = accounts(:savings)
   end
 
   # The Reports investment card renders with the defaults: a long name wraps

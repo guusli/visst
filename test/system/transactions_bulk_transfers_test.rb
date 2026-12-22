@@ -53,31 +53,6 @@ class TransactionsBulkTransfersTest < ApplicationSystemTestCase
     assert_selector "textarea[name='bulk_update[notes]']"
   end
 
-  test "shows category for a categorizable transfer outflow" do
-    categorizable_transfer = create_transfer(
-      from_account: @account,
-      to_account: accounts(:investment),
-      amount: 100
-    )
-    outflow_entry = categorizable_transfer.outflow_transaction.entry
-
-    visit transactions_url
-    find("##{dom_id(outflow_entry, "selection")}").check
-
-    within "#entry-selection-bar" do
-      find("a[title='Edit']").click
-    end
-
-    within "#bulk_transaction_edit_drawer" do
-      assert_selector "input[name='bulk_update[name]']"
-    end
-
-    assert_selector "input[name='bulk_update[category_id]']", visible: :all
-    assert_no_selector "input[name='bulk_update[merchant_id]']", visible: :all
-    assert_no_selector "input[name='bulk_update[date]']"
-    assert_selector "select[name='bulk_update[reconciled_status]']"
-  end
-
   test "keeps all actions for a normal selection" do
     find("##{dom_id(@normal_entry, "selection")}").check
 

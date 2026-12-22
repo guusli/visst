@@ -33,7 +33,6 @@ class IncomeStatement::NetByCategory
   # A stable key for synthetic categories, or the persisted id.
   def self.key(category)
     return :uncategorized if category.uncategorized?
-    return :other_investments if category.other_investments?
 
     category.id
   end

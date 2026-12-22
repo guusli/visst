@@ -536,40 +536,6 @@ class TransactionsTest < ApplicationSystemTestCase
   end
 
 
-  test "can create deposit transaction for investment account" do
-    investment_account = accounts(:investment)
-    investment_account.entries.create!(name: "Investment account", date: Date.current, amount: 1000, currency: "USD", entryable: Transaction.new)
-    transfer_date = Date.current
-    visit account_url(investment_account, tab: "activity")
-    within "[data-testid='activity-menu']" do
-      click_on "New"
-      click_on "New activity"
-    end
-    select "Deposit", from: "Type"
-    fill_in "Date", with: transfer_date
-    fill_in "model[amount]", with: 175.25
-    click_button "Add transaction"
-    within "#" + dom_id(investment_account, "entries_#{transfer_date}") do
-      assert_text "175.25"
-    end
-  end
-
-  test "transfers should always sum to zero" do
-    # Use two accounts that result in funds_movement kind (not investment/crypto which become investment_contribution)
-    asset_account = accounts(:other_asset)
-    depository_account = accounts(:depository)
-    outflow_entry = create_transaction("outflow", Date.current, 500, account: asset_account)
-    inflow_entry = create_transaction("inflow", 1.day.ago.to_date, -500, account: depository_account)
-    @user.family.auto_match_transfers!
-    # Entry.delete_all in setup orphans the fixture transfer, so confirm only this one
-    Transfer.find_by!(outflow_transaction_id: outflow_entry.entryable_id).confirm!
-    visit transactions_url
-
-    within "#entry-group-" + Date.current.to_s + "-totals" do
-      assert_text "-$100.00" # transaction eleven from setup
-    end
-  end
-
   private
 
     def create_transaction(name, date, amount, category: nil, merchant: nil, tags: [], account: nil)

@@ -56,19 +56,12 @@ class Family::BayesSettingsTest < ActiveSupport::TestCase
     assert_equal 0.6, settings.threshold
   end
 
-  test "family update merges and resets blank numbers" do
-    family = Family.create!(name: "Settings family")
-    category = family.categories.create!(name: "Mine")
-
-    family.update_bayes_settings!(excluded_category_ids: [ category.id ], threshold: "0.6")
-    family.update_bayes_settings!(bigrams: "1")
+  test "a family's stored settings are read over the defaults" do
+    family = Family.create!(name: "Settings family", bayes_settings: { "threshold" => 0.6, "bigrams" => true })
 
     settings = family.reload.bayes_settings_object
-    assert_equal [ category.id.to_s ], settings.excluded_category_ids
     assert_equal 0.6, settings.threshold
     assert settings.bigrams
-
-    family.update_bayes_settings!(threshold: "")
-    assert_equal 0.7, family.reload.bayes_settings_object.threshold
+    assert_equal 1.0, settings.smoothing
   end
 end

@@ -1,5 +1,5 @@
 class Transaction < ApplicationRecord
-  include Entryable, Transferable, Ruleable, Splittable
+  include Entryable, Transferable
 
   belongs_to :category, optional: true
   belongs_to :merchant, optional: true
@@ -53,49 +53,6 @@ class Transaction < ApplicationRecord
 
   after_save :clear_merchant_unlinked_association, if: :merchant_id_previously_changed?
   after_save :supersede_automatic_category_claims, if: :saved_change_to_category_id?
-
-  # A leg that becomes a plain transfer (funds_movement, cc_payment) is left
-  # uncategorized (see UNCATEGORIZED_EXCLUDED_KINDS), so the Investment
-  # Contributions category its old kind gave it goes with that kind, as in
-  # Transfer#update_investment_contribution!. A category set in the same save,
-  # or one the user locked, stays.
-  after_save :drop_stale_contribution_category,
-             if: -> { saved_change_to_kind? && !saved_change_to_category_id? }
-
-  # Plain-transfer legs still carrying an Investment Contributions category
-  # from an older kind, where the user has not locked the category. One a
-  # rule of the user's set (and still holds) is theirs too: rules don't lock
-  # what they set, and a rule run after the kind change would set it again.
-  scope :with_stale_contribution_category, -> {
-    without_user_category_lock
-      .joins(:category)
-      .where(kind: UNCATEGORIZED_EXCLUDED_KINDS, categories: { name: Category.all_investment_contributions_names })
-      .where.not(category_from_sql("rule"))
-  }
-
-  # No lock on the category, or only one an automatic categorizer set itself
-  # while the category is still its value: the AI, which locks every category
-  # it assigns, or Bayes with lock_results. A category the user changed since
-  # is theirs, lock and all, as in Enrichable#clear_ai_cache and
-  # Family#clear_bayes_locks!.
-  scope :without_user_category_lock, -> {
-    where("transactions.locked_attributes ->> 'category_id' IS NULL")
-      .or(category_from("ai"))
-      .or(category_from("bayes", metadata: { locked_by_bayes: true }))
-  }
-
-  # Clears the Investment Contributions category from the plain-transfer legs
-  # in `scope` that still carry it without a lock of the user's, and touches
-  # their entries. Rechecked under each row's lock (reassign_category!), so a
-  # category or lock a user sets meanwhile is not overwritten. An automatic
-  # categorizer's lock and claim go with the category it set, leaving the leg
-  # as if never categorized. Returns how many it cleared.
-  def self.drop_stale_contribution_categories!(scope = all)
-    reassign_category!(scope.with_stale_contribution_category, nil) do |ids|
-      where(id: ids).update_all("locked_attributes = locked_attributes - 'category_id'")
-      drop_automatic_category_claims!(ids)
-    end
-  end
 
   # Drops the automatic categorizers' claim on these transactions' category,
   # so a lock on it counts as the user's even where it is the value they set:
@@ -154,20 +111,6 @@ class Transaction < ApplicationRecord
   validate :exchange_rate_must_be_valid
 
   private
-
-    # Checked and cleared in the database under the row lock rather than from
-    # this record's copy, which may predate a category a categorizer or the
-    # user set since it was loaded.
-    def drop_stale_contribution_category
-      return unless UNCATEGORIZED_EXCLUDED_KINDS.include?(kind)
-      return if self.class.drop_stale_contribution_categories!(self.class.where(id: id)).zero?
-
-      # Mirror the cleared row, so a later save or lock_attr! on this copy
-      # does not write the category or its lock back.
-      self.category_id, self.locked_attributes = self.class.where(id: id).pick(:category_id, :locked_attributes)
-      clear_attribute_changes([ :category_id, :locked_attributes ])
-    end
-
     def exchange_rate_must_be_valid
       if extra&.dig("exchange_rate_invalid")
         errors.add(:exchange_rate, "must be a number")
@@ -186,17 +129,16 @@ class Transaction < ApplicationRecord
     funds_movement: "funds_movement", # Movement of funds between accounts, excluded from budget analytics
     cc_payment: "cc_payment", # A CC payment, excluded from budget analytics (CC payments offset the sum of expense transactions)
     loan_payment: "loan_payment", # A payment to a Loan account, treated as an expense in budgets
-    one_time: "one_time", # A one-time expense/income, excluded from budget analytics
-    investment_contribution: "investment_contribution" # Transfer to investment/crypto account, treated as an expense in budgets
+    one_time: "one_time" # A one-time expense/income, excluded from budget analytics
   }
 
   # All kinds where money moves between accounts (transfer? returns true).
   # Used for search filters, rule conditions, and UI display.
-  TRANSFER_KINDS = %w[funds_movement cc_payment loan_payment investment_contribution].freeze
+  TRANSFER_KINDS = %w[funds_movement cc_payment loan_payment].freeze
 
   # Kinds excluded from budget/income-statement analytics.
-  # loan_payment and investment_contribution are intentionally NOT here —
-  # they represent real cash outflow from a budgeting perspective.
+  # loan_payment is intentionally NOT here — it is real cash outflow from a
+  # budgeting perspective.
   BUDGET_EXCLUDED_KINDS = %w[funds_movement one_time cc_payment].freeze
 
   # Kinds that never belong in the "Uncategorized" bucket, whichever surface
@@ -206,24 +148,14 @@ class Transaction < ApplicationRecord
   # categorize. Every other kind with a NULL category does.
   #
   # This is deliberately neither of the two lists above:
-  #   - vs TRANSFER_KINDS: loan_payment and investment_contribution are
-  #     budget-tracked outflows the dashboard counts under Uncategorized, so
-  #     hiding them left the dashboard figure unreproducible from the list
-  #     with no way to find the transactions (see #2592).
+  #   - vs TRANSFER_KINDS: loan_payment is a budget-tracked outflow the
+  #     dashboard counts under Uncategorized, so it has to be findable in the
+  #     list too.
   #   - vs BUDGET_EXCLUDED_KINDS: one_time is a real, categorizable
   #     expense/income that is only excluded from budget *analytics* so it
   #     doesn't skew medians. "Has no category" and "counts toward the
   #     budget" are different questions; only the former belongs here.
   UNCATEGORIZED_EXCLUDED_KINDS = %w[funds_movement cc_payment].freeze
-
-  # All valid investment activity labels (for UI dropdown)
-  ACTIVITY_LABELS = [
-    "Buy", "Sell", "Sweep In", "Sweep Out", "Dividend", "Reinvestment",
-    "Interest", "Fee", "Transfer", "Contribution", "Withdrawal", "Exchange", "Other"
-  ].freeze
-
-  # Internal movement labels that should be excluded from budget (auto cash management)
-  INTERNAL_MOVEMENT_LABELS = [ "Transfer", "Sweep In", "Sweep Out", "Exchange" ].freeze
 
   # Providers that support pending transaction flags
   # sorted
@@ -601,48 +533,6 @@ class Transaction < ApplicationRecord
 
   def pending?
     self.class.pending_extra?(extra)
-  end
-
-  def activity_security_id
-    return nil unless extra.is_a?(Hash)
-
-    nested_security = extra["security"]
-    extra["security_id"].presence || (nested_security["id"].presence if nested_security.is_a?(Hash))
-  end
-
-  UUID_FORMAT = /\A\h{8}-\h{4}-\h{4}-\h{4}-\h{12}\z/
-
-  # activity_security_id as the API and the data export emit it: a uuid
-  # string, or nil when extra holds anything else under the key.
-  def serializable_security_id
-    id = activity_security_id
-    id if id.is_a?(String) && id.match?(UUID_FORMAT)
-  end
-
-  # The provider's own type for this row, such as IBKR's "Withholding Tax",
-  # read from extra[<entry source>]["type"] where importers keep it. Only this
-  # string is exposed; the rest of the provider payload stays internal.
-  def provider_type
-    source = entry&.source
-    return nil if source.blank? || !extra.is_a?(Hash)
-
-    payload = extra[source]
-    type = payload["type"] if payload.is_a?(Hash)
-    type.presence if type.is_a?(String)
-  end
-
-  def activity_security
-    security_id = activity_security_id.to_s
-    return @activity_security = nil if security_id.blank?
-    return @activity_security if defined?(@activity_security_id) && @activity_security_id == security_id
-
-    @activity_security_id = security_id
-    @activity_security = Security.find_by(id: security_id)
-  end
-
-  def set_preloaded_activity_security(security)
-    @activity_security_id = security&.id&.to_s
-    @activity_security = security
   end
 
   # Potential duplicate matching methods

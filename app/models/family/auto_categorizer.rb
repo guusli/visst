@@ -1,200 +1,135 @@
-# Fills in the category of a family's uncategorized transactions with AI, after rules and Bayes,
-# and never over an answer that's locked. The requester of :categorize: Ai::GenerationJob runs it
-# one batch at a time.
-#
-# Ai::Generations::CategorizeTransactions answers on an LLM, and its judgement
-# (Ai::Judgements::CategorizeTransaction) on Jev, in one shape. Answers from a model with
-# `calibrated_confidence` (TypeSafe's Jev, directly or through OpenRouter) can be withheld by the
-# family's threshold; the others always apply. Shadow runs are the generation's own (Ai::ShadowJob).
+# Fills in the category of a family's uncategorized transactions with AI, never over one that's
+# locked. AutoCategorizeJob runs it one batch at a time.
 class Family::AutoCategorizer
-  include Ai::Requester
-  include RuleRun::AiProgress
-  ai_feature :categorize
+  INSTRUCTIONS = <<~TEXT.freeze
+    You categorize transactions for a personal finance app. You get the user's categories and a
+    list of transactions, both as JSON.
 
-  Error = Class.new(StandardError)
+    - Return one result per transaction, matched by transaction_id.
+    - Use a category_name exactly as given. Prefer a subcategory over its parent.
+    - Match expenses to expense categories and income to income categories.
+    - Return null when you're less than 60% confident, or when the description is generic (a card
+      terminal, a bank transfer, a cash withdrawal). A missing category is better than a wrong one.
+    - Payment processors such as "SQ *", "PAYPAL *" or "KLARNA*" are prefixes: go by the merchant
+      after them.
 
-  def ai_generation
-    ids = matching_transaction_ids
-    @cached_ids = cached_transaction_ids
-    @blocked_ids = protected_transaction_ids - @cached_ids
-    log_cache_usage(@cached_ids) if @cached_ids.any?
-    log_blocked_transactions(@blocked_ids) if @blocked_ids.any?
+    Answer with only this JSON, without explanation:
+    {"categorizations": [{"transaction_id": "...", "category_name": "..."}]}
+  TEXT
 
-    if ids.empty?
-      Rails.logger.info("No transactions to auto-categorize for family #{family.id}")
-      return
-    end
-    Rails.logger.info("Auto-categorizing #{ids.size} transactions for family #{family.id}")
-
-    if categories_input.empty?
-      log_no_categories
-      raise Error, "No categories available for auto-categorization"
-    end
-
-    log_jev_fallback
-    transactions = scope_for(ids).preload(:merchant, :entry).in_order_of(:id, ids)
-    Ai::Generations::CategorizeTransactions.new(transactions: transactions_input(transactions), categories: categories_input, family:)
+  def initialize(family, transaction_ids:)
+    @family = family
+    @transaction_ids = transaction_ids
   end
 
-  def apply_ai(result)
-    decisions = result.value[:categorizations]
-    modified_count = 0
-    categorized_transaction_ids = []
-    withheld = []
+  # Returns how many transactions got a category.
+  def auto_categorize
+    transactions = categorizable.preload(:merchant, :entry).to_a
+    return 0 if transactions.empty? || categories.empty?
 
-    # One transaction with the progress update: a deadlock rolls the batch back, so its retry
-    # counts every change it makes.
-    ActiveRecord::Base.transaction do
-      live_category_ids = locked_category_ids(decisions)
-      # Locked until the batch commits, so a user's edit lands before the lock check or after the batch.
-      scope_for(decided(decisions.map { _1[:transaction_id] })).preload(:merchant, :entry).lock.each do |transaction|
-        decision = decisions.find { _1[:transaction_id] == transaction.id }
-        category_id = categories_input.find { |c| c[:name] == decision&.dig(:category_name) }&.dig(:id)
-        next unless live_category_ids.include?(category_id)
+    provider = Provider::Openai.from_settings
+    return 0 unless provider
 
-        # Withheld rather than applied: the transaction is left unlocked and still enrichable, so a
-        # later run (or a better model) can try again. Applying a coin-flip guess and locking it
-        # would be worse than leaving it blank, because the lock stops anything else correcting it.
-        if withhold?(decision, result.route_for(transaction.id))
-          withheld << { transaction_id: transaction.id, category_name: decision[:category_name], confidence: decision[:confidence] }
-          next
-        end
-
-        categorized_transaction_ids << transaction.id
-        was_modified = transaction.enrich_attribute(:category_id, category_id, source: "ai")
-        transaction.lock_attr!(:category_id)
-        modified_count += 1 if was_modified
-      end
-
-      report_batch(result, modified: modified_count)
-    end
-
-    DebugLogEntry.capture(
-      category: "auto_categorization", level: "info", message: "AI categorization completed",
-      source: self.class.name, family:, provider: result.route&.endpoint&.name,
-      metadata: {
-        requested_transaction_ids: transaction_ids - result.remaining_ids,
-        categorized_transaction_ids:,
-        cached_transaction_ids: @cached_ids,
-        blocked_transaction_ids: @blocked_ids,
-        modified_count:,
-        confidence_threshold: family.effective_categorization_confidence_threshold,
-        withheld_low_confidence: withheld
-      }.compact
+    answer = provider.complete_json(
+      instructions: INSTRUCTIONS,
+      input: { categories: categories_input, transactions: transactions.map { transaction_input(_1) } }.to_json,
+      schema: schema(transactions),
+      schema_name: "transaction_categories"
     )
-
-    modified_count
-  end
-
-  # A shadow run's generation: these transactions as they are now. The primary's answer is
-  # applied by then, so they're read without `scope_for`'s uncategorized and unlocked filters.
-  def ai_shadow_generation
-    transactions = family.transactions.where(id: transaction_ids).includes(:merchant, :entry)
-    return if transactions.none? || categories_input.empty?
-
-    Ai::Generations::CategorizeTransactions.new(transactions: transactions_input(transactions), categories: categories_input, family:)
-  end
-
-  def ai_failed(error)
-    release_unhandled
-    @rule_run&.fail_job!(error:, source: self.class.name, transaction_ids:)
-    DebugLogEntry.capture(
-      category: "auto_categorization", level: "error", message: "AI categorization failed",
-      source: self.class.name, family:,
-      metadata: { error_class: error.class.name, error_message: error.message.truncate(500), requested_transaction_ids: transaction_ids,
-                  outstanding_count: @window&.outstanding }.compact
-    )
+    categorized_ids = apply(decisions_from(answer))
+    log(provider, asked: transactions.size, categorized_ids:)
+    categorized_ids.size
   end
 
   private
-    # The instance chose Jev, but the config left it out because RubyLLM can't reach its endpoint.
-    # Without this the only symptom is categorization silently running on the LLM. The endpoint is
-    # redacted, because a gateway URL can carry a key.
-    def log_jev_fallback
-      return unless Ai::LegacyEnvConfig.categorization_provider == "jev" && Ai::LegacyEnvConfig::Jev.configured?
+    attr_reader :family, :transaction_ids
 
-      endpoint = Ai::LegacyEnvConfig::Jev.effective_endpoint
-      reason = Ai::LegacyEnvConfig::Jev.unreachable_reason(endpoint)
-      return unless reason
-
-      DebugLogEntry.capture(
-        category: "auto_categorization", level: "error", message: "Jev is misconfigured; falling back to the LLM provider",
-        source: self.class.name, family:, provider: "jev",
-        metadata: { endpoint: Ai::LegacyEnvConfig::Jev.endpoint_origin(endpoint), reason:,
-                    detail: Ai::LegacyEnvConfig::Jev::UNSUPPORTED.fetch(reason) }
-      )
+    # Read again when the answer is applied, so nothing changed meanwhile is overwritten.
+    # Callers `preload`, not `includes`: the entries condition would turn `includes` into outer
+    # joins, and Postgres refuses the apply step's FOR UPDATE on those.
+    def categorizable
+      family.transactions.with_entry
+            .where(id: transaction_ids, category_id: nil, entries: { excluded: false })
+            .where.not(kind: Transaction::UNCATEGORIZED_EXCLUDED_KINDS)
+            .enrichable(:category_id)
     end
 
-    def log_no_categories
-      Rails.logger.error("Cannot auto-categorize transactions for family #{family.id}: no categories available")
-      DebugLogEntry.capture(
-        category: "auto_categorization", level: "error", message: "AI categorization failed: no categories available",
-        source: self.class.name, family:, metadata: { requested_transaction_ids: transaction_ids }
-      )
+    def categories = @categories ||= family.categories.includes(:parent).to_a
+
+    def categories_input = categories.map { { name: _1.name, parent: _1.parent&.name }.compact }
+
+    def transaction_input(transaction)
+      entry = transaction.entry
+      {
+        transaction_id: transaction.id,
+        amount: entry.amount.abs,
+        currency: entry.currency,
+        type: entry.classification,
+        description: [ entry.name, entry.notes ].compact_blank.join(" "),
+        merchant: transaction.merchant&.name
+      }.compact
     end
 
-    # Only answers from a model with calibrated confidence can be gated, and one that
-    # arrives without a confidence is malformed, so it's withheld: nil becomes 0, below any
-    # positive threshold.
-    def withhold?(decision, route)
-      threshold = family.effective_categorization_confidence_threshold
-      threshold.positive? && route&.model&.capable?(:calibrated_confidence) && decision[:confidence].to_f < threshold
+    def schema(transactions)
+      {
+        type: "object",
+        properties: {
+          categorizations: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                transaction_id: { type: "string", enum: transactions.map(&:id) },
+                category_name: { type: %w[string null], enum: [ *categories.map(&:name).uniq, nil ] }
+              },
+              required: %w[transaction_id category_name],
+              additionalProperties: false
+            }
+          }
+        },
+        required: %w[categorizations],
+        additionalProperties: false
+      }
     end
 
-    # The chosen categories that still exist, locked until the batch commits: the prompt's list was
-    # read before the AI answered, and a category deleted since would fail the batch on the
-    # foreign key.
-    def locked_category_ids(decisions)
-      names = decisions.filter_map { _1[:category_name] }
-      ids = categories_input.select { names.include?(_1[:name]) }.map { _1[:id] }
-      family.categories.where(id: ids).lock.pluck(:id)
-    end
-
-    def categories_input
-      @categories_input ||= family.categories.map do |category|
-        { id: category.id, name: category.name, is_subcategory: category.subcategory?, parent_id: category.parent_id }
+    # { transaction id => category id }, leaving out what doesn't name a category of the family's.
+    def decisions_from(answer)
+      Array(answer["categorizations"]).grep(Hash).each_with_object({}) do |item, decisions|
+        category = category_named(item["category_name"])
+        decisions[item["transaction_id"].to_s] = category.id if category
       end
     end
 
-    def cached_transaction_ids
-      protected_transactions.where(Transaction.category_from_sql("ai")).pluck(:id)
+    # Small models vary case and punctuation: "food and drink" is "Food & Drink".
+    def category_named(name)
+      return if name.blank?
+
+      categories.find { _1.name == name } || categories.find { normalized(_1.name) == normalized(name) }
     end
 
-    def protected_transaction_ids = protected_transactions.pluck(:id)
+    def normalized(name) = name.to_s.downcase.gsub("&", "and").gsub(/[^\p{L}\p{N}]/, "")
 
-    def protected_transactions
-      family.transactions
-            .where(id: transaction_ids)
-            .where(Arel.sql("transactions.locked_attributes ? :attribute"), attribute: "category_id")
+    # Locks the category it sets, so a later run doesn't ask again; a person's own edit still wins.
+    def apply(decisions)
+      Transaction.transaction do
+        # A category deleted while the model answered would fail the whole batch.
+        category_ids = family.categories.where(id: decisions.values).lock.pluck(:id)
+
+        categorizable.where(id: decisions.keys).preload(:entry).lock.filter_map do |transaction|
+          category_id = decisions[transaction.id]
+          next unless category_ids.include?(category_id)
+
+          transaction.enrich_attribute(:category_id, category_id, source: "ai")
+          transaction.lock_attr!(:category_id)
+          transaction.id
+        end
+      end
     end
 
-    def log_cache_usage(cached_transaction_ids)
+    def log(provider, asked:, categorized_ids:)
       DebugLogEntry.capture(
-        category: "auto_categorization", level: "info", message: "AI categorization cache used",
-        source: self.class.name, family:, metadata: { cached_transaction_ids: }
+        category: "auto_categorization", level: "info", message: "AI categorized #{categorized_ids.size} of #{asked} transactions",
+        source: self.class.name, family:, metadata: { model: provider.model, categorized_transaction_ids: categorized_ids }
       )
-    end
-
-    def log_blocked_transactions(blocked_transaction_ids)
-      DebugLogEntry.capture(
-        category: "auto_categorization", level: "info", message: "AI categorization blocked by enrichment protection",
-        source: self.class.name, family:, metadata: { blocked_transaction_ids: }
-      )
-    end
-
-    # Excluded transactions are out of every report on purpose; a guessed
-    # category on them is noise, so the LLM is never asked about them.
-    # Plain transfers (funds_movement, cc_payment) carry no category
-    # (Transaction::UNCATEGORIZED_EXCLUDED_KINDS), so they are left out too, as
-    # Family#bayes_categorize_uncategorized leaves them out. Otherwise the AI
-    # could put back a category Transaction.drop_stale_contribution_categories!
-    # removed.
-    # Callers `preload`, not `includes`: the entries condition would turn `includes` into
-    # outer joins, and Postgres refuses the apply step's FOR UPDATE on those.
-    def scope_for(ids)
-      family.transactions.with_entry
-                         .where(id: ids, category_id: nil, entries: { excluded: false })
-                         .where.not(kind: Transaction::UNCATEGORIZED_EXCLUDED_KINDS)
-                         .enrichable(:category_id)
     end
 end

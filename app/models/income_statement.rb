@@ -26,13 +26,11 @@ class IncomeStatement
 
     total_income = result.select { |t| t.classification == "income" }.sum(&:total)
     total_expense = result.select { |t| t.classification == "expense" }.sum(&:total)
-    total_invested = result.select { |t| t.classification == "investment" }.sum(&:total)
 
     ScopeTotals.new(
       transactions_count: result.sum(&:transactions_count),
       income_money: Money.new(total_income, family.currency),
-      expense_money: Money.new(total_expense, family.currency),
-      invested_money: Money.new(total_invested, family.currency)
+      expense_money: Money.new(total_expense, family.currency)
     )
   end
 
@@ -82,14 +80,6 @@ class IncomeStatement
     @income_totals_by_period[key] = build_period_total(classification: "income", period: period, tag_ids: tag_ids)
   end
 
-  # Money moved into investment accounts during the period, for a family that
-  # does not count it as spending. Zero for everyone else: their
-  # contributions are already part of expense_totals.
-  def invested_total(period: Period.current_month)
-    total = totals_for_period(period).select { |t| t.classification == "investment" }.sum(&:total)
-    Money.new(total, family.currency)
-  end
-
   def net_category_totals(period: Period.current_month)
     key = period_cache_key(period)
     @net_category_totals_by_period ||= {}
@@ -100,13 +90,7 @@ class IncomeStatement
 
     # Use a stable key for each category: id for persisted, invariant token for synthetic
     cat_key = ->(ct) {
-      if ct.category.uncategorized?
-        :uncategorized
-      elsif ct.category.other_investments?
-        :other_investments
-      else
-        ct.category.id
-      end
+      ct.category.uncategorized? ? :uncategorized : ct.category.id
     }
 
     expense_by_cat = expense.category_totals.reject { |ct| ct.category.subcategory? }.index_by { |ct| cat_key.call(ct) }
@@ -190,7 +174,7 @@ class IncomeStatement
   end
 
   # Accounts actually reflected in totals/totals_for: visible, not excluded
-  # from reports, not tax-advantaged, and (when scoped to a user) included in
+  # from reports, and (when scoped to a user) included in
   # that user's finances. Callers offering an account filter (e.g. a
   # dashboard widget) should build their options from this, not a broader
   # "accessible accounts" list, or selecting an ineligible account silently
@@ -198,8 +182,6 @@ class IncomeStatement
   def eligible_accounts
     @eligible_accounts ||= begin
       scope = family.accounts.visible.included_in_reports
-      tax_advantaged_ids = family.tax_advantaged_account_ids
-      scope = scope.where.not(id: tax_advantaged_ids) if tax_advantaged_ids.present?
       scope = scope.merge(Account.included_in_finances_for(user)) if user
       scope
     end
@@ -209,8 +191,6 @@ class IncomeStatement
   # totals before the median is taken, and `period` limits the median to the
   # months inside it. Months with no spending are left out either way. Both
   # default to off, so existing callers are unchanged.
-  # The retirement plan passes `investment_contribution`: money moved into an
-  # investment account is saving, not spending.
   def median_expense(interval: "month", category: nil, excluding_kinds: [], period: nil)
     if category.present?
       raise ArgumentError, "excluding_kinds and period are not supported with a category" if excluding_kinds.any? || period
@@ -239,13 +219,12 @@ class IncomeStatement
   end
 
   # Currencies of the entries the period's totals cover. `account_ids` narrows
-  # them to those accounts, matching `totals_for`. Pass `include_invested: false`
-  # where only income and expenses are shown.
-  def reportable_currencies(period:, account_ids: nil, include_invested: true)
+  # them to those accounts, matching `totals_for`.
+  def reportable_currencies(period:, account_ids: nil)
     scope = period_transactions(period)
     scope = scope.where(entries: { account_id: account_ids }) if account_ids.present?
 
-    Totals.new(family, transactions_scope: scope, date_range: period.date_range, included_account_ids:).currencies(include_invested:)
+    Totals.new(family, transactions_scope: scope, date_range: period.date_range, included_account_ids:).currencies
   end
 
   # The accounts these reports count; nil means every family account.
@@ -258,7 +237,7 @@ class IncomeStatement
   end
 
   private
-    ScopeTotals = Data.define(:transactions_count, :income_money, :expense_money, :invested_money)
+    ScopeTotals = Data.define(:transactions_count, :income_money, :expense_money)
     PeriodTotal = Data.define(:classification, :total, :currency, :category_totals)
     CategoryTotal = Data.define(:category, :total, :currency, :weight)
     NetCategoryTotals = Data.define(:net_expense_categories, :net_income_categories, :total_net_expense, :total_net_income, :currency)
@@ -283,20 +262,15 @@ class IncomeStatement
       classification_total = totals.sum(&:total)
 
       uncategorized_category = family.categories.uncategorized
-      other_investments_category = family.categories.other_investments
 
-      category_totals = [ *categories, uncategorized_category, other_investments_category ].map do |category|
+      category_totals = [ *categories, uncategorized_category ].map do |category|
         parent_category_total = if category.uncategorized?
-          # Regular uncategorized: NULL category_id and NOT uncategorized investment
-          totals.select { |t| t.category_id.nil? && !t.is_uncategorized_investment }&.sum(&:total) || 0
-        elsif category.other_investments?
-          # Other investments: NULL category_id AND is_uncategorized_investment
-          totals.select { |t| t.category_id.nil? && t.is_uncategorized_investment }&.sum(&:total) || 0
+          totals.select { |t| t.category_id.nil? }&.sum(&:total) || 0
         else
           totals.select { |t| t.category_id == category.id }&.sum(&:total) || 0
         end
 
-        children_totals = if category.synthetic?
+        children_totals = if category.uncategorized?
           0
         else
           totals.select { |t| t.parent_category_id == category.id }&.sum(&:total) || 0
@@ -415,8 +389,7 @@ class IncomeStatement
         family.tags_version,
         family.accounts_status_version,
         family.currency,
-        ExchangeRate.updated_at_version,
-        family.investment_contributions_as_spending?
+        ExchangeRate.updated_at_version
       ]
     end
 

@@ -54,16 +54,14 @@
         <% split_locked = @entry.split_child? || @entry.split_parent? %>
         <% edit_locked = !can_edit_entry? %>
         <% annotate_locked = !can_annotate_entry? %>
-        <%# Name, category, merchant and tags each get their own form: rules
-            (immediate ones included) can change them while the drawer is open,
-            and a shared form would send their stale values back on the next
-            save of a neighbouring field, overwriting and locking the rule's
-            result. %>
+        <%# Name, category, merchant and tags each get their own form: automatic
+            categorization can change them while the drawer is open, and a shared
+            form would send their stale values back on the next save of a
+            neighbouring field, overwriting and locking the result. %>
         <%= styled_form_with model: @entry,
               url: transaction_path(@entry),
               data: { controller: "auto-submit-form" } do |f| %>
-          <%= hidden_field_tag :grouped, "true" if params[:grouped] == "true" %>
-          <%= compact_row_context_fields %>
+          <%= row_context_fields %>
           <%# "change", not "blur": leaving the field untouched must not send its stale value. %>
           <%= f.text_field :name,
                 label: t(".name_label"),
@@ -75,8 +73,7 @@
               url: transaction_path(@entry),
               class: "space-y-2",
               data: { controller: "auto-submit-form" } do |f| %>
-          <%= hidden_field_tag :grouped, "true" if params[:grouped] == "true" %>
-          <%= compact_row_context_fields %>
+          <%= row_context_fields %>
           <%= f.date_field :date,
                 label: t(".date_label"),
                 disabled: @entry.linked? || split_locked || edit_locked,
@@ -101,8 +98,7 @@
           <%= styled_form_with model: @entry,
                 url: transaction_path(@entry),
                 data: { controller: "auto-submit-form" } do |f| %>
-            <%= hidden_field_tag :grouped, "true" if params[:grouped] == "true" %>
-            <%= compact_row_context_fields %>
+            <%= row_context_fields %>
             <% if @entry.transaction.category_editable? %>
               <%= f.fields_for :entryable do |ef| %>
                 <%= render DS::CategorySelect.new(
@@ -142,8 +138,7 @@
               url: transaction_path(@entry),
               class: "space-y-2",
               data: { controller: "auto-submit-form" } do |f| %>
-          <%= hidden_field_tag :grouped, "true" if params[:grouped] == "true" %>
-          <%= compact_row_context_fields %>
+          <%= row_context_fields %>
           <% unless @entry.transaction.transfer? %>
             <%= f.select :account,
                 options_for_select(
@@ -170,8 +165,7 @@
           <%= styled_form_with model: @entry,
                 url: transaction_path(@entry),
                 data: { controller: "auto-submit-form" } do |f| %>
-            <%= hidden_field_tag :grouped, "true" if params[:grouped] == "true" %>
-            <%= compact_row_context_fields %>
+            <%= row_context_fields %>
             <%= f.fields_for :entryable do |ef| %>
               <%= render DS::TagSelect.new(
                     form: ef,
@@ -199,90 +193,6 @@
         </div>
       <% end %>
     <% end %>
-    <%# Split children list for split parent %>
-    <% if @entry.split_parent? %>
-      <% dialog.with_section(title: t("splits.show.title"), open: true) do %>
-        <div class="px-3 py-2 space-y-2">
-          <p class="text-xs text-secondary"><%= t("splits.show.description") %></p>
-          <% @entry.child_entries.in_split_order.includes(:entryable).each do |child| %>
-            <div class="flex items-center justify-between p-2 rounded-lg border border-primary">
-              <div>
-                <p class="text-sm font-medium text-primary"><%= child.name %></p>
-                <p class="text-xs text-secondary"><%= child.entryable.try(:category)&.name || t("splits.new.uncategorized") %></p>
-              </div>
-              <p class="text-sm font-medium privacy-sensitive <%= child.amount.negative? ? "text-green-600" : "text-primary" %>">
-                <%= format_money(-child.amount_money) %>
-              </p>
-            </div>
-          <% end %>
-          <div class="flex items-center gap-3 pt-2">
-            <%= render DS::Link.new(
-              text: t("splits.child.edit_split"),
-              icon: "pencil",
-              variant: "ghost",
-              size: :sm,
-              href: edit_transaction_split_path(@entry),
-              frame: :modal
-            ) %>
-            <%= render DS::Button.new(
-              text: t("splits.show.unsplit_button"),
-              icon: "undo-2",
-              variant: "ghost",
-              size: :sm,
-              class: "text-destructive",
-              href: transaction_split_path(@entry),
-              method: :delete,
-              confirm: CustomConfirm.new(title: t("splits.show.unsplit_title"), body: t("splits.show.unsplit_confirm"), btn_text: t("splits.show.unsplit_button"), destructive: true),
-              frame: "_top"
-            ) %>
-          </div>
-        </div>
-      <% end %>
-    <% end %>
-
-    <%# For split child, show parent info and actions %>
-    <% if @entry.split_child? %>
-      <% dialog.with_section(title: t("splits.child.title"), open: true) do %>
-        <div class="px-3 py-2">
-          <% parent = @entry.parent_entry %>
-          <% if parent %>
-            <div class="p-3 rounded-lg border border-secondary space-y-3">
-              <div class="flex items-center justify-between">
-                <div>
-                  <p class="text-sm font-medium text-primary"><%= parent.name %></p>
-                  <p class="text-xs text-secondary"><%= parent.date.strftime("%b %d, %Y") %></p>
-                </div>
-                <p class="text-sm font-medium privacy-sensitive text-primary">
-                  <%= format_money(-parent.amount_money) %>
-                </p>
-              </div>
-              <div class="flex items-center gap-3 border-t border-primary pt-2">
-                <%= render DS::Link.new(
-                  text: t("splits.child.edit_split"),
-                  icon: "pencil",
-                  variant: "ghost",
-                  size: :sm,
-                  href: edit_transaction_split_path(parent),
-                  frame: :modal
-                ) %>
-                <%= render DS::Button.new(
-                  text: t("splits.child.unsplit"),
-                  icon: "undo-2",
-                  variant: "ghost",
-                  size: :sm,
-                  class: "text-destructive",
-                  href: transaction_split_path(parent),
-                  method: :delete,
-                  confirm: CustomConfirm.new(title: t("splits.show.unsplit_title"), body: t("splits.show.unsplit_confirm"), btn_text: t("splits.show.unsplit_button"), destructive: true),
-                  frame: "_top"
-                ) %>
-              </div>
-            </div>
-          <% end %>
-        </div>
-      <% end %>
-    <% end %>
-
     <% if can_edit_entry? %>
       <% dialog.with_section(title: t(".settings")) do %>
         <% unless @entry.split_parent? %>
@@ -291,8 +201,7 @@
                   url: transaction_path(@entry),
                   class: "p-3",
                   data: { controller: "auto-submit-form" } do |f| %>
-              <%= hidden_field_tag :grouped, "true" if params[:grouped] == "true" %>
-              <%= compact_row_context_fields %>
+              <%= row_context_fields %>
               <div class="flex cursor-pointer items-center gap-4 justify-between">
                 <div class="text-sm space-y-1">
                   <h4 class="text-primary"><%= t(".exclude") %></h4>
@@ -309,8 +218,7 @@
                   url: transaction_path(@entry),
                   class: "p-3",
                   data: { controller: "auto-submit-form" } do |f| %>
-              <%= hidden_field_tag :grouped, "true" if params[:grouped] == "true" %>
-              <%= compact_row_context_fields %>
+              <%= row_context_fields %>
               <%= f.fields_for :entryable do |ef| %>
                 <div class="flex cursor-pointer items-center gap-4 justify-between">
                   <div class="text-sm space-y-1">
@@ -324,22 +232,6 @@
                 </div>
               <% end %>
             <% end %>
-          </div>
-        <% end %>
-        <%# Split Transaction %>
-        <% if @entry.transaction.splittable? %>
-          <div class="flex items-center justify-between gap-4 p-3">
-            <div class="text-sm space-y-1">
-              <h4 class="text-primary"><%= t("splits.show.button_title") %></h4>
-              <p class="text-secondary"><%= t("splits.show.button_description") %></p>
-            </div>
-            <%= render DS::Link.new(
-              text: t("splits.show.button"),
-              icon: "split",
-              variant: "outline",
-              href: new_transaction_split_path(@entry),
-              frame: :modal
-            ) %>
           </div>
         <% end %>
         <% unless @entry.split_child? %>
@@ -371,10 +263,6 @@
                 frame: :modal
               ) %>
             </div>
-          <% end %>
-          <% if offer_create_rule? %>
-            <!-- Create Rule -->
-            <%= render "transactions/create_rule", entry: @entry %>
           <% end %>
         <% end %>
         <%# Delete Transaction Form - hidden for split children %>

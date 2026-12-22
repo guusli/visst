@@ -99,48 +99,6 @@ class ExchangeRate::BalanceRefreshTest < ActiveSupport::TestCase
     assert_equal [ @date ], @account.syncs.pluck(:window_start_date)
   end
 
-  # A security priced in another currency is converted into the account's
-  # when its holdings are built, at 1:1 when there is no rate, and the holding
-  # is stored in the account's currency -- so it is found by its price.
-  test "an account holding a security priced in the changed currency is synced" do
-    security = Security.create!(ticker: "EURX#{SecureRandom.hex(3)}", name: "EUR fund")
-    Security::Price.create!(security: security, date: @date, price: 100, currency: "EUR")
-    @account.holdings.create!(security: security, date: @date, qty: 1, price: 100, amount: 100, currency: "USD")
-    ExchangeRate.create!(from_currency: "EUR", to_currency: "USD", date: @date, rate: 1.1)
-
-    ExchangeRate::BalanceRefresh.schedule([ { from: "EUR", to: "USD", date: @date, stored_at: Time.current } ])
-
-    assert_equal [ @date ], @account.syncs.pluck(:window_start_date)
-  end
-
-  # A trade that moves shares without cash (a transfer or split, imported at
-  # amount 0) still prices its security in the trade's currency for the
-  # holdings built from it, at 1:1 without a rate -- with no provider price
-  # and the holding kept in the account's currency, only the trade shows it.
-  test "an account with a zero-amount trade priced in the changed currency is synced" do
-    security = Security.create!(ticker: "EURT#{SecureRandom.hex(3)}", name: "EUR transfer")
-    trade_date = @date + 2.days
-    eur_share_transfer(account: @account, security: security, date: trade_date, qty: 10)
-    @account.holdings.create!(security: security, date: trade_date, qty: 10, price: 50, amount: 500, currency: "USD")
-    ExchangeRate.create!(from_currency: "EUR", to_currency: "USD", date: @date, rate: 1.1)
-
-    ExchangeRate::BalanceRefresh.schedule([ { from: "EUR", to: "USD", date: @date, stored_at: Time.current } ])
-
-    assert_equal [ trade_date ], @account.syncs.pluck(:window_start_date)
-  end
-
-  # A trade with no shares (interest, a dividend) prices nothing: the holdings
-  # skip it, so a rate for its currency changes nothing it fed.
-  test "a zero-quantity trade in the changed currency does not sync its account" do
-    security = Security.create!(ticker: "EURI#{SecureRandom.hex(3)}", name: "EUR income")
-    eur_share_transfer(account: @account, security: security, date: @date, qty: 0)
-    ExchangeRate.create!(from_currency: "EUR", to_currency: "USD", date: @date, rate: 1.1)
-
-    assert_no_difference "Sync.count" do
-      ExchangeRate::BalanceRefresh.schedule([ { from: "EUR", to: "USD", date: @date, stored_at: Time.current } ])
-    end
-  end
-
   # A valuation sets the balance whatever its amount, so a zero one (an
   # account reset to nothing) needs a rate like any other and is dropped
   # without one.

@@ -10,19 +10,12 @@ class TransfersController < ApplicationController
   def show
     @categories = Current.family.categories.alphabetically_by_hierarchy
     @tags = Current.family.tags.alphabetically
-    assign_compact_row_context
+    assign_row_context
 
-    # Switching the investment contribution needs write access to BOTH
-    # transfer endpoints. Gating the view controls on this avoids showing a
-    # CTA that the controller would reject via `require_account_permission!`
-    # for read-only sharers.
     endpoint_ids = [ @transfer.from_account&.id, @transfer.to_account&.id ].compact
     # The drawer opens with access to the inflow side only; each side's own
     # transaction name is shown only to a user who can see that side's account.
     @readable_account_ids = Account.accessible_by(Current.user).where(id: endpoint_ids).distinct.pluck(:id)
-    writable_endpoint_count = Account.writable_by(Current.user).where(id: endpoint_ids).distinct.count
-    both_endpoints_writable = endpoint_ids.size == 2 && writable_endpoint_count == 2
-    @can_switch_investment_contribution = both_endpoints_writable && @transfer.investment_contribution_switchable?
   end
 
   def update
@@ -36,12 +29,11 @@ class TransfersController < ApplicationController
 
     begin
       # The transfer row before any leg, the order unlinking, confirm! and
-      # Entry#unsplit! take them in, so an edit racing an unlink cannot deadlock.
+      # Transfer#destroy! take them in, so an edit racing an unlink cannot deadlock.
       @transfer.with_edit_lock do
         update_transfer_status
         update_transfer_fees_and_amount
         update_transfer_details
-        update_investment_contribution
       end
     rescue Transfer::Removed
       return redirect_after_unsaved_update(t(".removed"))
@@ -50,34 +42,12 @@ class TransfersController < ApplicationController
       return redirect_after_unsaved_update(t(".busy"))
     end
 
-    # Compact-aware row replaces (mirrors TransactionsController#update): a
-    # bare `turbo_stream.replace(entry)` re-renders the full-size row and
-    # would clobber the compact layout (e.g. after editing tags in the
-    # transfer drawer, whose form auto-submits here).
-    @is_compact = Current.user.preview_features_enabled? && Current.user.transactions_compact?
-    is_flat_compact = @is_compact && !Current.user.transactions_group_by_date?
-    assign_compact_row_context
-    @accessible_account_ids ||= Current.user.accessible_accounts.pluck(:id) if @is_compact
-    @transfer_legs = [ @transfer.outflow_transaction.entry, @transfer.inflow_transaction.entry ].map do |entry|
-      entry.reload
-      running_balance = nil
-      hide_balance = true
-      if is_flat_compact
-        running_balance = Account::RunningBalanceCalculator.new([ entry ]).running_balances[entry.id]
-        hide_balance = @view_ctx != "account" || @is_filtered ? true : false
-      end
-      { entry: entry, in_split_group: helpers.in_split_group?(entry, params[:grouped]), running_balance: running_balance, hide_balance: hide_balance, flat: is_flat_compact }
-    end
+    assign_row_context
+    @transfer_entries = [ @transfer.outflow_transaction.entry, @transfer.inflow_transaction.entry ].each(&:reload)
 
     respond_to do |format|
       format.html { redirect_back_or_to transactions_url, notice: t(".success") }
-      format.turbo_stream do
-        # The switch moves the amount in or out of the page's expense totals,
-        # which the row replacements in update.turbo_stream would leave stale.
-        if transfer_update_params.key?(:investment_contribution)
-          stream_redirect_to(request.referer.presence || transactions_url)
-        end
-      end
+      format.turbo_stream
     end
   end
 
@@ -178,9 +148,8 @@ class TransfersController < ApplicationController
     # "Transfer?" hint now pairs with one of them (a pair touching a transfer
     # is never offered, so destroying it can free one), each drawn with that
     # hint as the list would. Empty, and the page reloads, when the user can
-    # no longer see either leg, when a freed row sits inside a split group
-    # (it needs the group's context), or when more rows than
-    # MAX_REDRAWN_PAIRED_ROWS were freed.
+    # no longer see either leg, or when more rows than MAX_REDRAWN_PAIRED_ROWS
+    # were freed.
     def redrawn_entries
       leg_ids = [ @transfer.inflow_transaction_id, @transfer.outflow_transaction_id ]
       legs = accessible_transaction_entries(leg_ids)
@@ -188,7 +157,7 @@ class TransfersController < ApplicationController
 
       @transfer_hint_transaction_ids = Current.family.transfer_hint_pair_ids(legs.map(&:entryable), user: Current.user)
       others = accessible_transaction_entries(@transfer_hint_transaction_ids.to_a - leg_ids)
-      return [] if others.size > MAX_REDRAWN_PAIRED_ROWS || others.any? { |entry| entry.parent_entry_id.present? }
+      return [] if others.size > MAX_REDRAWN_PAIRED_ROWS
 
       legs + others
     end
@@ -201,9 +170,8 @@ class TransfersController < ApplicationController
 
     # Whether rejecting changes nothing on the page but the two legs' rows, so
     # those rows can be redrawn in place. Not when the transfer was confirmed
-    # (its legs go back to income and spending, moving the page's totals), has
-    # fees (rejecting deletes them), or has a leg drawn inside a split group
-    # (its row needs the group's context). Nor when both legs are on a list
+    # (its legs go back to income and spending, moving the page's totals) or has
+    # fees (rejecting deletes them). Nor when both legs are on a list
     # outside an account page: such a list draws a transfer once, by its
     # outflow (EntriesHelper#entries_by_date), so the inflow has no row to
     # redraw and its date group's count would be off.
@@ -212,7 +180,6 @@ class TransfersController < ApplicationController
 
       @transfer.pending? &&
         @transfer.fee_transactions.none? &&
-        !legs.where.not(parent_entry_id: nil).exists? &&
         (@view_ctx == "account" || legs.merge(Current.accessible_entries).count < 2)
     end
 
@@ -250,7 +217,7 @@ class TransfersController < ApplicationController
     end
 
     def transfer_update_params
-      params.require(:transfer).permit(:notes, :status, :category_id, :amount, :source_fee_amount, :destination_fee_amount, :investment_contribution)
+      params.require(:transfer).permit(:notes, :status, :category_id, :amount, :source_fee_amount, :destination_fee_amount)
     end
 
     def redirect_after_unsaved_update(alert)
@@ -266,12 +233,6 @@ class TransfersController < ApplicationController
       elsif transfer_update_params[:status] == "confirmed"
         @transfer.confirm!
       end
-    end
-
-    def update_investment_contribution
-      return unless transfer_update_params.key?(:investment_contribution)
-
-      @transfer.update_investment_contribution!(ActiveModel::Type::Boolean.new.cast(transfer_update_params[:investment_contribution]))
     end
 
     def update_transfer_details
@@ -305,9 +266,7 @@ class TransfersController < ApplicationController
       current_destination_fee = @transfer.derived_destination_fee_amount
       source_fee_changed = new_source_fee.present? && new_source_fee.to_d != current_source_fee
       dest_fee_changed = new_destination_fee.present? && new_destination_fee.to_d != current_destination_fee
-      # A split part's amount belongs to the split: changing it here would make
-      # the parts stop adding up to the parent.
-      amount_changed = new_amount.present? && new_amount.to_d != @transfer.amount.to_d && !split_part_leg?
+      amount_changed = new_amount.present? && new_amount.to_d != @transfer.amount.to_d
 
       return unless amount_changed || source_fee_changed || dest_fee_changed
 
@@ -344,10 +303,6 @@ class TransfersController < ApplicationController
       end
 
       @transfer.save!
-    end
-
-    def split_part_leg?
-      [ @transfer.outflow_transaction, @transfer.inflow_transaction ].any? { |transaction| transaction.entry.split_child? }
     end
 
     def update_fee_transaction(account:, old_fee:, new_fee:, name:)

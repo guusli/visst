@@ -3,8 +3,7 @@
   <div class="grid grid-cols-[1rem_1fr_5rem_6rem_6.5rem] gap-3 items-center px-5 py-3 bg-container hover:bg-container-hover">
     <input type="checkbox" name="entry_ids[]" value="<%= entry.id %>"
            checked class="checkbox checkbox--light shrink-0"
-           aria-label="<%= t("transactions.categorizes.entry_row.include_checkbox", name: entry.name) %>"
-           data-action="change->categorize#uncheckRule">
+           aria-label="<%= t("transactions.categorizes.entry_row.include_checkbox", name: entry.name) %>">
     <span class="min-w-0 font-medium text-primary truncate"><%= entry.name %></span>
     <span class="text-secondary whitespace-nowrap"><%= format_date(entry.date) %></span>
     <span class="privacy-sensitive font-medium text-right whitespace-nowrap <%= entry.amount.negative? ? "text-green-600" : "text-primary" %>">

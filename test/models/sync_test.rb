@@ -302,7 +302,7 @@ class SyncTest < ActiveSupport::TestCase
   end
 
   test "a late provider complete! cannot resurrect a cancelled sync" do
-    item = SimplefinItem.create!(family: families(:dylan_family), name: "SF Conn", access_url: "https://example.com/access")
+    item = create_enable_banking_item
     sync = Sync.create!(syncable: item, status: :syncing)
 
     # Simulates the Sidekiq job's in-memory copy, loaded before cancellation
@@ -311,7 +311,7 @@ class SyncTest < ActiveSupport::TestCase
     assert sync.request_cancel!
     assert_equal "stale", sync.reload.status
 
-    SimplefinItem::Syncer.new(item).send(:mark_completed, in_job_copy)
+    in_job_copy.finalize_if_all_children_finalized
 
     assert_equal "stale", sync.reload.status
   end
@@ -439,10 +439,10 @@ class SyncTest < ActiveSupport::TestCase
     Sync.for_family(family).incomplete.find_each(&:destroy)
     assert_not Sync.any_incomplete_for?(family)
 
-    mercury_item = mercury_items(:one)
-    incomplete = Sync.create!(syncable: mercury_item, status: :pending)
+    bank_item = enable_banking_items(:one)
+    incomplete = Sync.create!(syncable: bank_item, status: :pending)
     assert Sync.any_incomplete_for?(family),
-           "any_incomplete_for? should report true for an in-flight Mercury sync"
+           "any_incomplete_for? should report true for an in-flight bank sync"
 
     incomplete.update!(status: :completed)
     assert_not Sync.any_incomplete_for?(family)

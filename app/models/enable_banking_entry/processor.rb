@@ -377,7 +377,6 @@ class EnableBankingEntry::Processor
         allow_heuristic_matching: !plain_sibling_pending_match?,
         notes: notes,
         extra: extra,
-        investment_activity_label: investment_activity_label,
         # Claims that exact pending entry before the adapter falls back to
         # matching any pending entry of the same amount.
         pending_transaction_id: (settled_pending_id unless settled_pending_id == external_id)
@@ -511,21 +510,6 @@ class EnableBankingEntry::Processor
         Rails.logger.error "EnableBankingEntry::Processor - Failed to create merchant '#{merchant_name}': #{e.message}"
         nil
       end
-    end
-
-    # The adapter detects an investment account's activity label ("Dividend",
-    # "Interest", "Fee") from the start of the name. A combined
-    # "payee - description" name starts with the payee instead, so the label is
-    # detected from the bank description, and "" stops the adapter from reading
-    # one out of a payee such as "Dividend Growth Fund". nil leaves the adapter's
-    # name-based detection in place for every other name.
-    def investment_activity_label
-      return unless account.investment?
-
-      label = import_adapter.detect_activity_label(data.dig(:bank_transaction_code, :description), amount)
-      return label if label
-
-      "" if combined_name?
     end
 
     # True when #name is "payee - description", which #name records as it

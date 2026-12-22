@@ -1,14 +1,10 @@
 module ApplicationHelper
   include Pagy::Frontend
 
-  # Whether this user's own AI switch is all that stands between them and the
-  # feature: a family admin's switch is also the family's consent (Family#ai_consented?).
-  def ai_feature_needs_user_switch?(feature)
-    case Ai.availability(feature, family: Current.family, user: Current.user).reason
-    when :user_disabled then true
-    when :no_family_consent then Current.user&.admin? == true
-    else false
-    end
+  # Whether the user's own AI switch is all that stands between them and AI
+  # categorization.
+  def ai_categorization_off?
+    Provider::Openai.configured? && !Current.user.ai_enabled?
   end
 
   def product_name
@@ -28,24 +24,6 @@ module ApplicationHelper
   def styled_form_with(**options, &block)
     options[:builder] = StyledFormBuilder
     form_with(**options, &block)
-  end
-
-  # Locale-aware ordinal label for integers.
-  # English falls through to Ruby's ordinalize ("1st"); Catalan returns "1r"/"2n"/...
-  def localized_ordinal(number)
-    case I18n.locale
-    when :ca
-      n = number.to_i
-      suffix = case n
-      when 1, 3 then "r"
-      when 2 then "n"
-      when 4 then "t"
-      else "è"
-      end
-      "#{n}#{suffix}"
-    else
-      number.to_i.ordinalize
-    end
   end
 
   def icon(key, size: "md", color: "default", custom: false, as_button: false, **opts)
@@ -194,33 +172,6 @@ module ApplicationHelper
     return callback_enable_banking_items_url if Rails.env.production?
 
     ENV.fetch("DEV_WEBHOOKS_URL", root_url).chomp("/") + "/enable_banking_items/callback"
-  end
-
-  # Formats a holding quantity with adaptive precision based on the value size.
-  # Shows more decimal places for small quantities (common with crypto).
-  #
-  # @param qty [Numeric] The quantity to format
-  # @param exact [Boolean] Show the full stored precision, without rounding
-  # @return [String] Formatted quantity with appropriate precision
-  def format_quantity(qty, exact: false)
-    return "0" if qty.nil? || qty.zero?
-
-    abs_qty = qty.abs
-
-    precision = if exact
-      18    # Preserve the full stored precision for crypto quantities
-    elsif abs_qty >= 1
-      1     # "10.4"
-    elsif abs_qty >= 0.01
-      2     # "0.52"
-    elsif abs_qty >= 0.0001
-      4     # "0.0005"
-    else
-      8     # "0.00000052"
-    end
-
-    # Use strip_insignificant_zeros to avoid trailing zeros like "0.50000000"
-    number_with_precision(qty, precision: precision, strip_insignificant_zeros: true)
   end
 
   private

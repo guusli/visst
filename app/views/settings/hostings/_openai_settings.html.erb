@@ -49,10 +49,7 @@
                       inputmode: "text",
                       disabled: ENV["OPENAI_MODEL"].present?,
                       data: { "auto-submit-form-target": "auto" } %>
-  <p class="text-xs text-secondary mt-1">
-    <%= t(".model_required_help") %>
-    <%= t(".model_function_calling_help") %>
-  </p>
+  <p class="text-xs text-secondary mt-1"><%= t(".model_required_help") %></p>
 
   <%= form.select :openai_json_mode,
                   options_for_select(
@@ -62,7 +59,7 @@
                       [t(".json_mode_none"), "none"],
                       [t(".json_mode_json_object"), "json_object"]
                     ],
-                    ENV["LLM_JSON_MODE"].present? ? Ai::LegacyEnvConfig.openai_json_mode : Setting.openai_json_mode
+                    Provider::Openai.json_mode.to_s
                   ),
                   { label: t(".json_mode_label") },
                   { disabled: ENV["LLM_JSON_MODE"].present?,
@@ -73,23 +70,14 @@
     <h3 class="font-medium mb-1"><%= t(".budget_heading") %></h3>
     <p class="text-xs text-secondary mb-3"><%= t(".budget_description") %></p>
 
-    <%= form.number_field :llm_context_window,
-                          label: t(".context_window_label"),
-                          placeholder: "2048",
-                          value: ENV["LLM_CONTEXT_WINDOW"].present? ? Ai::LegacyEnvConfig.context_window : Setting.llm_context_window,
-                          min: 256,
-                          disabled: ENV["LLM_CONTEXT_WINDOW"].present?,
+    <%= form.number_field :llm_max_items_per_call,
+                          label: t(".max_items_per_call_label"),
+                          placeholder: Provider::Openai::DEFAULT_ITEMS_PER_CALL.to_s,
+                          value: ENV["LLM_MAX_ITEMS_PER_CALL"].present? ? Provider::Openai.items_per_call : Setting.llm_max_items_per_call,
+                          min: 1,
+                          disabled: ENV["LLM_MAX_ITEMS_PER_CALL"].present?,
                           data: { "auto-submit-form-target": "auto" } %>
-    <p class="text-xs text-secondary mt-1 mb-3"><%= t(".context_window_help") %></p>
-
-    <%= form.number_field :llm_max_response_tokens,
-                          label: t(".max_response_tokens_label"),
-                          placeholder: "512",
-                          value: ENV["LLM_MAX_RESPONSE_TOKENS"].presence || Setting.llm_max_response_tokens,
-                          min: 64,
-                          disabled: ENV["LLM_MAX_RESPONSE_TOKENS"].present?,
-                          data: { "auto-submit-form-target": "auto" } %>
-    <p class="text-xs text-secondary mt-1"><%= t(".max_response_tokens_help") %></p>
+    <p class="text-xs text-secondary mt-1"><%= t(".max_items_per_call_help") %></p>
   </div>
 
   <div class="pt-4 border-t border-secondary">

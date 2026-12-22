@@ -1,7 +1,6 @@
 class PagesController < ApplicationController
   include Periodable
 
-  CASHFLOW_INVESTED_COLOR = "#0d9488".freeze
 
   # Per-widget dashboard layout guardrails. Deterministic defaults the masonry
   # packer reads; users may override a grow widget's height via presets.
@@ -241,7 +240,6 @@ class PagesController < ApplicationController
       { key: key, title: "pages.dashboard.#{key}.title", visible: @accounts.any? }
     end
 
-    # Use IncomeStatement for all cashflow data (now includes categorized trades)
     def dashboard_income_statement
       @dashboard_income_statement ||= Current.family.income_statement
     end
@@ -255,8 +253,7 @@ class PagesController < ApplicationController
         dashboard_net_totals,
         dashboard_income_statement.income_totals(period: @period),
         dashboard_income_statement.expense_totals(period: @period),
-        Current.family.currency,
-        invested_total: dashboard_income_statement.invested_total(period: @period)
+        Current.family.currency
       )
     end
 
@@ -298,7 +295,7 @@ class PagesController < ApplicationController
       base.merge(col_span: col_span, height_preset: preset, height_px: DASHBOARD_HEIGHT_PRESETS.fetch(preset))
     end
 
-    def build_cashflow_sankey_data(net_totals, income_totals, expense_totals, currency, invested_total: nil)
+    def build_cashflow_sankey_data(net_totals, income_totals, expense_totals, currency)
       nodes = []
       links = []
       node_indices = {}
@@ -312,11 +309,10 @@ class PagesController < ApplicationController
 
       total_income = net_totals.total_net_income.to_f.round(2)
       total_expense = net_totals.total_net_expense.to_f.round(2)
-      total_invested = invested_total&.amount.to_f.round(2)
 
       # Central Cash Flow node, sized to whichever side is larger so a deficit
       # (outflows above income) still balances
-      capacity = [ total_income, (total_expense + total_invested).round(2) ].max
+      capacity = [ total_income, total_expense ].max
       cash_flow_idx = add_node.call("cash_flow_node", "Cash Flow", capacity, 100.0, "var(--color-success)")
 
       # Build netted subcategory data from raw totals
@@ -346,15 +342,8 @@ class PagesController < ApplicationController
         flow_direction: :outbound
       )
 
-      # Money moved into investments, for a family that does not count it as spending
-      if total_invested.positive?
-        percentage = capacity.zero? ? 0 : (total_invested / capacity * 100).round(1)
-        idx = add_node.call("invested_node", t("pages.dashboard.cashflow_preview.node_labels.invested"), total_invested, percentage, CASHFLOW_INVESTED_COLOR)
-        links << { source: cash_flow_idx, target: idx, value: total_invested, color: CASHFLOW_INVESTED_COLOR, percentage: percentage }
-      end
-
       # Surplus/Deficit
-      net = (total_income - total_expense - total_invested).round(2)
+      net = (total_income - total_expense).round(2)
       if net.positive?
         percentage = total_income.zero? ? 0 : (net / total_income * 100).round(1)
         idx = add_node.call("surplus_node", "Surplus", net, percentage, "var(--color-success)")
@@ -497,8 +486,7 @@ class PagesController < ApplicationController
             currency: ct.currency,
             percentage: ct.weight.round(1),
             color: ct.category.color.presence || Category::UNCATEGORIZED_COLOR,
-            icon: ct.category.lucide_icon,
-            clickable: !ct.category.other_investments?
+            icon: ct.category.lucide_icon
           }
         end
 
@@ -575,17 +563,15 @@ class PagesController < ApplicationController
         .reject { |ct| ct.total.zero? }
         .sort_by { |ct| -ct.total }
         .map do |ct|
-          clickable = !ct.category.other_investments?
           {
             id: "#{id_prefix}_#{IncomeStatement::CategoryNetting.key(ct.category)}",
             name: ct.category.name,
-            filter_value: clickable ? ct.category.filter_value : nil,
+            filter_value: ct.category.filter_value,
             amount: ct.total.to_f.round(2),
             currency: ct.currency,
             percentage: ring_total.zero? ? 0 : (ct.total.to_f / ring_total.to_f * 100).round(1),
             color: ct.category.color.presence || Category::UNCATEGORIZED_COLOR,
-            icon: ct.category.lucide_icon,
-            clickable: clickable
+            icon: ct.category.lucide_icon
           }
         end
     end
@@ -851,5 +837,4 @@ class PagesController < ApplicationController
         account_ids: account_ids
       }
     end
-
 end

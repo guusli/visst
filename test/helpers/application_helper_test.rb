@@ -34,19 +34,6 @@ class ApplicationHelperTest < ActionView::TestCase
     singleton_class.send(:remove_method, :lucide_icon) if singleton_class.method_defined?(:lucide_icon)
   end
 
-  test "#ai_feature_available? asks the router for the current family and user" do
-    user = users(:family_admin)
-    user.update!(ai_enabled: true)
-    Current.session = user.sessions.create!
-    use_ai_routes(chat: %w[openai/gpt-4.1-mini])
-
-    assert ai_feature_available?(:chat)
-    use_no_ai
-    assert_not ai_feature_available?(:chat)
-  ensure
-    Current.session = nil
-  end
-
   test "#title(page_title)" do
     title("Test Title")
     assert_equal "Test Title", content_for(:title)
@@ -55,42 +42,6 @@ class ApplicationHelperTest < ActionView::TestCase
   test "#header_title(page_title)" do
     header_title("Test Header Title")
     assert_equal "Test Header Title", content_for(:header_title)
-  end
-
-  test "#sidekiq_web_available? returns true when the route is mounted" do
-    named_routes = Struct.new(:defined) do
-      def route_defined?(name)
-        defined.fetch(name)
-      end
-    end
-
-    Rails.application.routes.stub(:named_routes, named_routes.new({ sidekiq_web_path: true })) do
-      assert sidekiq_web_available?
-    end
-  end
-
-  test "#sidekiq_web_available? returns false when the route is unavailable" do
-    named_routes = Struct.new(:defined) do
-      def route_defined?(name)
-        defined.fetch(name, false)
-      end
-    end
-
-    Rails.application.routes.stub(:named_routes, named_routes.new({})) do
-      assert_not sidekiq_web_available?
-    end
-  end
-
-  test "#sidekiq_web_available? returns true when only the url helper is defined" do
-    named_routes = Struct.new(:defined) do
-      def route_defined?(name)
-        defined.fetch(name, false)
-      end
-    end
-
-    Rails.application.routes.stub(:named_routes, named_routes.new({ sidekiq_web_url: true })) do
-      assert sidekiq_web_available?
-    end
   end
 
   def setup
@@ -215,34 +166,6 @@ class ApplicationHelperTest < ActionView::TestCase
   test "markdown returns an empty string for blank input" do
     assert_equal "", markdown(nil)
     assert_equal "", markdown("")
-  end
-
-  test "#mask_last4 masks all but the last 4 characters" do
-    assert_equal "•••7890", mask_last4("account-number-1234567890")
-    assert_equal "•••2345", mask_last4("12345")
-  end
-
-  test "#mask_last4 returns nil for blank input" do
-    assert_nil mask_last4(nil)
-    assert_nil mask_last4("")
-  end
-
-  test "#mask_last4 handles values shorter than 4 characters" do
-    assert_equal "•••12", mask_last4("12")
-  end
-
-  test "#ai_failure_message never shows provider text" do
-    suggestion = stub(error: "generation_failed")
-
-    assert_equal I18n.t("shared.ai_suggestion_failure.generation_failed"), ai_failure_message(suggestion)
-  end
-
-  test "#ai_failure_message words a router reason for the current user" do
-    user = users(:family_admin)
-    Current.stubs(:user).returns(user)
-    suggestion = stub(error: "not_configured")
-
-    assert_equal Ai::Availability.unavailable(:bill_setup, :not_configured).message_for(user), ai_failure_message(suggestion)
   end
 
   # `group-open:` matches any open ancestor `.group`, so a chevron inside a

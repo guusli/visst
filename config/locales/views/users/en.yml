@@ -10,11 +10,14 @@ en:
       email_change_initiated: Please check your new email address for confirmation
         instructions.
       success: Your profile has been updated.
+      last_super_admin_error: Cannot demote the last super admin in the system.
+      unauthorized: You are not authorized to perform this action
     resend_confirmation_email:
       success: A new confirmation email is queued to be sent.
       no_pending_change: No email change is currently pending!
     reset:
       success: Your account has been reset. Data will be deleted in the background in some time.
+      last_super_admin_error: Cannot demote the last super admin in the system.
       unauthorized: You are not authorized to perform this action
     reset_with_sample_data:
       success: Your account has been reset and sample data is being prepared. You’ll see demo data shortly.

@@ -50,13 +50,6 @@ class AccountsController < ApplicationController
       [ t("breadcrumbs.accounts"), accounts_path ],
       [ @account.name, nil ]
     ]
-    @chart_view = params[:chart_view] || "balance"
-    @tab = params[:tab]
-    # One reference date for everything on the page that is date-sensitive:
-    # the chart, its projection, the cards and the Schedule tab. Read
-    # separately, a render crossing midnight shows a chart projecting from one
-    # date beside a table shaded against another.
-    @as_of = Date.current
     @accessible_account_ids = Current.user.accessible_accounts.pluck(:id).to_set
     @reconciliation_indicator = if Current.family.manual_reconciliation?
       Account::ReconciliationIndicator.for_accounts([ @account ])[@account.id]
@@ -67,28 +60,6 @@ class AccountsController < ApplicationController
     entries = @account.entries.excluding_split_parents.search(@q.except(:balance_updates), family).reverse_chronological
       .includes(:entryable, account: [ :account_providers ])
     entries = entries.excluding_balance_updates unless show_balance_updates?
-
-    # Only for a response that will actually show the chart card. The payload
-    # runs the schedule and the projection; a Turbo frame request for the
-    # activity feed's `entries` frame (its pagination) renders the whole page
-    # and keeps one frame, so building it there was a full simulation per page
-    # turn for nothing.
-    #
-    # The chart and the Schedule tab's forecast card read the same projection,
-    # so it is built once here and handed to both. The Extra repayments tab's
-    # projection is built on the same date, and only when there is an extra
-    # to model; the chart draws it beside the others.
-    if @account.accountable.is_a?(Loan)
-      @loan_projection = @account.loan.payoff_projection(as_of: @as_of)
-      @extra_repayment = loan_extra_repayment
-      if @extra_repayment.applied?
-        @loan_extra_projection = @account.loan.payoff_projection(as_of: @as_of, extra: @extra_repayment.amount,
-                                                                 extra_frequency: @extra_repayment.frequency)
-      end
-    end
-    @chart_card_requested = chart_card_requested?
-    @loan_chart = loan_payoff_chart(@account, as_of: @as_of, period: @period, projection: @loan_projection,
-                                    extra_projection: @loan_extra_projection) if @chart_card_requested
 
     effective_default = if Current.user.preview_features_enabled? && Current.user.transactions_per_page.present?
       Current.user.transactions_per_page
@@ -110,11 +81,8 @@ class AccountsController < ApplicationController
     @pagy, @entries = pagy(
       entries,
       limit: per_page,
-      params: request.query_parameters.except("tab").merge("tab" => "activity")
+      params: request.query_parameters
     )
-
-    @compact_view = Current.user.preview_features_enabled? && Current.user.transactions_compact?
-    @group_by_date = Current.user.transactions_group_by_date?
 
     # Preload transfer associations only for Transaction entries
     txn_entryables = @entries.filter_map { |e| e.entryable if e.entryable_type == "Transaction" }
@@ -127,11 +95,6 @@ class AccountsController < ApplicationController
       }
     ).call
 
-    Transaction::ActivitySecurityPreloader.new(@entries).preload
-
-    # The preload and split-parent lookup below are intentionally scoped to the
-    # current page (@entries) — only this page is rendered, so a child entry
-    # whose split parent sits on another page deliberately won't resolve it.
     transactions = @entries.filter_map { |e| e.entryable if e.transaction? }
     if transactions.any?
       ActiveRecord::Associations::Preloader.new(
@@ -142,36 +105,7 @@ class AccountsController < ApplicationController
 
     @transfer_hint_transaction_ids = Current.family.transaction_ids_with_transfer_candidates(transactions, user: Current.user)
 
-    entry_ids = @entries.map(&:id)
-    @split_parent_entry_ids = Entry.split_parent_ids_among(entry_ids)
-
-    # Load split parent entries for grouped display (only when grouping is enabled)
-    @split_parents = if Current.user.show_split_grouped?
-      split_parent_ids = @entries.filter_map(&:parent_entry_id).uniq
-      if split_parent_ids.any?
-        Entry.where(id: split_parent_ids)
-             .includes(:account, entryable: [ :category, { merchant: { logo_attachment: :blob } } ])
-             .index_by(&:id)
-      else
-        {}
-      end
-    else
-      {}
-    end
-
-    @activity_feed_data = Account::ActivityFeedData.new(@account, @entries, split_parents: @split_parents)
-
-    # Running balance per entry for flat compact view only (when not grouped by date).
-    # Walks entries forward per account (Account::RunningBalanceCalculator) so
-    # each row reflects the balance immediately after that specific transaction,
-    # rather than the day's closing balance shared by every entry on the same date.
-    # Investment/holdings accounts intentionally keep the coarser per-day figure
-    # (see the calculator's docs) since intra-day holdings value can't be
-    # attributed to a single trade.
-    @running_balances = {}
-    if @compact_view && !@group_by_date && @entries.any?
-      @running_balances = Account::RunningBalanceCalculator.new(@entries + @split_parents.values).running_balances
-    end
+    @activity_feed_data = Account::ActivityFeedData.new(@account, @entries)
   end
 
   def sync
@@ -197,12 +131,11 @@ class AccountsController < ApplicationController
   # Mirrors TransactionsController#clear_filter, but simpler: the account
   # activity feed has no cross-request stored filters to update, so this only
   # needs to redirect with one param removed from the current query string.
-  # The chart's range and view stay: clearing an activity date a chart drag
+  # The chart's range stays: clearing an activity date a chart drag
   # set must not also reset the chart.
   def clear_filter
-    redirect_to account_path(@account, q: without_cleared_filter(activity_search_params.to_h), tab: "activity", page: params[:page], per_page: params[:per_page],
-                                       start_date: params[:start_date], end_date: params[:end_date],
-                                       chart_view: params[:chart_view])
+    redirect_to account_path(@account, q: without_cleared_filter(activity_search_params.to_h), page: params[:page], per_page: params[:per_page],
+                                       start_date: params[:start_date], end_date: params[:end_date])
   end
 
   def sparkline
@@ -296,12 +229,6 @@ class AccountsController < ApplicationController
   def unlink
     begin
       Account.transaction do
-        # Detach holdings from provider links before destroying them
-        provider_link_ids = @account.account_providers.pluck(:id)
-        if provider_link_ids.any?
-          Holding.where(account_provider_id: provider_link_ids).update_all(account_provider_id: nil)
-        end
-
         # The EnableBankingAccount survives as "unlinked", so it can be linked again later.
         @account.account_providers.reload.destroy_all
       end
@@ -351,50 +278,6 @@ class AccountsController < ApplicationController
     def render_logo_options(account)
       account.assign_attributes(params.permit(:institution_domain, :institution_name))
       render partial: "accounts/logo_field", locals: { account: account, candidates: Account::LogoFetcher.new(account).candidates }
-    end
-
-    # Built here rather than in the template: assembling a chart payload is
-    # domain work, and `show` asks for it exactly once per request, so there
-    # is nothing to memoise.
-    #
-    # The payload runs the schedule, the projection and a balance query from
-    # inputs this app does not fully control: `term_months` and `rate_type`
-    # arrive from providers, `start_date` and the rate schedule from the form,
-    # balances from sync. A raise in any of them costs the chart, not the page:
-    # nil is what the component already takes as "no chart", and the account
-    # page then renders exactly as it did before the chart existed. Reported,
-    # because a loan silently losing its chart is a bug someone has to see.
-    def loan_payoff_chart(account, as_of:, period:, projection: nil, extra_projection: nil)
-      return nil unless account.accountable.is_a?(Loan)
-
-      Loan::PayoffChart.new(account.loan, as_of: as_of, period: period, projection: projection,
-                            extra_projection: extra_projection).payload
-    rescue StandardError => e
-      Rails.logger.error("Loan payoff chart failed for account #{account.id}: #{e.class} - #{e.message}")
-      Sentry.capture_exception(e) { |scope| scope.set_tags(record_type: "Account", record_id: account.id) } if defined?(Sentry)
-      nil
-    end
-
-    # The Extra repayments tab's form submits `extra_payment[amount]` and
-    # `extra_payment[frequency]` over GET. Params of any other shape -- a scalar
-    # for the hash, an array for either field -- are no extra rather than an
-    # error.
-    def loan_extra_repayment
-      extra_payment = params[:extra_payment]
-      permitted = extra_payment.permit(:amount, :frequency) if extra_payment.is_a?(ActionController::Parameters)
-      Loan::ExtraRepayment.new(amount: permitted&.[](:amount), frequency: permitted&.[](:frequency), currency: @account.currency)
-    end
-
-    # A plain visit, or a frame request for one of the two frames the chart
-    # card sits inside: the account's container frame and the chart card's own
-    # chart_details frame. Any other frame is rendered and then discarded.
-    def chart_card_requested?
-      return true unless turbo_frame_request?
-
-      request.headers["Turbo-Frame"].in?([
-        helpers.dom_id(@account, :container),
-        helpers.dom_id(@account, :chart_details)
-      ])
     end
 
     def ensure_linked_account

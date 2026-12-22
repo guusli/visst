@@ -71,16 +71,6 @@ module TransactionsHelper
     end
   end
 
-  # A split child is only folded under its parent when the user asked for
-  # grouping and the current view is rendering grouped.
-  #
-  # @param entry [Entry] the entry being rendered
-  # @param params_grouped [String, nil] the grouped param as it arrived
-  # @return [Boolean] whether to render this entry inside its split group
-  def in_split_group?(entry, params_grouped)
-    entry.split_child? && Current.user.show_split_grouped? && params_grouped == "true"
-  end
-
   # Single source of truth for how each reconciled_status renders — used by
   # both the transaction row/detail badge (_reconcile_badge.html.erb) and the
   # bulk-reconcile selection-bar menu (_selection_bar.html.erb), so the two
@@ -99,7 +89,7 @@ module TransactionsHelper
     RECONCILE_STATUS_PRESENTATION.fetch(status, RECONCILE_STATUS_PRESENTATION["unreconciled"])[:icon]
   end
 
-  # Foreground token for the compact, icon-only indicator rendered in the
+  # Foreground token for the icon-only indicator rendered in the
   # transaction list row, where there is no room for a labelled pill.
   def reconcile_status_text_class(status)
     RECONCILE_STATUS_PRESENTATION.fetch(status, RECONCILE_STATUS_PRESENTATION["unreconciled"])[:text_class]
@@ -116,7 +106,6 @@ module TransactionsHelper
     app/views/transactions/_transfer_match.html.erb
     app/views/categories/_*.html.erb
     app/views/tags/_*.html.erb
-    app/views/investment_activity/_*.html.erb
     app/helpers/transactions_helper.rb
     app/helpers/categories_helper.rb
     app/components/DS/*.{rb,html.erb}
@@ -132,14 +121,12 @@ module TransactionsHelper
   # row fresh:
   #
   # - the records it reads (entry, transaction, tags, merchant, transfer and
-  #   its other leg, whose kind and category an inflow row depends on, the
-  #   security a brokerage activity shows a logo for)
-  # - the displayed attributes of the accounts and categories it shows, and
-  #   whether an account supports trades (a crypto account's subtype); their
+  #   its other leg, whose kind and category an inflow row depends on)
+  # - the displayed attributes of the accounts and categories it shows; their
   #   record versions would change on every balance sync or category pick
   # - per-user or per-request state (locale, user, family display settings,
   #   whether the user may annotate the account or see the counterpart,
-  #   whether the entry is a split parent, grouped rendering, view context)
+  #   view context)
   # - a digest of the row's templates, the helpers and DS components it
   #   renders and the locale files (TRANSACTION_ROW_SOURCES), plus the image
   #   build or app version, so a deploy with new markup or translations never
@@ -149,14 +136,13 @@ module TransactionsHelper
   # - the Brandfetch settings that shape logo URLs
   #
   # Add a file to TRANSACTION_ROW_SOURCES when the row starts rendering it.
-  def transaction_row_cache_key(entry, view_ctx:, in_split_group:, is_filtered: false)
+  def transaction_row_cache_key(entry, view_ctx:, is_filtered: false)
     transaction = entry.entryable
     transfer = transaction.transfer
     outflow_leg = transaction.transfer_as_outflow.present?
     counterpart = transfer && (outflow_leg ? transfer.to_account : transfer.from_account)
     other_leg = transfer && (outflow_leg ? transfer.inflow_transaction : transfer.outflow_transaction)
-    split_parent = @split_parent_entry_ids ? @split_parent_entry_ids.include?(entry.id) : entry.split_parent?
-    account_key = ->(account) { account && [ account.id, account.name, account.accountable_type, account.supports_trades? ] }
+    account_key = ->(account) { account && [ account.id, account.name, account.accountable_type ] }
     category_key = ->(category) { category && [ category.id, category.name, category.color, category.lucide_icon ] }
 
     [
@@ -169,8 +155,6 @@ module TransactionsHelper
       Current.family&.locale,
       view_ctx,
       is_filtered,
-      in_split_group,
-      split_parent,
       # The "Transfer?" hint is drawn inside the cached row.
       @transfer_hint_transaction_ids&.include?(transaction.id) || false,
       can_annotate_account?(entry.account),
@@ -189,8 +173,7 @@ module TransactionsHelper
       transfer&.cache_key_with_version,
       other_leg&.cache_key_with_version,
       account_key.(counterpart),
-      (category_key.(other_leg.category) if transfer && !outflow_leg),
-      transaction.activity_security&.cache_key_with_version
+      (category_key.(other_leg.category) if transfer && !outflow_leg)
     ]
   end
 
@@ -273,15 +256,6 @@ module TransactionsHelper
     JSON.pretty_generate(value)
   rescue StandardError
     value.to_s
-  end
-
-  # @param price [Money, nil] a quote in the transaction's currency
-  # @return [Integer, Float, nil] the quote in cents, whole cents as an integer
-  def price_cents_for_check(price)
-    return unless price&.amount&.positive?
-
-    cents = price.amount.to_d * 100
-    cents.frac.zero? ? cents.to_i : cents.to_f
   end
 
   # A pending transfer match as the viewer may see it from `transaction`'s

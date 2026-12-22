@@ -77,7 +77,7 @@ module ActiveRecordEncryptionConfig
   # older, narrower version back into "not complete" until they re-run the
   # task - otherwise the legacy-plaintext fallback would get disabled for
   # models the install's last backfill never actually covered.
-  CURRENT_BACKFILL_VERSION = 13
+  CURRENT_BACKFILL_VERSION = 14
 
   # Single source of truth for which models/fields security:backfill_encryption
   # covers, keyed by the same symbol the task's `results` hash uses. Model
@@ -89,26 +89,20 @@ module ActiveRecordEncryptionConfig
   #
   # test/lib/tasks/security_backfill_test.rb asserts this stays in exact sync
   # with each model's real `encrypts` declarations, so a future field added
-  # to a model's `encrypts` list without a matching manifest update (the
-  # SnaptradeAccount#raw_balances_payload gap, previously) fails CI instead
+  # to a model's `encrypts` list without a matching manifest update fails CI instead
   # of silently shipping a field the backfill - and thus the legacy-plaintext
   # fallback gating - never actually covers. It also requires every model that
-  # declares `encrypts` to appear here, so a whole provider can't be left out
-  # (Fio, Monobank and Coinspot, previously). Bump CURRENT_BACKFILL_VERSION
+  # declares `encrypts` to appear here, so a whole provider can't be left out. Bump CURRENT_BACKFILL_VERSION
   # whenever this changes. Session is deliberately excluded: its backfill
   # (lib/tasks/security_backfill.rake#backfill_sessions) also hashes
   # ip_address into ip_address_digest, which isn't a 1:1 encrypted copy of an
-  # existing field the way every entry below is. otp_backup_codes is not
-  # listed: it is a PostgreSQL array column, which Active Record encryption
-  # does not support.
+  # existing field the way every entry below is.
   BACKFILL_MANIFEST = {
-    users: [ "User", %i[otp_secret email unconfirmed_email first_name last_name] ],
+    users: [ "User", %i[email unconfirmed_email first_name last_name] ],
     invitations: [ "Invitation", %i[token email] ],
     invite_codes: [ "InviteCode", %i[token] ],
     enable_banking_items: [ "EnableBankingItem", %i[client_certificate session_id raw_payload raw_institution_payload last_psu_ip] ],
     enable_banking_accounts: [ "EnableBankingAccount", %i[raw_payload raw_transactions_payload iban] ],
-    sso_providers: [ "SsoProvider", %i[client_secret] ],
-    sso_identity_blocks: [ "SsoIdentityBlock", %i[identity_label uid legacy_digest_key] ],
     security_audit_logs: [ "SecurityAuditLog", %i[user_email ip_address user_agent] ]
   }.freeze
 

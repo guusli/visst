@@ -274,6 +274,8 @@ en:
       import: Import
     ai_categorizations:
       create:
+        not_configured: "Add an AI key under Settings → Self-hosting first."
+        turned_off: "Turn on AI in your preferences first."
         no_categories: "Create some categories first, so AI has something to choose from."
         none: "No transactions left for AI to categorize."
         queued:
@@ -298,6 +300,10 @@ en:
       categorize_button:
         one: "Categorize (1)"
         other: "Categorize (%{count})"
+      ai_turn_on:
+        title: "Let AI categorize your transactions"
+        description: "Turn AI on in your preferences and new transactions get a category after each bank sync. Transaction names and amounts are sent to the AI provider set up for this app."
+        action: "Turn on AI"
     categorizes:
       show:
         exit: "Exit"

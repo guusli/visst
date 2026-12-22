@@ -1,9 +1,6 @@
 class Entry < ApplicationRecord
   include Monetizable, Enrichable
 
-  TRUTHY_VALUES = [ true, "true", "1", 1 ].freeze
-  private_constant :TRUTHY_VALUES
-
   # Attributes that only describe an entry. Balance materialization and
   # transfer matching never read them, so an edit limited to them doesn't need
   # an account sync. Reports and budgets pick such edits up through
@@ -13,14 +10,6 @@ class Entry < ApplicationRecord
 
   # Key in transactions.extra marking a stale pending the sync excluded on its own.
   AUTO_EXCLUDED_PENDING_KEY = "auto_excluded_stale_pending".freeze
-
-  # Raised when a split would be replaced or removed while one of its parts is
-  # a leg of a confirmed transfer. Destroying that part destroys the transfer
-  # and leaves the other leg behind as a standalone entry, so the transfer has
-  # to be unlinked first.
-  class SplitPartTransferredError < StandardError; end
-
-  attr_accessor :unsplitting
 
   monetize :amount
 
@@ -96,10 +85,6 @@ class Entry < ApplicationRecord
   before_save :clear_auto_excluded_pending_mark, if: -> { @excluded_assigned }
   after_save -> { @excluded_assigned = false }
 
-  # Split rows in the order they were entered. Without an ORDER BY PostgreSQL
-  # returns them in physical order, which shifts as rows are rewritten.
-  scope :in_split_order, -> { order(:created_at, :id) }
-
   scope :visible, -> {
     joins(:account).where(accounts: { status: [ "draft", "active" ] })
   }
@@ -159,13 +144,6 @@ class Entry < ApplicationRecord
 
   scope :excluding_split_parents, -> { where("NOT #{SPLIT_PARENT_SQL}") }
 
-  # Non-excluded entries plus split parents. split! excludes the parent so its
-  # children are not counted twice, but the parent is still the charge the bank
-  # made, so anything matching real payments (bills) keeps it. Every other
-  # excluded entry is dropped: user exclusions and system ones alike (stale
-  # pending entries, pending duplicates of a posted transaction).
-  scope :not_excluded_or_split_parent, -> { where("entries.excluded = FALSE OR #{SPLIT_PARENT_SQL}") }
-
   # Balance updates: reconciliation valuations. On linked accounts most of them
   # are the provider's daily balance, kept as a waypoint by
   # Account::CurrentBalanceManager#preserve_anchor_as_reconciliation_if_stale.
@@ -184,10 +162,6 @@ class Entry < ApplicationRecord
     SQL
   }
 
-  # The entries in `ids` and the children of any of them that was split, which
-  # stand in for their excluded parent wherever money is counted.
-  scope :with_split_children, ->(ids) { where(id: ids).or(where(parent_entry_id: ids)) }
-
   # Future-dated entries haven't happened yet, so "actual" reporting (budgets,
   # income statement, insights) should not count them until their date
   # arrives -- see Entry#scheduled?.
@@ -197,19 +171,6 @@ class Entry < ApplicationRecord
   scope :stale_pending, ->(days: 8) {
     pending.where("entries.date < ?", days.days.ago.to_date)
   }
-
-  # Ids among `entry_ids` that have split children, as a Set, in one query that
-  # loads no child rows. Shared by the web and API list views to avoid N+1.
-  def self.split_parent_ids_among(entry_ids)
-    return Set.new if entry_ids.blank?
-
-    where(parent_entry_id: entry_ids).distinct.pluck(:parent_entry_id).to_set
-  end
-
-  # Family-scoped query for Enrichable#clear_ai_cache
-  def self.family_scope(family)
-    joins(:account).where(accounts: { family_id: family.id })
-  end
 
   # Uncategorized transaction entries on draft or active accounts.
   # Caller is responsible for scoping to accessible entries before applying this scope.
@@ -227,24 +188,6 @@ class Entry < ApplicationRecord
       .where.not(transactions: { kind: Transaction::UNCATEGORIZED_EXCLUDED_KINDS })
       .where(entries: { excluded: false })
   }
-
-  # Returns uncategorized entries whose name matches the given filter string.
-  # Used by the Quick Categorize Wizard to preview which transactions a rule would affect.
-  # @param entries [ActiveRecord::Relation] pre-scoped entries (caller controls authorization)
-  def self.uncategorized_matching(entries, filter, transaction_type = nil)
-    sanitized = sanitize_sql_like(filter.gsub(/\s+/, " ").strip)
-    scope = entries
-              .uncategorized_transactions
-              .where("BTRIM(REGEXP_REPLACE(entries.name, '[[:space:]]+', ' ', 'g')) ILIKE ?", "%#{sanitized}%")
-
-    scope = case transaction_type
-    when "income"  then scope.where("entries.amount < 0")
-    when "expense" then scope.where("entries.amount >= 0")
-    else scope
-    end
-
-    scope.includes(entryable: :merchant).order(entries: { date: :desc }).to_a
-  end
 
   # Auto-exclude stale pending transactions for an account
   # Called during sync to clean up pending transactions that never posted
@@ -457,39 +400,6 @@ class Entry < ApplicationRecord
     entryable.lock_saved_attributes!
   end
 
-  # Columns no rule condition or action reads: how an entry was edited, and
-  # import and reconciliation bookkeeping. Any other column counts, so a
-  # column rules start reading later can't be missed.
-  RULE_INPUT_IGNORED_COLUMNS = %w[
-    updated_at locked_attributes user_modified
-    import_locked reconciled_at reconciled_by_statement_id
-  ].freeze
-
-  # What rules can read from this transaction. Taken before an edit and passed
-  # to apply_immediate_rules_later, so an edit that changed nothing (same
-  # values, or only fields the person may not change) runs no rules. Tags are
-  # read from the database, since toggle_tag! bypasses the loaded association,
-  # unless the caller already has them.
-  def rule_input_snapshot(tag_ids: nil)
-    return unless transaction?
-
-    [
-      attributes.except(*RULE_INPUT_IGNORED_COLUMNS),
-      entryable.attributes.except(*RULE_INPUT_IGNORED_COLUMNS),
-      (tag_ids || Tagging.where(taggable: entryable).pluck(:tag_id)).map(&:to_s).sort
-    ]
-  end
-
-  # Rules set to "apply immediately" run for this transaction after a person
-  # created or changed it. With changed_from (a rule_input_snapshot from before
-  # the edit) they only run when the edit changed something.
-  def apply_immediate_rules_later(changed_from: nil)
-    return unless transaction?
-    return if changed_from && changed_from == rule_input_snapshot
-
-    Rule.apply_immediately_later(account.family, entryable_id)
-  end
-
   # Enqueues an account sync whose window starts at the earliest date this
   # entry has occupied since it was loaded, so balances are recomputed from
   # wherever the entry used to sit.
@@ -533,14 +443,11 @@ class Entry < ApplicationRecord
     return false if name.blank?
 
     normalized = name.strip
-    # Checked across every supported locale, not just the current one -- a
-    # name generated (or saved by a background job) under one locale must
-    # still read as generic when this is later checked under another.
-    return true if LanguagesHelper::SUPPORTED_LOCALES.any? { |locale| normalized.casecmp?(I18n.t("transactions.unknown_name", locale: locale)) }
+    return true if normalized.casecmp?(I18n.t("transactions.unknown_name"))
     return false unless entryable_type == "Transaction"
 
     category = entryable&.category
-    category.present? && category.any_locale_display_name_matches?(normalized)
+    category.present? && normalized.casecmp?(category.display_name)
   end
 
   def linked?
@@ -689,114 +596,11 @@ class Entry < ApplicationRecord
     child_entries.exists?
   end
 
-  # Splits this entry unless it stopped being splittable. Two callers (the split dialog, two
-  # split rules, a rule and an API request) can both pass a splittable? check before either
-  # inserts children, and split! only validates its own amounts, so without the lock both sets
-  # of children would land and the amount would count twice. A provider sync can also mark the
-  # transaction pending or a transfer in between, so those are re-checked too. Returns true
-  # when it split.
-  def split_once!(splits, lock_attributes: false)
-    with_split_lock do |txn|
-      next false if split_parent? || excluded? || txn&.transfer? || txn&.pending?
-
-      split!(splits, lock_attributes: lock_attributes)
-      true
-    end
-  end
-
-  # Replaces the children of a split under the same lock, so a concurrent unsplit can't be undone
-  # and two edits can't both insert children. Returns false when the entry is no longer a split
-  # parent. Editing an existing split doesn't re-check whether the parent is pending or a transfer:
-  # it creates no new split. Raises SplitPartTransferredError while a part is a leg of a confirmed transfer.
-  def resplit!(splits)
-    with_split_lock do
-      next false unless split_parent?
-
-      unsplit!
-      split!(splits)
-      true
-    end
-  end
-
-  # Unsplits under the same lock. Returns false when another caller already did. Raises
-  # SplitPartTransferredError while a part is a leg of a confirmed transfer.
-  def unsplit_once!
-    with_split_lock do
-      next false unless split_parent?
-
-      unsplit!
-      true
-    end
-  end
-
-  # Deletes this entry for a user. A split is refused like unsplit! while a part
-  # is a leg of a confirmed transfer: deleting the parent takes the part and its
-  # transfer with it and leaves the other leg behind as a standalone entry.
-  # Syncs and imports that remove entries call destroy! directly.
-  def destroy_unless_split_part_transferred!
-    return destroy! unless split_parent?
-
-    with_split_lock do
-      refuse_while_split_part_transferred! if split_parent?
-      destroy!
-    end
-  end
-
+  # Splits are no longer created. A database from before still holds them: the
+  # parent stays excluded and its parts are what counts, so the scopes and
+  # validations around them keep totals right.
   def split_child?
     parent_entry_id.present?
-  end
-
-  # The other side of a split: a child's parent, or a parent's children. Both
-  # sides are the same money. Siblings are not: each child is its own part.
-  def split_counterparts
-    self.class.where(id: parent_entry_id).or(self.class.where(parent_entry_id: id))
-  end
-
-  # Splits this entry into child entries. Marks parent as excluded.
-  #
-  # @param splits [Array<Hash>] array of { name:, amount:, notes:, category_id:, merchant_id:, tag_ids:, excluded: } hashes.
-  #   merchant_id and tag_ids are optional per split and fall back to the parent's merchant / no tags.
-  # @param lock_attributes [Boolean] locks the category and merchant each split sets on its child, so
-  #   rules further down (or a later run) don't overwrite them. Tags are only ever added by rules.
-  # @return [Array<Entry>] the created child entries
-  def split!(splits, lock_attributes: false)
-    total = splits.sum { |s| s[:amount].to_d }
-    unless total == amount
-      raise ActiveRecord::RecordInvalid.new(self), "Split amounts must sum to parent amount (expected #{amount}, got #{total})"
-    end
-
-    self.class.transaction do
-      children = splits.map do |split_attrs|
-        child_transaction = Transaction.new(
-          category_id: split_attrs[:category_id],
-          merchant_id: split_attrs[:merchant_id].presence || entryable.try(:merchant_id),
-          tag_ids: split_attrs[:tag_ids] || [],
-          kind: entryable.try(:kind),
-          investment_activity_label: entryable.try(:investment_activity_label)
-        )
-        if lock_attributes
-          locked_at = Time.current
-          child_transaction.locked_attributes = split_attrs.slice(:category_id, :merchant_id).compact_blank.keys.index_with { locked_at }
-        end
-
-        child_entries.create!(
-          account: account,
-          date: date,
-          name: split_attrs[:name],
-          amount: split_attrs[:amount],
-          currency: currency,
-          notes: split_attrs[:notes],
-          import_locked: import_locked,
-          excluded: TRUTHY_VALUES.include?(split_attrs[:excluded]),
-          entryable: child_transaction
-        )
-      end
-
-      update!(excluded: true)
-      mark_user_modified!
-
-      children
-    end
   end
 
   # Advances reconciled_status to the next state in RECONCILED_STATUS_CYCLE,
@@ -807,28 +611,6 @@ class Entry < ApplicationRecord
     current_index = RECONCILED_STATUS_CYCLE.index(reconciled_status) || 0
     next_status = RECONCILED_STATUS_CYCLE[(current_index + 1) % RECONCILED_STATUS_CYCLE.length]
     update!(reconciled_status: next_status)
-  end
-
-  # True when a part of this split is a leg of a confirmed transfer.
-  def split_part_transferred?
-    part_ids = split_part_transaction_ids
-
-    Transfer.confirmed.where(outflow_transaction_id: part_ids)
-      .or(Transfer.confirmed.where(inflow_transaction_id: part_ids))
-      .exists?
-  end
-
-  # Removes split children and restores parent entry.
-  def unsplit!
-    self.class.transaction do
-      refuse_while_split_part_transferred!
-
-      child_entries.each do |child|
-        child.unsplitting = true
-        child.destroy!
-      end
-      update!(excluded: false)
-    end
   end
 
   class << self
@@ -901,9 +683,6 @@ class Entry < ApplicationRecord
     # To avoid accidentally clearing tags when only updating other fields,
     # tags are only modified when explicitly requested via update_tags: true.
     #
-    # With a block, yields each transaction entry whose values actually changed
-    # (see Entry#rule_input_snapshot), e.g. to run immediate rules on them.
-    #
     # @param bulk_update_params [Hash] The parameters to update
     # @param update_tags [Boolean] Whether to update tags (default: false)
     def bulk_update!(bulk_update_params, update_tags: false)
@@ -958,19 +737,8 @@ class Entry < ApplicationRecord
             Set.new
           end
 
-        # Tags before the edit for all entries in one query, not one per entry.
-        tag_ids_before = if block_given?
-          Tagging.where(taggable_type: "Transaction", taggable_id: locked_entries.map(&:entryable_id))
-                 .pluck(:taggable_id, :tag_id)
-                 .group_by(&:first).transform_values { |pairs| pairs.map(&:last) }
-        end
-
         locked_entries.each do |entry|
           changed = false
-          if block_given?
-            tags_before = tag_ids_before.fetch(entry.entryable_id, [])
-            before = entry.rule_input_snapshot(tag_ids: tags_before)
-          end
           # Whether this row's changes should lock saved attributes / mark
           # user-modified. Reconciling is a verification action, not an
           # edit — the single-row Entry#advance_reconciled_status! (used by
@@ -1040,10 +808,6 @@ class Entry < ApplicationRecord
               entry.lock_saved_attributes!
               entry.mark_user_modified!
             end
-            if block_given?
-              tags_after = update_tags && entry.transaction? ? entry.transaction.tag_ids : tags_before
-              yield entry if before != entry.rule_input_snapshot(tag_ids: tags_after)
-            end
             updated_count += 1
           end
         end
@@ -1101,35 +865,6 @@ class Entry < ApplicationRecord
       end
     end
 
-    # Takes FOR UPDATE on the transaction row, then on this entry (lock! also reloads both), always
-    # in that order so the split methods can't deadlock each other. Yields the transaction, or nil
-    # for other entryables.
-    #
-    # Explicit transaction + lock!, not with_lock: Entry#transaction is the delegated_type
-    # accessor for the Transaction entryable, so with_lock silently never yields.
-    def with_split_lock
-      self.class.transaction do
-        txn = entryable if entryable.is_a?(Transaction)
-        txn&.lock!
-        lock!
-        yield txn
-      end
-    end
-
-    # Locks the parts' transfers and then the parts, the order Transfer#confirm!
-    # and Transfer#destroy! take them in, so a transfer created, confirmed or
-    # removed on a part at the same time waits and the check sees it.
-    def refuse_while_split_part_transferred!
-      part_ids = split_part_transaction_ids.pluck(:entryable_id)
-      Transfer.where(outflow_transaction_id: part_ids).or(Transfer.where(inflow_transaction_id: part_ids)).order(:id).lock.pluck(:id)
-      Transaction.where(id: part_ids).order(:id).lock.pluck(:id)
-      raise SplitPartTransferredError, "Remove the transfer on a split part before changing the split" if split_part_transferred?
-    end
-
-    def split_part_transaction_ids
-      child_entries.where(entryable_type: "Transaction").select(:entryable_id)
-    end
-
     # Remembers the earliest date this entry had before any save that changed
     # it, for sync_account_later to use as the sync window start.
     #
@@ -1153,7 +888,7 @@ class Entry < ApplicationRecord
     end
 
     def prevent_individual_child_deletion
-      return if destroyed_by_association || unsplitting
+      return if destroyed_by_association
 
       throw :abort
     end
@@ -1164,11 +899,6 @@ class Entry < ApplicationRecord
     # validation below, so a transaction can never end up with no
     # information distinguishing it from any other.
     def set_default_name
-      # Category#display_name, not #name -- default categories store the
-      # translated label in the `name` column itself (see Category#display_name),
-      # so using the raw column here would save whatever locale the category
-      # happened to be created under instead of the one the user just picked
-      # it in.
       # entryable can be unset if entryable_type was assigned without the
       # nested entryable_attributes that would normally build it (e.g. a
       # malformed API request) -- guard the dereference instead of raising.

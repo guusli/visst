@@ -105,9 +105,9 @@ class AnchorBehaviorScenariosTest < ActiveSupport::TestCase
 
   # Liability sign math and multi-day gaps must still explain the move.
   test "a liability reading survives a multi-day gap with the right sign math" do
-    card_plaid_account = create_credit_card_plaid_account
+    card_bank_account = create_credit_card_bank_account
 
-    account = provider_sync!(card_plaid_account, on: day(1), reading: 500)
+    account = provider_sync!(card_bank_account, on: day(1), reading: 500)
     assert_equal "liability", account.classification
 
     seed_opening_balance(500, account: account)
@@ -115,7 +115,7 @@ class AnchorBehaviorScenariosTest < ActiveSupport::TestCase
     # Three days later: the backlog arrives, including the purchase that posted after day
     # one's reading. 500 + 30 + 20 - 100 = 450.
     account = provider_sync!(
-      card_plaid_account,
+      card_bank_account,
       on: day(4),
       reading: 450,
       imports: [
@@ -135,7 +135,7 @@ class AnchorBehaviorScenariosTest < ActiveSupport::TestCase
     assert_equal 500, balance_on(account, day(0)),
       "days before the gap must not shift because of the backlog"
 
-    account = provider_sync!(card_plaid_account, on: day(5), reading: 450)
+    account = provider_sync!(card_bank_account, on: day(5), reading: 450)
     materialize!(account)
 
     assert_equal 530, balance_on(account, day(1))
@@ -202,7 +202,7 @@ class AnchorBehaviorScenariosTest < ActiveSupport::TestCase
       travel_to sync_clock(on) do
         EnableBankingAccount.find(bank_account.id).update!(
           current_balance: reading,
-          available_balance: reading
+          pending_total: 0 # the reading counts no pending rows
         )
 
         imported = []
@@ -220,9 +220,7 @@ class AnchorBehaviorScenariosTest < ActiveSupport::TestCase
     end
 
     # Replaces only the transaction importer with a stand-in that creates this cycle's
-    # entries, at exactly the point in the processor where the real import happens. The other
-    # product sub-processors are no-ops (nothing in these scenarios needs holdings, trades or
-    # liability statements).
+    # entries, at exactly the point in the processor where the real import happens.
     def stub_provider_subprocessors(bank_account, imports, imported)
       importer = Object.new
       importer.define_singleton_method(:process) do
@@ -239,14 +237,11 @@ class AnchorBehaviorScenariosTest < ActiveSupport::TestCase
 
           imported << entry.id
         end
+
+        { success: true }
       end
 
       EnableBankingAccount::Transactions::Processor.stubs(:new).returns(importer)
-      EnableBankingAccount::Investments::TransactionsProcessor.any_instance.stubs(:process)
-      EnableBankingAccount::Investments::HoldingsProcessor.any_instance.stubs(:process)
-      EnableBankingAccount::Liabilities::CreditProcessor.any_instance.stubs(:process)
-      EnableBankingAccount::Liabilities::MortgageProcessor.any_instance.stubs(:process)
-      EnableBankingAccount::Liabilities::StudentLoanProcessor.any_instance.stubs(:process)
     end
 
     # Gives the account a history to be wrong about: without an opening anchor the reverse
@@ -265,8 +260,10 @@ class AnchorBehaviorScenariosTest < ActiveSupport::TestCase
       Account.find(account.id)
     end
 
-    def create_credit_card_plaid_account
-      create_enable_banking_account(item: enable_banking_items(:one), name: "Test Credit Card", currency: "USD", current_balance: 500)
+    def create_credit_card_bank_account
+      create_enable_banking_account(item: enable_banking_items(:one), name: "Test Credit Card", currency: "USD", current_balance: 500).tap do |bank_account|
+        AccountProvider.create!(account: accounts(:credit_card), provider: bank_account)
+      end
     end
 
     def materialize!(account)

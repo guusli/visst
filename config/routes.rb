@@ -29,7 +29,6 @@ Rails.application.routes.draw do
   resource :email_confirmation, only: :new
 
   resources :users, only: %i[update destroy] do
-    patch :rule_prompt_settings, on: :member
     get :resend_confirmation_email, on: :member
   end
 
@@ -129,13 +128,11 @@ Rails.application.routes.draw do
     resource :bulk_update, only: %i[new create]
     resource :categorize, only: %i[show create] do
       patch :assign_entry, on: :collection
-      get :preview_rule, on: :collection
     end
     resource :ai_categorization, only: :create
   end
 
   resources :transactions, only: %i[index show update destroy] do
-    resource :split, only: %i[new create edit update destroy]
     resource :transfer_match, only: %i[new create destroy]
     resource :pending_duplicate_merges, only: %i[new create]
     resource :category, only: :update, controller: :transaction_categories
@@ -172,7 +169,7 @@ Rails.application.routes.draw do
     end
   end
 
-  # Categories, tags, merchants and rules
+  # Categories, tags and merchants
   resources :tags, except: :show do
     resources :deletions, only: %i[new create], module: :tag
     delete :destroy_all, on: :collection
@@ -204,29 +201,6 @@ Rails.application.routes.draw do
     collection do
       get :merge
       post :perform_merge
-      post :enhance
-    end
-  end
-
-  resources :rules, except: :show do
-    member do
-      get :confirm
-      post :apply
-    end
-
-    collection do
-      delete :destroy_all
-      patch :reorder
-      get :confirm_all
-      post :apply_all
-      post :clear_ai_cache
-    end
-  end
-
-  resources :rule_groups, only: %i[new create edit update destroy] do
-    member do
-      patch :reorder
-      patch :activation
     end
   end
 

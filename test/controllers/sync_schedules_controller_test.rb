@@ -100,7 +100,7 @@ class SyncSchedulesControllerTest < ActionDispatch::IntegrationTest
     assert_response :not_found
   end
 
-  test "a member who does not own the connection is turned away" do
+  test "a member is turned away" do
     sign_in users(:family_member)
 
     patch sync_schedule_url(@target), params: { sync_schedule: { interval_minutes: 30 } }
@@ -108,18 +108,6 @@ class SyncSchedulesControllerTest < ActionDispatch::IntegrationTest
     assert_redirected_to accounts_path
     assert_equal I18n.t("shared.require_admin"), flash[:alert]
     assert_nil @item.reload.sync_schedule
-  end
-
-  # Plaid is a per-connection credential, so a member may manage their own.
-  test "a member may schedule a connection they own" do
-    member = users(:family_member)
-    @item.update!(owner: member)
-    sign_in member
-
-    patch sync_schedule_url(@target), params: { sync_schedule: { interval_minutes: 30 } }
-
-    assert_redirected_to accounts_path
-    assert_equal 30, @item.reload.sync_schedule.interval_minutes
   end
 
   test "a connection of another family is not found" do

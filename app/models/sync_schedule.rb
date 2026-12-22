@@ -3,9 +3,8 @@
 # schedule only takes part in the daily sync. SyncScheduledItemsJob ticks
 # every TICK and syncs whatever has come due.
 #
-# Per connection rather than global because connections differ in what a
-# sync costs: Plaid bills per transactions refresh and banks rate-limit,
-# while an exchange API key is cheap to poll every few minutes.
+# Per connection rather than global because banks differ in how often they
+# allow their data to be read.
 class SyncSchedule < ApplicationRecord
   TICK = 15.minutes
 
@@ -51,17 +50,12 @@ class SyncSchedule < ApplicationRecord
       schedule
     end
 
-    # Whether `user` may change `syncable`'s schedule: admins manage every
-    # connection, a member only one they own on a provider that allows it
-    # (ProviderItemOwnable). A connection being deleted takes no schedule.
+    # Whether `user` may change `syncable`'s schedule: only admins manage
+    # connections, and a connection being deleted takes no schedule.
     def editable_by?(syncable, user)
       return false if user.nil? || syncable.try(:scheduled_for_deletion?)
 
-      if syncable.respond_to?(:manageable_by?)
-        syncable.manageable_by?(user)
-      else
-        user.admin?
-      end
+      user.admin?
     end
   end
 

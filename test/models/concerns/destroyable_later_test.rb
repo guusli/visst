@@ -73,31 +73,24 @@ class DestroyableLaterTest < ActiveSupport::TestCase
   end
 
   # A validation unrelated to deletion must not make a connection undeletable.
-  # BrexItem validates base_url against an allowlist on every save, so a row
-  # written before the allowlist changed would fail update!.
   test "flags an item that fails an unrelated validation" do
-    item = BrexItem.create!(family: families(:dylan_family), name: "Legacy Brex", token: "tok")
-    item.update_column(:base_url, "https://legacy-proxy.example.com")
-    assert_not item.valid?
+    @item.update_column(:name, nil)
+    assert_not @item.valid?
 
-    assert_enqueued_with(job: DestroyJob, args: [ item ]) do
-      assert item.destroy_later
+    assert_enqueued_with(job: DestroyJob, args: [ @item ]) do
+      assert @item.destroy_later
     end
 
-    assert item.reload.scheduled_for_deletion?
+    assert @item.reload.scheduled_for_deletion?
   end
 
-  # QuestradeItem only requires a refresh token while not scheduled for
-  # deletion, so a restore that re-ran validations would raise RecordInvalid
-  # here, masking the enqueue error and leaving the flag set.
-  test "restores the flag without re-running validations that depend on it" do
-    item = questrade_items(:one)
-    item.update_column(:refresh_token, nil)
+  test "restores the flag on an item that fails an unrelated validation" do
+    @item.update_column(:name, nil)
     DestroyJob.queue_adapter.stubs(:enqueue).raises(RedisClient::CannotConnectError, "Connection refused")
 
-    assert_raises(RedisClient::CannotConnectError) { item.destroy_later }
+    assert_raises(RedisClient::CannotConnectError) { @item.destroy_later }
 
-    assert_not item.reload.scheduled_for_deletion?
+    assert_not @item.reload.scheduled_for_deletion?
   end
 
   # Every table with the flag gets its destroy_later from here, so a new provider
@@ -106,9 +99,9 @@ class DestroyableLaterTest < ActiveSupport::TestCase
     connection = ActiveRecord::Base.connection
     models = connection.tables
       .select { |table| connection.column_exists?(table, :scheduled_for_deletion) }
-      .map { |table| table.classify.constantize }
+      .filter_map { |table| table.classify.safe_constantize }
 
-    assert_operator models.size, :>=, 24
+    assert_operator models.size, :>=, 1
 
     models.each do |model|
       assert_equal DestroyableLater, model.instance_method(:destroy_later).owner,

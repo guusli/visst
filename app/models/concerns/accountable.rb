@@ -1,7 +1,7 @@
 module Accountable
   extend ActiveSupport::Concern
 
-  TYPES = %w[Depository Investment Crypto Property Vehicle OtherAsset CreditCard Loan OtherLiability]
+  TYPES = %w[Depository CreditCard Loan]
 
   # Define empty hash to ensure all accountables have this defined
   SUBTYPES = {}.freeze
@@ -71,20 +71,13 @@ module Accountable
     end
 
     def legacy_display_name
-      return singular_display_name if name.in?([ "Depository", "Crypto" ])
+      return singular_display_name if name == "Depository"
 
       singular_display_name.pluralize
     end
 
     def legacy_singular_display_name
-      case name
-      when "Depository"
-        "Cash"
-      when "Crypto"
-        "Crypto"
-      else
-        name.underscore.humanize
-      end
+      name == "Depository" ? "Cash" : name.underscore.humanize
     end
 
     # Sums the balances of all active accounts of this type, converting foreign currencies to the family's currency.

@@ -164,7 +164,7 @@ class EnableBankingAccount::Processor
           # outstanding debt is derived from the credit limit.
           # Use .max(0) to prevent synthetic debt on overpaid cards.
           outstanding_debt = CreditCard.debt_from_available_credit(
-            credit_limit: credit_limit, available_credit: reported_balance, clamp_overpayment: true
+            credit_limit: credit_limit, available_credit: reported_balance
           )
 
           [ outstanding_debt, credit_limit, false ]

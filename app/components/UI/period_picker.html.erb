@@ -26,7 +26,7 @@
        ) %>
   <% end %>
 
-  <% if custom_row? %>
+  <% if custom_selected? %>
     <%# Last, so the presets keep their positions. Without this row a custom
         range leaves the list with nothing checked, which reads as "no selection"
         and hides the fact that picking a preset is how you leave it. %>

@@ -3,7 +3,7 @@ require "test_helper"
 class Account::OpeningBalanceManagerTest < ActiveSupport::TestCase
   setup do
     @depository_account = accounts(:depository)
-    @investment_account = accounts(:investment)
+    @investment_account = accounts(:savings)
   end
 
   test "when no existing anchor, creates new anchor" do
@@ -56,65 +56,6 @@ class Account::OpeningBalanceManagerTest < ActiveSupport::TestCase
 
     investment_anchor = @investment_account.valuations.opening_anchor.first
     assert_equal 5000, investment_anchor.entry.amount
-  end
-
-  test "when no existing anchor and no date provided, provides default based on account type" do
-    # Test with recent entry (less than 2 years ago)
-    @depository_account.entries.create!(
-      date: 30.days.ago.to_date,
-      name: "Test transaction",
-      amount: 100,
-      currency: "USD",
-      entryable: Transaction.new
-    )
-
-    manager = Account::OpeningBalanceManager.new(@depository_account)
-
-    assert_difference -> { @depository_account.valuations.count } => 1 do
-      result = manager.set_opening_balance(balance: 1500)
-      assert result.success?
-      assert result.changes_made?
-    end
-
-    opening_anchor = @depository_account.valuations.opening_anchor.first
-    # Default should be MIN(1 day before oldest entry, 2 years ago) = 2 years ago
-    assert_equal 2.years.ago.to_date, opening_anchor.entry.date
-
-    # Test with old entry (more than 2 years ago)
-    loan_account = accounts(:loan)
-    loan_account.entries.create!(
-      date: 3.years.ago.to_date,
-      name: "Old transaction",
-      amount: 100,
-      currency: "USD",
-      entryable: Transaction.new
-    )
-
-    loan_manager = Account::OpeningBalanceManager.new(loan_account)
-
-    assert_difference -> { loan_account.valuations.count } => 1 do
-      result = loan_manager.set_opening_balance(balance: 5000)
-      assert result.success?
-      assert result.changes_made?
-    end
-
-    loan_anchor = loan_account.valuations.opening_anchor.first
-    # Default should be MIN(3 years ago - 1 day, 2 years ago) = 3 years ago - 1 day
-    assert_equal (3.years.ago.to_date - 1.day), loan_anchor.entry.date
-
-    # Test with account that has no entries
-    property_account = accounts(:property)
-    manager_no_entries = Account::OpeningBalanceManager.new(property_account)
-
-    assert_difference -> { property_account.valuations.count } => 1 do
-      result = manager_no_entries.set_opening_balance(balance: 3000)
-      assert result.success?
-      assert result.changes_made?
-    end
-
-    opening_anchor_no_entries = property_account.valuations.opening_anchor.first
-    # Default should be 2 years ago when no entries exist
-    assert_equal 2.years.ago.to_date, opening_anchor_no_entries.entry.date
   end
 
   test "updates existing anchor" do

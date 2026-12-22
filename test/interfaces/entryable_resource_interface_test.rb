@@ -3,11 +3,6 @@ require "test_helper"
 module EntryableResourceInterfaceTest
   extend ActiveSupport::Testing::Declarative
 
-  test "shows new form" do
-    get new_polymorphic_url(@entry.entryable)
-    assert_response :success
-  end
-
   test "shows editing drawer" do
     get entry_url(@entry)
     assert_response :success

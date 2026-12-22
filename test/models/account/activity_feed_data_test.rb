@@ -7,7 +7,7 @@ class Account::ActivityFeedDataTest < ActiveSupport::TestCase
     @family = families(:empty)
     @checking = @family.accounts.create!(name: "Test Checking", accountable: Depository.new, currency: "USD", balance: 0)
     @savings = @family.accounts.create!(name: "Test Savings", accountable: Depository.new, currency: "USD", balance: 0)
-    @investment = @family.accounts.create!(name: "Test Investment", accountable: Investment.new, currency: "USD", balance: 0)
+    @other = @family.accounts.create!(name: "Test Euro receipts", accountable: Depository.new, currency: "USD", balance: 0)
 
     @test_period_start = Date.current - 4.days
 
@@ -67,22 +67,6 @@ class Account::ActivityFeedDataTest < ActiveSupport::TestCase
     assert_equal @checking.balance_money - Money.new(150, "USD"), scheduled_activity.projected_balance_money
   end
 
-  test "returns cash and holdings data for investment accounts" do
-    entries = @investment.entries.includes(:entryable).to_a
-    feed_data = Account::ActivityFeedData.new(@investment, entries)
-
-    activities = feed_data.entries_by_date
-    day3_activity = find_activity_for_date(activities, @test_period_start + 2.days)
-
-    assert_not_nil day3_activity
-    assert_not_nil day3_activity.balance
-
-    # Balance should have the new schema fields
-    assert_equal 400, day3_activity.balance.end_cash_balance  # End of day 3 cash balance
-    assert_equal 1500, day3_activity.balance.end_non_cash_balance  # Holdings value
-    assert_equal 1900, day3_activity.balance.end_balance  # Total balance
-  end
-
   test "identifies transfers for a specific date" do
     entries = @checking.entries.includes(:entryable).to_a
     feed_data = Account::ActivityFeedData.new(@checking, entries)
@@ -102,8 +86,8 @@ class Account::ActivityFeedDataTest < ActiveSupport::TestCase
   end
 
   test "returns complete ActivityDateData objects with all required fields" do
-    entries = @investment.entries.includes(:entryable).to_a
-    feed_data = Account::ActivityFeedData.new(@investment, entries)
+    entries = @other.entries.includes(:entryable).to_a
+    feed_data = Account::ActivityFeedData.new(@other, entries)
 
     activities = feed_data.entries_by_date
 
@@ -117,89 +101,6 @@ class Account::ActivityFeedDataTest < ActiveSupport::TestCase
       assert_respond_to activity, :balance
       assert_respond_to activity, :transfers
     end
-  end
-
-  test "handles valuations correctly with new balance schema" do
-    # Create account with known balances
-    account = @family.accounts.create!(name: "Test Investment", accountable: Investment.new, currency: "USD", balance: 0)
-
-    # Day 1: Starting balance
-    account.balances.create!(
-      date: @test_period_start,
-      balance: 7321.56,  # Keep old field for now
-      cash_balance: 1000,  # Keep old field for now
-      start_cash_balance: 0,
-      start_non_cash_balance: 0,
-      cash_inflows: 1000,
-      cash_outflows: 0,
-      non_cash_inflows: 6321.56,
-      non_cash_outflows: 0,
-      net_market_flows: 0,
-      cash_adjustments: 0,
-      non_cash_adjustments: 0,
-      currency: "USD"
-    )
-
-    # Day 2: Add transactions, trades and a valuation
-    account.balances.create!(
-      date: @test_period_start + 1.day,
-      balance: 8500,  # Keep old field for now
-      cash_balance: 1070,  # Keep old field for now
-      start_cash_balance: 1000,
-      start_non_cash_balance: 6321.56,
-      cash_inflows: 70,
-      cash_outflows: 0,
-      non_cash_inflows: 750,
-      non_cash_outflows: 0,
-      net_market_flows: 0,
-      cash_adjustments: 0,
-      non_cash_adjustments: 358.44,
-      currency: "USD"
-    )
-
-    # Create transactions
-    create_transaction(
-      account: account,
-      date: @test_period_start + 1.day,
-      amount: -50,
-      name: "Interest payment"
-    )
-    create_transaction(
-      account: account,
-      date: @test_period_start + 1.day,
-      amount: -20,
-      name: "Interest payment"
-    )
-
-    # Create a trade
-    create_trade(
-      securities(:aapl),
-      account: account,
-      qty: 5,
-      date: @test_period_start + 1.day,
-      price: 150  # 5 * 150 = 750
-    )
-
-    # Create valuation
-    create_valuation(
-      account: account,
-      date: @test_period_start + 1.day,
-      amount: 8500
-    )
-
-    entries = account.entries.includes(:entryable).to_a
-    feed_data = Account::ActivityFeedData.new(account, entries)
-
-    activities = feed_data.entries_by_date
-    day2_activity = find_activity_for_date(activities, @test_period_start + 1.day)
-
-    assert_not_nil day2_activity
-    assert_not_nil day2_activity.balance
-
-    # Check new balance fields
-    assert_equal 1070, day2_activity.balance.end_cash_balance
-    assert_equal 7430, day2_activity.balance.end_non_cash_balance
-    assert_equal 8500, day2_activity.balance.end_balance
   end
 
   private
@@ -224,7 +125,6 @@ class Account::ActivityFeedDataTest < ActiveSupport::TestCase
           cash_outflows: 0,
           non_cash_inflows: 0,
           non_cash_outflows: 0,
-          net_market_flows: 0,
           cash_adjustments: 0,
           non_cash_adjustments: 0,
           currency: "USD"
@@ -232,7 +132,7 @@ class Account::ActivityFeedDataTest < ActiveSupport::TestCase
       end
 
       # Create daily balances for investment account with cash_balance
-      @investment.balances.create!(
+      @other.balances.create!(
         date: @test_period_start,
         balance: 500,  # Keep old field for now
         cash_balance: 500,  # Keep old field for now
@@ -243,12 +143,11 @@ class Account::ActivityFeedDataTest < ActiveSupport::TestCase
         cash_outflows: 0,
         non_cash_inflows: 0,
         non_cash_outflows: 0,
-        net_market_flows: 0,
         cash_adjustments: 0,
         non_cash_adjustments: 0,
         currency: "USD"
       )
-      @investment.balances.create!(
+      @other.balances.create!(
         date: @test_period_start + 1.day,
         balance: 500,  # Keep old field for now
         cash_balance: 500,  # Keep old field for now
@@ -259,12 +158,11 @@ class Account::ActivityFeedDataTest < ActiveSupport::TestCase
         cash_outflows: 0,
         non_cash_inflows: 0,
         non_cash_outflows: 0,
-        net_market_flows: 0,
         cash_adjustments: 0,
         non_cash_adjustments: 0,
         currency: "USD"
       )
-      @investment.balances.create!(
+      @other.balances.create!(
         date: @test_period_start + 2.days,
         balance: 1900,  # Keep old field for now
         cash_balance: 400,  # Keep old field for now
@@ -275,7 +173,6 @@ class Account::ActivityFeedDataTest < ActiveSupport::TestCase
         cash_outflows: 100,
         non_cash_inflows: 1500,
         non_cash_outflows: 0,
-        net_market_flows: 0,
         cash_adjustments: 0,
         non_cash_adjustments: 0,
         currency: "USD"
@@ -297,18 +194,9 @@ class Account::ActivityFeedDataTest < ActiveSupport::TestCase
         date: @test_period_start + 1.day
       )
 
-      # Day 3: Trade in investment account
-      create_trade(
-        securities(:aapl),
-        account: @investment,
-        qty: 10,
-        date: @test_period_start + 2.days,
-        price: 150
-      )
-
       # Day 3: Foreign currency transaction
       create_transaction(
-        account: @investment,
+        account: @other,
         date: @test_period_start + 2.days,
         amount: -100,
         currency: "EUR",
@@ -325,7 +213,7 @@ class Account::ActivityFeedDataTest < ActiveSupport::TestCase
 
       # Day 4: Valuation
       create_valuation(
-        account: @investment,
+        account: @other,
         date: @test_period_start + 3.days,
         amount: 25
       )

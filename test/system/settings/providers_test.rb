@@ -145,26 +145,6 @@ class Settings::ProvidersTest < ApplicationSystemTestCase
     end
   end
 
-  test "connected providers are grouped under Your connections in alphabetical title order" do
-    SimplefinItem.create!(family: @family, name: "Test SimpleFIN", access_url: "https://bridge.simplefin.org/simplefin/access")
-    # A connection that needs attention is listed first, so keep the Trade
-    # Republic one logged in and let only the alphabetical order count.
-    trade_republic_items(:requires_update_item).update!(status: :good)
-
-    visit settings_providers_path
-
-    titles = all("details").map { |d| d.find("summary h3", match: :first).text.squish }
-    assert_equal titles.sort_by(&:downcase), titles, "Connection panels should render alphabetically by title"
-
-    connections_heading = page.find(:xpath, "//h2[contains(translate(normalize-space(), 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), 'your connections')]")
-    available_heading = page.find(:xpath, "//h2[contains(translate(normalize-space(), 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), 'available')]")
-    connections_y = connections_heading.native.location.y
-    available_y = available_heading.native.location.y
-
-    assert_operator connections_y, :<, page.find("details", text: "SimpleFIN").native.location.y
-    assert_operator page.find("details", text: "SimpleFIN").native.location.y, :<, available_y
-  end
-
   test "expanding a section still works as expected" do
     SimplefinItem.create!(family: @family, name: "Test SimpleFIN", access_url: "https://bridge.simplefin.org/simplefin/access")
 
@@ -242,15 +222,6 @@ class Settings::ProvidersTest < ApplicationSystemTestCase
 
     assert_selector "a[data-providers-filter-target='card']", text: /Coinbase/i
     assert_no_selector "a[data-providers-filter-target='card']", text: /Binance/i
-  end
-
-  test "kind chip narrows the grid to providers of that kind" do
-    visit settings_providers_path
-
-    click_on "Crypto"
-
-    assert_selector "a[data-providers-filter-target='card']", text: /Coinbase/i
-    assert_no_selector "a[data-providers-filter-target='card']", text: /SimpleFIN/i
   end
 
   test "search shows the empty filter message when no provider matches" do

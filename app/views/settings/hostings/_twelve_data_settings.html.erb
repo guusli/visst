@@ -55,30 +55,6 @@
           <%= t(".plan", plan: @twelve_data_usage.data.plan) %>
         </p>
       </div>
-
-      <% if @plan_restricted_securities.present? %>
-        <div class="mt-4">
-          <%= render DS::Alert.new(title: t(".plan_upgrade_warning_title"), variant: :warning) do %>
-            <p><%= t(".plan_upgrade_warning_description") %></p>
-            <ul class="space-y-1">
-              <% @plan_restricted_securities.each do |security| %>
-                <li>
-                  <span class="font-medium text-primary"><%= security[:ticker] %></span>
-                  <% if security[:name].present? %>
-                    <span class="text-secondary">(<%= security[:name] %>)</span>
-                  <% end %>
-                  <span class="text-secondary">— <%= t(".requires_plan", plan: security[:required_plan]) %></span>
-                </li>
-              <% end %>
-            </ul>
-            <p>
-              <a href="https://twelvedata.com/pricing" target="_blank" rel="noopener noreferrer" class="text-link underline font-medium">
-                <%= t(".view_pricing") %>
-              </a>
-            </p>
-          <% end %>
-        </div>
-      <% end %>
     </div>
   <% end %>
 </div>

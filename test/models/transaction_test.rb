@@ -86,25 +86,6 @@ class TransactionTest < ActiveSupport::TestCase
     assert_includes Transaction::PENDING_CHECK_SQL, "NOT IN (#{adapter_quoted})"
   end
 
-  test "provider-specific SQL only considers the requested pending namespaces" do
-    account = families(:empty).accounts.create! name: "Provider pending scope", balance: 0,
-      currency: "USD", accountable: Depository.new
-    akahu_pending = create_transaction(account: account, amount: 10).entryable
-    akahu_pending.update!(extra: { "akahu" => { "pending" => "maybe" } })
-    akahu_false = create_transaction(account: account, amount: 11).entryable
-    akahu_false.update!(extra: { "akahu" => { "pending" => "off" } })
-    other_provider = create_transaction(account: account, amount: 12).entryable
-    other_provider.update!(extra: { "enable_banking" => { "pending" => true } })
-
-    matches = Transaction.where(Transaction.pending_sql("transactions", providers: [ :akahu ]))
-
-    assert_equal [ akahu_pending.id ], matches.pluck(:id)
-    assert_equal [ akahu_pending.id ], Transaction.where(
-      Transaction.pending_sql("transactions", providers: [ "akahu", "unsupported" ])
-    ).pluck(:id)
-    assert_empty Transaction.where(Transaction.pending_sql("transactions", providers: [])).pluck(:id)
-  end
-
   # Narrowed to some providers, the SQL is the same rule applied to those
   # providers' flags only: another provider's flag must not leak in.
   test "pending_sql for a provider subset agrees with pending? on that provider's flag alone" do
@@ -112,13 +93,13 @@ class TransactionTest < ActiveSupport::TestCase
 
     [ true, false, nil, "true", "false", "no", "False", "Off", " false", "", "0", "1", "t", "f", "maybe", 1, 0 ].each do |flag|
       transaction = create_transaction(account: account, amount: 10).entryable
-      transaction.update!(extra: { "up" => { "pending" => flag }, "enable_banking" => { "pending" => true } })
-      expected = Transaction.new(extra: { "up" => { "pending" => flag } }).pending?
+      transaction.update!(extra: { "enable_banking" => { "pending" => flag }, "retired_provider" => { "pending" => true } })
+      expected = Transaction.new(extra: { "enable_banking" => { "pending" => flag } }).pending?
 
-      assert_equal expected, Transaction.where(Transaction.pending_sql(providers: %w[up])).exists?(transaction.id),
-        "pending_sql(providers: up) disagrees with pending? on #{flag.inspect}"
-      assert_equal !expected, Transaction.where(Transaction.not_pending_sql(providers: %w[up])).exists?(transaction.id),
-        "not_pending_sql(providers: up) disagrees with pending? on #{flag.inspect}"
+      assert_equal expected, Transaction.where(Transaction.pending_sql(providers: %w[enable_banking])).exists?(transaction.id),
+        "pending_sql(providers: enable_banking) disagrees with pending? on #{flag.inspect}"
+      assert_equal !expected, Transaction.where(Transaction.not_pending_sql(providers: %w[enable_banking])).exists?(transaction.id),
+        "not_pending_sql(providers: enable_banking) disagrees with pending? on #{flag.inspect}"
     end
   end
 
@@ -164,13 +145,6 @@ class TransactionTest < ActiveSupport::TestCase
     assert_equal [ posted.id ], pending_entry.entryable.pending_duplicate_candidates.map(&:id)
   end
 
-  test "investment_contribution is a valid kind" do
-    transaction = Transaction.new(kind: "investment_contribution")
-
-    assert_equal "investment_contribution", transaction.kind
-    assert transaction.investment_contribution?
-  end
-
   test "TRANSFER_KINDS constant matches transfer? method" do
     Transaction::TRANSFER_KINDS.each do |kind|
       assert Transaction.new(kind: kind).transfer?, "#{kind} should be a transfer kind"
@@ -185,62 +159,6 @@ class TransactionTest < ActiveSupport::TestCase
   test "category_editable? is true for non-transfer kinds" do
     assert Transaction.new(kind: "standard").category_editable?
     assert Transaction.new(kind: "one_time").category_editable?
-  end
-
-  test "category_editable? without a Transfer record stays editable regardless of kind" do
-    # An unmatched provider-imported leg has no counterpart to defer to and
-    # no other way for the user to fix a provider mislabel, so it stays
-    # editable just like a regular transaction.
-    assert Transaction.new(kind: "loan_payment").category_editable?
-    assert Transaction.new(kind: "investment_contribution").category_editable?
-    assert Transaction.new(kind: "funds_movement").category_editable?
-    assert Transaction.new(kind: "cc_payment").category_editable?
-  end
-
-  test "category_editable? keeps a matched transfer's category on its outflow leg" do
-    outflow_entry = create_transaction(date: Date.current, account: accounts(:depository), amount: 500, kind: "investment_contribution")
-    inflow_entry = create_transaction(date: Date.current, account: accounts(:investment), amount: -500, kind: "funds_movement")
-    Transfer.create!(inflow_transaction: inflow_entry.transaction, outflow_transaction: outflow_entry.transaction)
-
-    # Budgets count the outflow leg, so only that leg takes a category; the
-    # inflow leg shows the outflow's category read-only instead of a picker
-    # whose choice would never reach a budget.
-    assert outflow_entry.transaction.reload.category_editable?
-    assert_not outflow_entry.transaction.category_set_on_transfer_outflow?
-    assert_not inflow_entry.transaction.reload.category_editable?
-    assert inflow_entry.transaction.category_set_on_transfer_outflow?
-
-    fm_outflow = create_transaction(date: Date.current, account: accounts(:depository), amount: 500, kind: "funds_movement")
-    fm_inflow = create_transaction(date: Date.current, account: accounts(:connected), amount: -500, kind: "funds_movement")
-    Transfer.create!(inflow_transaction: fm_inflow.transaction, outflow_transaction: fm_outflow.transaction)
-
-    assert_not fm_outflow.transaction.reload.category_editable?
-    assert_not fm_inflow.transaction.reload.category_editable?
-    assert_not fm_inflow.transaction.category_set_on_transfer_outflow?
-  end
-
-  test "a matched inflow leg stays read-only after its kind is edited to standard" do
-    outflow_entry = create_transaction(date: Date.current, account: accounts(:depository), amount: 500, kind: "investment_contribution")
-    inflow_entry = create_transaction(date: Date.current, account: accounts(:investment), amount: -500, kind: "funds_movement")
-    Transfer.create!(inflow_transaction: inflow_entry.transaction, outflow_transaction: outflow_entry.transaction)
-    inflow_entry.transaction.update!(kind: "standard")
-
-    assert inflow_entry.transaction.reload.category_set_on_transfer_outflow?
-    assert_not inflow_entry.transaction.category_editable?
-  end
-
-  test "category_editable? stays true for the outflow leg even if a later sync leaves a stale funds_movement kind" do
-    # Account::ProviderImportAdapter can reassign an already-matched
-    # transaction's kind on a later sync without touching its Transfer.
-    # Transfer#categorizable? is destination-account based (stable), so
-    # delegating to it -- rather than reading this transaction's own kind
-    # directly -- keeps category_editable? correct despite the stale kind.
-    outflow_entry = create_transaction(date: Date.current, account: accounts(:depository), amount: 500, kind: "investment_contribution")
-    inflow_entry = create_transaction(date: Date.current, account: accounts(:investment), amount: -500, kind: "funds_movement")
-    Transfer.create!(inflow_transaction: inflow_entry.transaction, outflow_transaction: outflow_entry.transaction)
-    outflow_entry.transaction.update_column(:kind, "funds_movement")
-
-    assert outflow_entry.transaction.reload.category_editable?
   end
 
   test "payment? is true for cc_payment kind without a Transfer record" do
@@ -269,31 +187,6 @@ class TransactionTest < ActiveSupport::TestCase
     outflow_entry.transaction.update_column(:kind, "cc_payment")
 
     assert_not outflow_entry.transaction.reload.payment?
-  end
-
-  test "all transaction kinds are valid" do
-    valid_kinds = %w[standard funds_movement cc_payment loan_payment one_time investment_contribution]
-
-    valid_kinds.each do |kind|
-      transaction = Transaction.new(kind: kind)
-      assert_equal kind, transaction.kind, "#{kind} should be a valid transaction kind"
-    end
-  end
-
-  test "ACTIVITY_LABELS contains all valid labels" do
-    assert_includes Transaction::ACTIVITY_LABELS, "Buy"
-    assert_includes Transaction::ACTIVITY_LABELS, "Sell"
-    assert_includes Transaction::ACTIVITY_LABELS, "Sweep In"
-    assert_includes Transaction::ACTIVITY_LABELS, "Sweep Out"
-    assert_includes Transaction::ACTIVITY_LABELS, "Dividend"
-    assert_includes Transaction::ACTIVITY_LABELS, "Reinvestment"
-    assert_includes Transaction::ACTIVITY_LABELS, "Interest"
-    assert_includes Transaction::ACTIVITY_LABELS, "Fee"
-    assert_includes Transaction::ACTIVITY_LABELS, "Transfer"
-    assert_includes Transaction::ACTIVITY_LABELS, "Contribution"
-    assert_includes Transaction::ACTIVITY_LABELS, "Withdrawal"
-    assert_includes Transaction::ACTIVITY_LABELS, "Exchange"
-    assert_includes Transaction::ACTIVITY_LABELS, "Other"
   end
 
   test "exchange_rate getter returns nil when extra is nil" do
@@ -371,29 +264,6 @@ class TransactionTest < ActiveSupport::TestCase
     transaction.exchange_rate = 1.5
 
     assert transaction.valid?
-  end
-
-  test "activity_security returns the referenced security from extra metadata" do
-    security = securities(:aapl)
-    transaction = Transaction.new(extra: { "security_id" => security.id })
-
-    assert_equal security, transaction.activity_security
-  end
-
-  test "activity_security returns nil when no security metadata is present" do
-    transaction = Transaction.new(extra: {})
-
-    assert_nil transaction.activity_security
-  end
-
-  test "activity_security refreshes when security metadata changes on the same instance" do
-    transaction = Transaction.new(extra: { "security_id" => securities(:aapl).id })
-
-    assert_equal securities(:aapl), transaction.activity_security
-
-    transaction.extra["security_id"] = securities(:msft).id
-
-    assert_equal securities(:msft), transaction.activity_security
   end
 
   test "record_category_usage! touches the new category's last_used_at" do
@@ -530,39 +400,6 @@ class TransactionTest < ActiveSupport::TestCase
     assert_equal categories(:income), suggestions.second.category
   end
 
-  test "name_suggestions_for counts each transaction once when the caller scope joins account_shares" do
-    # TransactionsController#name_suggestions calls this via
-    # `family.transactions.merge(Account.accessible_by(user))`. Account.accessible_by does
-    # left_joins(:account_shares), and for an account the user owns, its WHERE predicate
-    # matches every joined share row regardless of which share it is — so an owned account
-    # shared with multiple family members fans out to multiple rows per transaction. Without
-    # counting distinct transaction ids, that inflates a name's frequency by however many
-    # times its account is shared, letting a rarely-used name outrank a genuinely common one.
-    family = families(:dylan_family)
-    owner = users(:family_admin)
-    shared_account = accounts(:depository) # owned by family_admin; already shared with family_member (fixture)
-    unshared_account = accounts(:investment) # owned by family_admin; not shared with anyone
-
-    2.times do |i|
-      extra_member = User.create!(
-        family: family, email: "extra_member_#{i}@example.com", password: "Password123456!",
-        first_name: "Extra", last_name: "Member #{i}", role: "member"
-      )
-      AccountShare.create!(account: shared_account, user: extra_member, permission: "read_only", include_in_finances: true)
-    end
-    # shared_account now has 3 account_shares rows (1 fixture + 2 created above), so its
-    # accessible_by join fans out 3x — a single real transaction would inflate to a count of 3.
-
-    create_transaction(name: "Fanout Rare", account: shared_account, category: categories(:food_and_drink))
-    2.times { create_transaction(name: "Fanout Common", account: unshared_account, category: categories(:income)) }
-
-    suggestions = family.transactions
-      .merge(Account.accessible_by(owner))
-      .name_suggestions_for("Fanout")
-
-    assert_equal [ "Fanout Common", "Fanout Rare" ], suggestions.map(&:name)
-  end
-
   test "name_suggestions_for returns an empty array when the query is too short" do
     family = families(:dylan_family)
     assert_equal [], family.transactions.name_suggestions_for("st")
@@ -605,7 +442,6 @@ class TransactionTest < ActiveSupport::TestCase
     assert_empty scope.category_from("ai", metadata: { confidence: 0.5 }).pluck(:id)
   end
 
-
   test "a category changed away from the AI's and back again is no longer the AI's" do
     transaction = transactions(:one)
     transaction.enrich_attribute(:category_id, categories(:income).id, source: "ai")
@@ -645,18 +481,6 @@ class TransactionTest < ActiveSupport::TestCase
     assert_not_includes Transaction::Search.new(family, filters: { ai_status: [ "current" ] }).transactions_scope.ids, transaction.id
   end
 
-  test "clearing the AI cache keeps a lock on a category the user changed away from and back" do
-    transaction = transactions(:one)
-    transaction.enrich_attribute(:category_id, categories(:income).id, source: "ai")
-    transaction.lock_attr!(:category_id)
-    transaction.update!(category: categories(:food_and_drink))
-    transaction.update!(category: categories(:income))
-
-    transaction.reload.clear_ai_cache
-
-    assert transaction.reload.locked?(:category_id)
-  end
-
   test "a category merge ends a claim the AI recorded on the category merged into" do
     transaction = transactions(:one)
     transaction.enrich_attribute(:category_id, categories(:income).id, source: "ai")
@@ -667,47 +491,6 @@ class TransactionTest < ActiveSupport::TestCase
 
     assert_equal categories(:income), transaction.reload.category
     assert_not Transaction.where(id: transaction.id).category_from("ai").exists?
-  end
-
-  test "clearing the AI cache locks the transaction before its enrichments" do
-    transaction = transactions(:one)
-    transaction.enrich_attribute(:category_id, categories(:income).id, source: "ai")
-    transaction.update!(category: categories(:food_and_drink))
-    statements = []
-    subscriber = ActiveSupport::Notifications.subscribe("sql.active_record") { |*, payload| statements << payload[:sql] }
-
-    begin
-      transaction.reload.clear_ai_cache
-    ensure
-      ActiveSupport::Notifications.unsubscribe(subscriber)
-    end
-    lock_at = statements.index { |sql| sql.match?(/FROM "transactions".*FOR UPDATE/m) }
-    delete_at = statements.index { |sql| sql.match?(/DELETE FROM "data_enrichments"/) }
-    assert lock_at, "locks the transaction"
-    assert delete_at, "deletes the AI's enrichments"
-    assert_operator lock_at, :<, delete_at
-  end
-
-  test "clearing the AI cache of a transaction deleted since it was loaded clears nothing" do
-    transaction = transactions(:one)
-    transaction.enrich_attribute(:category_id, categories(:income).id, source: "ai")
-    stale = Transaction.find(transaction.id)
-    Transaction.where(id: transaction.id).delete_all
-
-    assert_equal 0, stale.clear_ai_cache
-  end
-
-  test "clearing Bayes' locks keeps a lock on a category the user changed away from and back" do
-    transaction = transactions(:one)
-    transaction.enrich_attribute(:category_id, categories(:income).id, source: "bayes", metadata: { locked_by_bayes: true })
-    transaction.lock_attr!(:category_id)
-
-    transaction.update!(category: categories(:food_and_drink))
-    transaction.update!(category: categories(:income))
-    transaction.lock_attr!(:category_id)
-    transaction.entry.account.family.clear_bayes_locks!
-
-    assert transaction.reload.locked?(:category_id)
   end
 
   # A tag can only be applied once to a transaction, so a writer handed the
@@ -841,152 +624,6 @@ class TransactionTest < ActiveSupport::TestCase
       txn.send(:retrying_tagging_conflict) { other_calls += 1; raise other }
     end
     assert_equal 1, other_calls, "another index's violation is not retried"
-  end
-
-  test "a leg that becomes a plain transfer loses the Investment Contributions category" do
-    transaction = contribution_leg(accounts(:depository))
-
-    transaction.update!(kind: "funds_movement")
-
-    assert_nil transaction.reload.category
-  end
-
-  # A rule of the user's set it before the leg became a plain transfer; the
-  # same rule run afterwards would set it again, so it stays.
-  test "a leg that becomes a plain transfer keeps the Investment Contributions category a rule set" do
-    transaction = contribution_leg(accounts(:depository))
-    transaction.update_columns(category_id: nil)
-    transaction.reload.enrich_attribute(:category_id, accounts(:depository).family.investment_contributions_category.id, source: "rule")
-
-    transaction.update!(kind: "funds_movement")
-
-    assert_equal accounts(:depository).family.investment_contributions_category, transaction.reload.category
-  end
-
-  test "a plain transfer leg keeps a category the user locked, set in the same save, or another category" do
-    family = families(:dylan_family)
-    locked = contribution_leg(accounts(:depository))
-    locked.lock_attr!(:category_id)
-    same_save = contribution_leg(accounts(:depository))
-    same_save.update_columns(category_id: categories(:income).id)
-    other = contribution_leg(accounts(:depository))
-    other.update!(category: categories(:income))
-
-    locked.update!(kind: "funds_movement")
-    same_save.update!(kind: "funds_movement", category: family.investment_contributions_category)
-    other.update!(kind: "funds_movement")
-
-    assert_equal family.investment_contributions_category, locked.reload.category
-    assert_equal family.investment_contributions_category, same_save.reload.category
-    assert_equal categories(:income), other.reload.category
-  end
-
-  # A sync or confirmation holding an older copy of the leg must not clear a
-  # category the user set on it in the meantime.
-  test "a leg becoming a plain transfer keeps a category set after its copy was loaded" do
-    transaction = contribution_leg(accounts(:depository))
-    stale_copy = Transaction.find(transaction.id)
-    stale_copy.category
-    transaction.update!(category: categories(:income))
-
-    stale_copy.update!(kind: "funds_movement")
-
-    assert_equal categories(:income), transaction.reload.category
-    assert_equal "funds_movement", transaction.kind
-  end
-
-  test "drop_stale_contribution_categories! clears unlocked stale legs and touches their entries" do
-    stale = contribution_leg(accounts(:depository))
-    stale.update_columns(kind: "funds_movement")
-    locked = contribution_leg(accounts(:depository))
-    locked.update_columns(kind: "funds_movement")
-    locked.lock_attr!(:category_id)
-    stale.entry.update_columns(updated_at: 1.day.ago)
-    locked.entry.update_columns(updated_at: 1.day.ago)
-
-    assert_equal 1, Transaction.drop_stale_contribution_categories!
-
-    assert_nil stale.reload.category_id
-    assert_in_delta Time.current, stale.entry.reload.updated_at, 5.seconds
-    assert_not_nil locked.reload.category_id
-    assert_operator locked.entry.reload.updated_at, :<, 1.hour.ago
-  end
-
-  # The AI locks every category it assigns, and Bayes does with lock_results;
-  # neither lock is the user's choice. A category the user chose after the AI
-  # is theirs, lock and all.
-  test "a leg that becomes a plain transfer loses an Investment Contributions category an automatic categorizer locked" do
-    category = families(:dylan_family).investment_contributions_category
-    by_ai = auto_locked_leg(accounts(:depository), category, "ai")
-    by_bayes = auto_locked_leg(accounts(:depository), category, "bayes", metadata: { locked_by_bayes: true })
-    by_user = auto_locked_leg(accounts(:depository), categories(:income), "ai")
-    by_user.update!(category: category)
-    by_user.lock_attr!(:category_id)
-
-    [ by_ai, by_bayes, by_user ].each { |leg| leg.reload.update!(kind: "funds_movement") }
-
-    assert_nil by_ai.reload.category_id
-    assert_nil by_bayes.reload.category_id
-    assert_equal category, by_user.reload.category
-  end
-
-  test "clearing an automatic categorizer's category drops its lock and claim with it" do
-    category = families(:dylan_family).investment_contributions_category
-    by_ai = auto_locked_leg(accounts(:depository), category, "ai")
-    by_bayes = auto_locked_leg(accounts(:depository), category, "bayes", metadata: { locked_by_bayes: true })
-
-    [ by_ai, by_bayes ].each { |leg| leg.reload.update!(kind: "funds_movement") }
-
-    [ by_ai, by_bayes ].each do |leg|
-      leg.reload
-      assert_nil leg.category_id
-      assert_not leg.locked?(:category_id), "categorizers would skip the leg if it became a plain transaction again"
-    end
-    assert_not by_ai.data_enrichments.exists?(attribute_name: "category_id", source: "ai")
-    assert_not by_bayes.data_enrichments.find_by!(attribute_name: "category_id", source: "bayes").metadata.key?("locked_by_bayes")
-  end
-
-  test "a copy loaded before a categorizer set the category still has it cleared" do
-    leg = accounts(:depository).entries.create!(
-      name: "To broker", amount: 100, date: Date.current, currency: "USD",
-      entryable: Transaction.new(kind: "investment_contribution")
-    ).transaction
-    loaded_earlier = Transaction.find(leg.id)
-    leg.enrich_attribute(:category_id, families(:dylan_family).investment_contributions_category.id, source: "ai")
-    leg.lock_attr!(:category_id)
-
-    loaded_earlier.update!(kind: "funds_movement")
-
-    assert_nil leg.reload.category_id
-    assert_nil loaded_earlier.category_id
-    assert_not loaded_earlier.locked?(:category_id)
-  end
-
-  test "with_stale_contribution_category counts an automatic categorizer's lock as no lock" do
-    category = families(:dylan_family).investment_contributions_category
-    by_ai = auto_locked_leg(accounts(:depository), category, "ai")
-    by_user = contribution_leg(accounts(:depository))
-    by_user.lock_attr!(:category_id)
-    [ by_ai, by_user ].each { |leg| leg.update_columns(kind: "funds_movement") }
-
-    found = Transaction.where(id: [ by_ai.id, by_user.id ]).with_stale_contribution_category
-
-    assert_equal [ by_ai.id ], found.pluck(:id)
-  end
-
-  test "with_stale_contribution_category finds unlocked plain transfer legs with the category" do
-    stale = contribution_leg(accounts(:depository))
-    stale.update_columns(kind: "funds_movement")
-    locked = contribution_leg(accounts(:depository))
-    locked.update_columns(kind: "funds_movement")
-    locked.lock_attr!(:category_id)
-    contribution = contribution_leg(accounts(:depository))
-
-    found = Transaction.with_stale_contribution_category
-
-    assert_includes found, stale
-    assert_not_includes found, locked
-    assert_not_includes found, contribution
   end
 
   private

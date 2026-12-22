@@ -1,34 +1,13 @@
 class CreditCardsController < ApplicationController
   include AccountableResource
 
-  permitted_accountable_attributes(
-    :id,
-    :available_credit,
-    :credit_limit,
-    :minimum_payment,
-    :minimum_payment_percent,
-    :minimum_payment_floor,
-    :apr,
-    :intro_apr_expires_on,
-    :after_intro_apr,
-    :annual_fee,
-    :expiration_date,
-    :statement_close_day,
-    :due_day,
-    :due_days_after_close,
-    :day_count_convention
-  )
+  permitted_accountable_attributes :id, :available_credit
 
   def update
-    # The update saves more than once (locks), which clears saved_changes, so
-    # compare the limit before and after instead.
-    @available_credit_before = @account.accountable&.available_credit
     super
     # Only apply provider settings once the account update succeeded; a failed
     # update renders :edit and must not persist the flag.
-    if account_updated?
-      update_enable_banking_settings
-    end
+    update_enable_banking_settings if account_updated?
   end
 
   private

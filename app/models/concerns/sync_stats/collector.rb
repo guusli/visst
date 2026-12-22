@@ -90,48 +90,6 @@ module SyncStats
       tx_stats
     end
 
-    # Collects holdings statistics.
-    #
-    # @param sync [Sync] The sync record to update
-    # @param holdings_count [Integer] The number of holdings found/processed
-    # @param label [String] The label for the stat ("found" or "processed")
-    # @return [Hash] The holdings stats that were collected
-    def collect_holdings_stats(sync, holdings_count:, label: "found")
-      return {} unless sync.respond_to?(:sync_stats)
-
-      key = label == "processed" ? "holdings_processed" : "holdings_found"
-      holdings_stats = { key => holdings_count }
-
-      merge_sync_stats(sync, holdings_stats)
-      holdings_stats
-    end
-
-    # Collects trades statistics (investment activities like buy/sell).
-    #
-    # @param sync [Sync] The sync record to update
-    # @param account_ids [Array<String>] The account IDs to count trades for
-    # @param source [String] The trade source (e.g., "snaptrade", "plaid")
-    # @param window_start [Time, nil] Start of the sync window (defaults to sync.created_at or 30 minutes ago)
-    # @param window_end [Time, nil] End of the sync window (defaults to Time.current)
-    # @return [Hash] The trades stats that were collected
-    def collect_trades_stats(sync, account_ids:, source:, window_start: nil, window_end: nil)
-      return {} unless sync.respond_to?(:sync_stats)
-      return {} if account_ids.empty?
-
-      window_start ||= sync.created_at || 30.minutes.ago
-      window_end ||= Time.current
-
-      trade_scope = Entry.where(account_id: account_ids, source: source, entryable_type: "Trade")
-      trades_imported = trade_scope.where(created_at: window_start..window_end).count
-
-      trades_stats = {
-        "trades_imported" => trades_imported
-      }
-
-      merge_sync_stats(sync, trades_stats)
-      trades_stats
-    end
-
     # Collects health/error statistics.
     #
     # @param sync [Sync] The sync record to update

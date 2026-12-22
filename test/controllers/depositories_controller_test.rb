@@ -9,78 +9,6 @@ class DepositoriesControllerTest < ActionDispatch::IntegrationTest
     @account = accounts(:depository)
   end
 
-  # The select sits on the account form, not inside `fields_for :accountable`,
-  # so `label: true` would read Account's attribute name. The form passes the
-  # Depository one instead.
-  test "the account type select is labelled from the locale" do
-    get new_depository_url
-    assert_response :success
-    assert_select "label[for=account_subtype]", text: "Account type"
-  end
-
-  # The provider link's visibility and the controller's gate are two
-  # expressions of one rule, and they disagreed. ConnectorAuthorizable requires
-  # `member_connectable? && Current.user&.member?`; the selector asked only
-  # `admin? || member_connectable`, so a GUEST was shown the link and refused
-  # on submit -- a control that looks broken rather than one that is absent.
-  #
-  # One user, one family, one variable: the role changes between the two
-  # requests and nothing else does, so a difference can only be the role.
-  test "a member-connectable provider is offered to a member and withheld from a guest" do
-    config = {
-      key: "test_provider",
-      name: "Test Provider",
-      member_connectable: true,
-      new_account_path: ->(_accountable_type, _return_to) { "/test-provider/new" }
-    }
-    Provider::Factory.stubs(:connection_configs_for_account_type).returns([ config ])
-
-    sign_in user = users(:family_member)
-
-    get new_depository_url(step: "method_select")
-    assert_response :success
-    assert_select "a[href='/test-provider/new']", { minimum: 1 },
-                  "a member may connect this provider and must be offered it"
-
-    user.update!(role: :guest)
-
-    get new_depository_url(step: "method_select")
-    assert_response :success
-    assert_select "a[href='/test-provider/new']", { count: 0 },
-                  "a guest was offered a link require_connector_create! refuses"
-  end
-
-  test "create falls back to the stored return_to when no form param is present" do
-    get new_account_path(return_to: transactions_path) # StoreLocation captures it into the session
-
-    assert_difference -> { Account.count } => 1 do
-      post depositories_path, params: {
-        account: { name: "Return To Checking", currency: "USD", balance: 100, accountable_type: "Depository" }
-      }
-    end
-
-    assert_redirected_to transactions_path
-  end
-
-  test "create prefers the form return_to over the session value" do
-    get new_account_path(return_to: transactions_path) # session return_to
-
-    post depositories_path, params: {
-      account: { name: "Form RT Checking", currency: "USD", balance: 100, accountable_type: "Depository", return_to: budgets_path }
-    }
-
-    assert_redirected_to budgets_path
-  end
-
-  test "create ignores an external return_to (open-redirect guard)" do
-    post depositories_path, params: {
-      account: { name: "Evil RT Checking", currency: "USD", balance: 100, accountable_type: "Depository", return_to: "https://evil.example/phish" }
-    }
-
-    created = Account.order(:created_at).last
-    assert_redirected_to account_path(created) # not the external URL
-  end
-
   test "an edit saved through Turbo returns to the page it was opened on with a refresh" do
     patch depository_path(@account),
       params: { account: { name: "Renamed", accountable_type: "Depository" } },
@@ -112,80 +40,7 @@ class DepositoriesControllerTest < ActionDispatch::IntegrationTest
     assert_not_equal "", @account.reload.name
   end
 
-  test "the edit form submits through Turbo; the new-account form posts the page" do
-    get edit_depository_path(@account)
-    assert_select "form[action='#{depository_path(@account)}']:not([data-turbo='false'])"
-
-    get new_depository_path
-    assert_select "form[data-turbo='false']"
-  end
-
-  test "update persists enable_category_matcher through the shared update action" do
-    linked_account = accounts(:connected)
-    assert linked_account.enable_category_matcher?
-
-    patch depository_path(linked_account), params: {
-      account: { enable_category_matcher: "0" }
-    }
-
-    refute linked_account.reload.enable_category_matcher?
-
-    patch depository_path(linked_account), params: {
-      account: { enable_category_matcher: "1" }
-    }
-
-    assert linked_account.reload.enable_category_matcher?
-  end
-
-  test "edit form renders category matcher toggle only for accounts that support it" do
-    get edit_account_url(accounts(:connected))
-    assert_response :success
-    assert_select "input[type=checkbox][name='account[enable_category_matcher]']", 1
-
-    get edit_account_url(accounts(:depository))
-    assert_response :success
-    assert_select "input[name='account[enable_category_matcher]']", 0
-  end
-
   # --- member-owned connections (issue #3579) ------------------------------
-
-  test "a member sees only member-connectable providers in the method selector" do
-    Provider::Registry.stubs(:plaid_provider_for_region).returns(stub("plaid"))
-    Family.any_instance.stubs(:can_connect_plaid_us?).returns(true)
-    Family.any_instance.stubs(:can_connect_plaid_eu?).returns(false)
-
-    sign_in users(:family_member)
-    get new_depository_path(step: "method_select")
-
-    assert_response :success
-    assert_select "a[href=?]", new_plaid_item_path(region: "us", accountable_type: "Depository"), count: 1
-    # SimpleFIN is tenant-wide, so it must not be offered to a member even
-    # when it is configured.
-    assert_select "a[href*=?]", "simplefin", count: 0
-  end
-
-  test "an admin still sees every configured provider in the method selector" do
-    Provider::Registry.stubs(:plaid_provider_for_region).returns(stub("plaid"))
-    Family.any_instance.stubs(:can_connect_plaid_us?).returns(true)
-    Family.any_instance.stubs(:can_connect_plaid_eu?).returns(false)
-
-    sign_in users(:family_admin)
-    get new_depository_path(step: "method_select")
-
-    assert_response :success
-    assert_select "a[href=?]", new_plaid_item_path(region: "us", accountable_type: "Depository"), count: 1
-  end
-
-  test "a member is offered manual entry even with no connectable providers" do
-    Family.any_instance.stubs(:can_connect_plaid_us?).returns(false)
-    Family.any_instance.stubs(:can_connect_plaid_eu?).returns(false)
-
-    sign_in users(:family_member)
-    get new_depository_path(step: "method_select")
-
-    assert_response :success
-    assert_select "a[href=?]", new_depository_path, count: 1
-  end
 
   test "edit form explains the institution domain and links to Brandfetch settings when the key is missing" do
     Setting.stubs(:brand_fetch_client_id).returns(nil)
@@ -251,44 +106,6 @@ class DepositoriesControllerTest < ActionDispatch::IntegrationTest
     assert_redirected_to account_path(@account)
     assert_equal "Renamed", @account.reload.name
     assert_nil flash[:alert]
-  end
-
-  test "create with an institution domain fetches an icon for the new account" do
-    assert_enqueued_with(job: AccountLogoFetchJob) do
-      post depositories_path, params: {
-        account: { name: "Krungsri savings", balance: 100, currency: "USD", accountable_type: "Depository",
-                   institution_domain: "https://www.krungsri.com/", accountable_attributes: { subtype: "savings" } }
-      }
-    end
-
-    assert_equal "krungsri.com", Account.order(:created_at).last.read_attribute(:institution_domain)
-  end
-
-  test "create applies the icon picked in the new account form instead of fetching one" do
-    Account::LogoFetcher.any_instance.expects(:fetch).with(source: "appstore:1").returns(true)
-
-    assert_no_enqueued_jobs only: AccountLogoFetchJob do
-      post depositories_path, params: { account: { name: "Krungsri savings", balance: 100, currency: "USD", accountable_type: "Depository",
-                   institution_domain: "krungsri.com", accountable_attributes: { subtype: "savings" } }.merge(logo_choice: "appstore:1") }
-    end
-
-    assert_redirected_to account_path(Account.order(:created_at).last)
-    assert_nil flash[:alert]
-  end
-
-  test "create attaches an icon uploaded in the new account form" do
-    post depositories_path, params: { account: { name: "Krungsri savings", balance: 100, currency: "USD", accountable_type: "Depository",
-                   institution_domain: "krungsri.com", accountable_attributes: { subtype: "savings" } }.merge(logo: fixture_file_upload("square-placeholder.png", "image/png")) }
-
-    assert Account.order(:created_at).last.logo.attached?
-  end
-
-  test "new account form offers the picker without an account id" do
-    get new_depository_path
-
-    assert_response :success
-    assert_select "[data-controller=account-logo-picker] button[form=?]", "logo_options_account"
-    assert_select "form#logo_options_account[action=?][data-turbo-frame=?]", logo_options_accounts_path, "logo_field_account"
   end
 
   test "update with a chosen icon skips the automatic fetch for a new domain" do

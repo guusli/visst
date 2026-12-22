@@ -35,7 +35,7 @@ class Family::BayesCategorizerTest < ActiveSupport::TestCase
     @groceries = @family.categories.create!(name: "Groceries")
     @starbucks = @family.merchants.create!(name: "Starbucks")
     @safeway = @family.merchants.create!(name: "Safeway")
-    @family.update_bayes_settings!(TUNED)
+    @family.update!(bayes_settings: Family::BayesSettings.new(TUNED).to_stored)
   end
 
   # 10 coffee + 10 groceries = 20 categorized txns over 2 categories, so the

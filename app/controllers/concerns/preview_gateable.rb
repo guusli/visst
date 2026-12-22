@@ -8,5 +8,4 @@ module PreviewGateable
   def preview_features_enabled?
     Current.user&.preview_features_enabled? == true
   end
-
 end

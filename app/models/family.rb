@@ -1,7 +1,6 @@
 class Family < ApplicationRecord
   include Syncable, AutoTransferMatchable, EnableBankingConnectable
-  include AiPromptable
-  include AiSettings
+  include Categorizable
 
   DATE_FORMATS = [
     [ "MM-DD-YYYY", "%m-%d-%Y" ],
@@ -26,49 +25,16 @@ class Family < ApplicationRecord
 
   has_many :entries, through: :accounts
   has_many :transactions, through: :accounts
-  has_many :rules, dependent: :destroy
-  has_many :rule_groups, dependent: :destroy
-  has_many :trades, through: :accounts
-  has_many :holdings, through: :accounts
 
   has_many :tags, dependent: :destroy
-  has_many :security_classification_proposals, class_name: "Security::ClassificationProposal", dependent: :delete_all
   has_many :categories, dependent: :destroy
-  has_many :ai_comparisons, class_name: "Ai::Comparison", dependent: :delete_all
   has_many :merchants, dependent: :destroy, class_name: "FamilyMerchant"
 
-  def categorization_comparisons = ai_comparisons.for_feature(:categorize)
-
-  has_many :llm_usages, dependent: :destroy
-
-  # Families with at least one opted-in member. Lets a job filter in one
-  # indexed query rather than loading every family and asking each in Ruby.
-  scope :with_preview_features, -> { where(id: User.with_preview_features.select(:family_id)) }
-
-  # Family-level rollup of the per-user preview flag, for callers that run
-  # without a Current.user (the nightly insights job). Preview access is a
-  # personal preference but the data it produces is family-scoped, so one
-  # opted-in member is enough to generate for the family.
-  #
-  # EXISTS rather than `users.any?(&:preview_features_enabled?)`: the job asks
-  # this once per family, and the block form would load and instantiate every
-  # member just to answer a boolean.
-  #
-  # Never gate UI on this — visibility is per-user, and this answers "somebody
-  # in the household opted in", so a view using it would show the feature to a
-  # user who explicitly opted out. Use the PreviewGateable helper (Current.user)
-  # for anything a person sees.
-  def preview_features_enabled?
-    users.with_preview_features.exists?
-  end
-
-  validates :locale, inclusion: { in: I18n.available_locales.map(&:to_s) }
   validates :date_format, inclusion: { in: DATE_FORMATS.map(&:last) }
   validates :month_start_day, inclusion: { in: 1..28 }
   validates :moniker, inclusion: { in: MONIKERS }
   validates :default_account_sharing, inclusion: { in: SHARING_DEFAULTS }
   validates :auto_generate_transaction_names, inclusion: { in: [ true, false ] }
-  validates :investment_contributions_as_spending, inclusion: { in: [ true, false ] }
   validates :manual_reconciliation, inclusion: { in: [ true, false ] }
   validates :categories_locked, inclusion: { in: [ true, false ] }
   # The searchable timezone select submits "" while no zone is saved yet;
@@ -84,7 +50,6 @@ class Family < ApplicationRecord
 
   before_validation :normalize_currency
   before_validation :normalize_enabled_currencies!
-  after_create_commit :add_classifier_rules
 
   def primary_currency_code
     self.class.normalize_currency_code(currency) || "USD"
@@ -100,7 +65,7 @@ class Family < ApplicationRecord
   end
 
   def self.default_currency_by_country
-    LanguagesHelper::COUNTRY_MAPPING.keys.index_with { |country| default_currency_for_country(country) }
+    RegionsHelper::COUNTRY_MAPPING.keys.index_with { |country| default_currency_for_country(country) }
   end
 
   def self.normalize_currency_code(value)
@@ -268,17 +233,6 @@ class Family < ApplicationRecord
     Merchant.where(id: merchant_ids)
   end
 
-  # Merchants a rule can set on transactions: the family's own plus the
-  # provider merchants already on transactions the user can see. Unlike
-  # available_merchants_for, recently unlinked merchants are left out, since a
-  # rule that set one again would undo the unlink.
-  def assignable_merchants_for(user)
-    assigned_ids = Transaction.joins(:entry)
-      .where(entries: { account_id: accounts.accessible_by(user).select(:id) })
-      .select(:merchant_id)
-    Merchant.where(id: merchants.select(:id)).or(Merchant.where(type: "ProviderMerchant", id: assigned_ids))
-  end
-
   def available_merchants_for(user)
     assigned_ids = Transaction.joins(:entry)
       .where(entries: { account_id: accounts.accessible_by(user).select(:id) })
@@ -291,132 +245,6 @@ class Family < ApplicationRecord
       .pluck(:merchant_id)
     family_merchant_ids = merchants.pluck(:id)
     Merchant.where(id: (assigned_ids + recently_unlinked_ids + family_merchant_ids).uniq)
-  end
-
-  def bayes_settings_object
-    Family::BayesSettings.new(bayes_settings)
-  end
-
-  # Merges changes into the stored classifier settings; a blank number goes
-  # back to its default.
-  def update_bayes_settings!(changes)
-    update!(bayes_settings: bayes_settings_object.merge(changes).to_stored)
-  end
-
-  def auto_categorize_transactions_later(transactions, rule_run_id: nil)
-    Ai::GenerationRun.enqueue(:categorize, family: self, ids: transactions.pluck(:id), rule_run_id:)
-  end
-
-  # Queues AI over the uncategorized transactions among the entries that no one
-  # has locked, split parents aside: their children carry the categories.
-  # Returns how many were queued.
-  def auto_categorize_entries_later(entries)
-    uncategorized = entries.uncategorized_transactions.excluding_split_parents
-    scope = transactions.where(id: uncategorized.select(:entryable_id)).enrichable(:category_id)
-    count = scope.count
-    auto_categorize_transactions_later(scope) if count.positive?
-    count
-  end
-
-  # Runs Bayes over the uncategorized transactions in scope the user hasn't
-  # locked, transfer legs aside (they never belong in Uncategorized), and
-  # excluded transactions aside too, as the uncategorized badge and Quick
-  # Categorize already do (Entry.uncategorized_transactions); those it isn't
-  # sure about are tried again with a better model next time. Returns the
-  # modified count.
-  def bayes_categorize_uncategorized(scope = categorizable_transactions)
-    scope = scope.with_entry.where(entries: { excluded: false }, category_id: nil)
-                 .where.not(kind: Transaction::UNCATEGORIZED_EXCLUDED_KINDS).enrichable(:category_id)
-    requested = scope.count
-    return 0 if requested.zero?
-
-    result = Family::BayesCategorizer.new(self, settings: bayes_settings_object).classify_and_apply(scope.select(:id))
-    DebugLogEntry.capture(
-      category: "auto_categorization",
-      level: "info",
-      message: "Bayesian categorization categorized #{result.categorized_ids.size} of #{requested} transactions",
-      source: self.class.name,
-      family: self,
-      metadata: { requested_count: requested, categorized_count: result.categorized_ids.size, modified_count: result.modified_count }
-    )
-    result.modified_count
-  end
-
-  # Copies near-duplicates' merchant to every transaction in scope without
-  # one the user hasn't locked, transfers aside. Returns how many got one.
-  def fill_similar_merchants(scope = categorizable_transactions)
-    ids = scope.where(merchant_id: nil).where.not(kind: Transaction::TRANSFER_KINDS).enrichable(:merchant_id).pluck(:id)
-    return 0 if ids.empty?
-
-    filled = Family::SimilarMerchantFiller.new(self).fill(ids)
-    DebugLogEntry.capture(
-      category: "auto_categorization",
-      level: "info",
-      message: "Near-duplicate merchant fill gave #{filled} of #{ids.size} transactions a merchant",
-      source: self.class.name,
-      family: self,
-      metadata: { requested_count: ids.size, filled_count: filled }
-    )
-    filled
-  end
-
-  # The matcher and Bayes are rules (Merchant matcher, Category classifier),
-  # so they run in the family's rule order; whether one is on is whether a
-  # rule with its action is.
-  CLASSIFIER_ACTION_TYPES = %w[fill_similar_merchants bayes_categorize].freeze
-
-  CLASSIFIER_RULE_NAME_KEYS = {
-    "fill_similar_merchants" => "merchant_matcher",
-    "bayes_categorize" => "category_classifier",
-    "auto_categorize" => "ai_categorizer"
-  }.freeze
-
-  def self.classifier_rule_name(action_type)
-    I18n.t("rules.classifier_rules.#{CLASSIFIER_RULE_NAME_KEYS.fetch(action_type)}")
-  end
-
-  def classifier_rules(action_type)
-    rules.where(id: Rule::Action.where(action_type: action_type).select(:rule_id))
-  end
-
-  def classifier_rule_active?(action_type)
-    classifier_rules(action_type).exists?(active: true)
-  end
-
-  def set_classifier_rule_active!(action_type, active)
-    classifier_rules(action_type).find_each { |rule| rule.update!(active: active) }
-  end
-
-  # A rule with no conditions at the top of the order, the others moving
-  # down one. Rule groups share the rules' positions (see Rule::Layout), so
-  # they move too.
-  def add_classifier_rule!(action_type, active: true)
-    Rule.transaction do
-      Rule.lock_positions!(self)
-      rules.update_all("position = position + 1")
-      rule_groups.update_all("position = position + 1")
-      rules.create!(name: self.class.classifier_rule_name(action_type), resource_type: "transaction", active: active, position: 1,
-                    actions_attributes: [ { action_type: action_type } ])
-    end
-  end
-
-  # Unlocks the categories Bayes locked itself (lock_results) and the
-  # merchants the matcher did (lock_similar_merchants) that are still what
-  # they set, so rules and AI may change them again. The values stay. All or
-  # none; returns how many were unlocked.
-  def clear_bayes_locks!
-    locked_by_bayes = transactions.where("transactions.locked_attributes ? 'category_id'")
-                                  .category_from("bayes", metadata: { locked_by_bayes: true })
-    locked_by_matcher = transactions.where("transactions.locked_attributes ? 'merchant_id'")
-                                    .where(Transaction.enriched_from_sql("merchant_id", "similar", metadata: { locked_by_similar: true }))
-    Transaction.transaction do
-      unlock_own_locks(locked_by_bayes, "category_id", "bayes", "locked_by_bayes") +
-        unlock_own_locks(locked_by_matcher, "merchant_id", "similar", "locked_by_similar")
-    end
-  end
-
-  def auto_detect_transaction_merchants_later(transactions, rule_run_id: nil)
-    Ai::GenerationRun.enqueue(:detect_merchants, family: self, ids: transactions.pluck(:id), rule_run_id:)
   end
 
   # Memoized per user: the layout renders the account sidebar on every page
@@ -432,88 +260,8 @@ class Family < ApplicationRecord
     IncomeStatement.new(self, user: user, accounts: accounts)
   end
 
-  # Returns the Investment Contributions category for this family, creating it if it doesn't exist.
-  # This is used for auto-categorizing transfers to investment accounts.
-  # Always uses the family's locale to ensure consistent category naming across all users.
-  # Transaction kinds left out of spending/income lists. With
-  # investment_contributions_as_spending off, money moved into investment
-  # accounts is reported as invested rather than spent.
-  def analytics_excluded_kinds
-    return Transaction::BUDGET_EXCLUDED_KINDS if investment_contributions_as_spending?
-
-    Transaction::BUDGET_EXCLUDED_KINDS + [ "investment_contribution" ]
-  end
-
-  def investment_contributions_category
-    # Find ALL legacy categories (created under old request-locale behavior)
-    legacy = categories.where(name: Category.all_investment_contributions_names).order(:created_at).to_a
-
-    if legacy.any?
-      keeper = legacy.first
-      duplicates = legacy[1..]
-
-      # Reassign transactions and subcategories from duplicates to keeper
-      if duplicates.any?
-        duplicate_ids = duplicates.map(&:id)
-        categories.where(parent_id: duplicate_ids).update_all(parent_id: keeper.id)
-        Transaction.reassign_category!(transactions.where(category_id: duplicate_ids), keeper.id)
-        categories.where(id: duplicate_ids).delete_all
-      end
-
-      # Rename keeper to family's locale name if needed
-      I18n.with_locale(locale) do
-        correct_name = Category.investment_contributions_name
-        keeper.update!(name: correct_name) unless keeper.name == correct_name
-      end
-      return keeper
-    end
-
-    # Create new category using family's locale
-    I18n.with_locale(locale) do
-      categories.find_or_create_by!(name: Category.investment_contributions_name) do |cat|
-        cat.color = "#0d9488"
-        cat.lucide_icon = "trending-up"
-      end
-    end
-  rescue ActiveRecord::RecordNotUnique, ActiveRecord::RecordInvalid
-    # Handle race condition: another process created the category
-    I18n.with_locale(locale) do
-      categories.find_by!(name: Category.investment_contributions_name)
-    end
-  end
-
-  # Returns account IDs for tax-advantaged accounts (401k, IRA, HSA, etc.)
-  # Used to exclude these accounts from budget/cashflow calculations.
-  # Tax-advantaged accounts are retirement savings, not daily expenses.
-  def tax_advantaged_account_ids
-    @tax_advantaged_account_ids ||= begin
-      # Investment accounts derive tax_treatment from subtype
-      tax_advantaged_subtypes = Investment::SUBTYPES.select do |_, meta|
-        meta[:tax_treatment].in?(%i[tax_deferred tax_exempt tax_advantaged])
-      end.keys
-
-      investment_ids = accounts
-        .joins("INNER JOIN investments ON investments.id = accounts.accountable_id AND accounts.accountable_type = 'Investment'")
-        .where(investments: { subtype: tax_advantaged_subtypes })
-        .pluck(:id)
-
-      # Crypto accounts have an explicit tax_treatment column
-      crypto_ids = accounts
-        .joins("INNER JOIN cryptos ON cryptos.id = accounts.accountable_id AND accounts.accountable_type = 'Crypto'")
-        .where(cryptos: { tax_treatment: %w[tax_deferred tax_exempt] })
-        .pluck(:id)
-
-      investment_ids + crypto_ids + tax_advantaged_depository_account_ids
-    end
-  end
-
   def eu?
     country != "US" && country != "CA"
-  end
-
-  def requires_securities_data_provider?
-    # If family has any trades, they need a provider for historical prices
-    trades.any?
   end
 
   def requires_exchange_rates_data_provider?
@@ -529,7 +277,6 @@ class Family < ApplicationRecord
   end
 
   def missing_data_provider?
-    (requires_securities_data_provider? && Security.provider.nil?) ||
     (requires_exchange_rates_data_provider? && ExchangeRate.provider.nil?)
   end
 
@@ -555,38 +302,16 @@ class Family < ApplicationRecord
     ExchangeRate.stale_rate_dates(currencies_held_now(accounts), to: currency)
   end
 
-  # Returns securities with plan restrictions for a specific provider
-  # @param provider [String] The provider name (e.g., "TwelveData")
-  # @return [Array<Hash>] Array of hashes with ticker, name, required_plan, provider
-  def securities_with_plan_restrictions(provider:)
-    security_ids = trades.joins(:security).pluck("securities.id").uniq
-    return [] if security_ids.empty?
-
-    restrictions = Security.plan_restrictions_for(security_ids, provider: provider)
-    return [] if restrictions.empty?
-
-    Security.where(id: restrictions.keys).map do |security|
-      restriction = restrictions[security.id]
-      {
-        ticker: security.ticker,
-        name: security.name,
-        required_plan: restriction[:required_plan],
-        provider: restriction[:provider]
-      }
-    end
-  end
-
   def oldest_entry_date
     entries.order(:date).first&.date || Date.current
   end
 
-  # Earliest Transaction/Trade entry date: the family's first real activity.
-  # Unlike oldest_entry_date (any entry type; kept as-is for budgets and the
-  # AI balance sheet), valuations and opening balances don't count here, so a
+  # Earliest transaction date: the family's first real activity.
+  # Unlike oldest_entry_date (any entry type), valuations and opening balances don't count here, so a
   # single old valuation can't stretch All-range charts back for years (#4007).
-  # Returns nil when the family has no Transaction/Trade entries yet.
+  # Returns nil when the family has no transactions yet.
   def earliest_activity_date
-    entries.where(entryable_type: %w[Transaction Trade]).minimum(:date)
+    entries.where(entryable_type: "Transaction").minimum(:date)
   end
 
   # Used for invalidating family / balance sheet related aggregation queries
@@ -636,15 +361,6 @@ class Family < ApplicationRecord
     "#{tag_count}-#{tag_max_at&.to_f}-#{tagging_count}-#{tagging_max_at&.to_f}"
   end
 
-  # Editing a holding (its manual cost basis, or unlocking it) changes
-  # neither its account nor any entry, so caches whose results depend on
-  # holdings, such as the Reports body's gains, key on this too. The count
-  # catches a removed holding.
-  def holdings_version
-    count, max_at = holdings.pick(Arel.sql("count(*)"), Arel.sql('max("holdings"."updated_at")'))
-    "#{count}-#{max_at&.to_f}"
-  end
-
   # Used for invalidating caches whose results depend on which accounts are
   # active/draft vs. disabled (e.g. AccountsController#toggle_active changes
   # nothing on entries, but changes which entries `uncategorized_transactions`
@@ -690,23 +406,17 @@ class Family < ApplicationRecord
       entries.pick(Arel.sql("count(*)"), Arel.sql('max("entries"."updated_at")'))
     end
 
-    # Currencies of the given visible accounts' balances, and of each
-    # account's holdings on its latest holding date. Cached; see
+    # Currencies of the given visible accounts' balances. Cached; see
     # #exchange_rate_currencies_cache_key.
     def currencies_held_now(scope)
       account_ids = self.accounts.visible.where(id: scope.select(:id)).pluck(:id).sort
       Rails.cache.fetch(exchange_rate_currencies_cache_key("currencies_held_now", account_ids), expires_in: 24.hours) do
-        latest = Holding.where(account_id: account_ids).group(:account_id).select("account_id, MAX(date) AS date")
-        (
-          Account.where(id: account_ids).distinct.pluck(:currency) +
-            Holding.joins("JOIN (#{latest.to_sql}) latest ON latest.account_id = holdings.account_id AND latest.date = holdings.date")
-              .distinct.pluck(:currency)
-        ).compact.uniq
+        Account.where(id: account_ids).distinct.pluck(:currency)
       end
     end
 
-    # Currencies used by the given accounts that are visible, by their entries,
-    # their trades and their holdings. Memoised per scope, so repeated reads in
+    # Currencies used by the given accounts that are visible and by their
+    # entries. Memoised per scope, so repeated reads in
     # one render share one set of queries, and cached across requests; see
     # #exchange_rate_currencies_cache_key.
     def currencies_in_use(scope)
@@ -715,15 +425,13 @@ class Family < ApplicationRecord
       @currencies_in_use[account_ids] ||= Rails.cache.fetch(exchange_rate_currencies_cache_key("currencies_in_use", account_ids), expires_in: 24.hours) do
         (
           Account.where(id: account_ids).distinct.pluck(:currency) +
-            Entry.where(account_id: account_ids).distinct.pluck(:currency) +
-            Trade.joins(:entry).where(entries: { account_id: account_ids }).distinct.pluck("trades.currency") +
-            Holding.where(account_id: account_ids).distinct.pluck(:currency)
+            Entry.where(account_id: account_ids).distinct.pluck(:currency)
         ).compact.uniq
       end
     end
 
-    # The lists change when entries, holdings or accounts do. Entries and
-    # holdings change through syncs, so the key moves on any sync activity,
+    # The lists change when entries or accounts do. Entries
+    # change through syncs, so the key moves on any sync activity,
     # not only completion: a sync that fails still lets a newly used currency
     # through. build_cache_key adds account changes, and the account ids keep
     # members who see different accounts apart. Each move leaves the old key
@@ -750,44 +458,6 @@ class Family < ApplicationRecord
         source: "Family#resolved_time_zone",
         family: self
       )
-    end
-
-    # Bayes first, so the matcher lands above it.
-    # AI goes last, so it is only asked about what the free classifiers leave.
-    # It does nothing until a model is set up and an admin turns AI on.
-    def add_classifier_rules
-      [ *CLASSIFIER_ACTION_TYPES, "auto_categorize" ].reverse_each { |action_type| add_classifier_rule!(action_type) }
-    end
-
-    def categorizable_transactions
-      transactions.visible.with_entry.merge(Entry.excluding_split_parents)
-    end
-
-    # In batches, like Transaction.reassign_category!. update_all skips the
-    # touch a save carries to the entry (Family#entries_cache_version), so the
-    # entries are touched too.
-    def unlock_own_locks(scope, attribute, source, flag)
-      ids = scope.lock("FOR UPDATE OF transactions").pluck(:id)
-      ids.each_slice(Transaction::REASSIGN_TOUCH_BATCH_SIZE) do |batch|
-        Transaction.where(id: batch).update_all([ "locked_attributes = locked_attributes - ?, updated_at = ?", attribute, Time.current ])
-        # Without the flag, a lock the user sets later counts as confirming it.
-        DataEnrichment.where(enrichable_type: "Transaction", enrichable_id: batch, attribute_name: attribute, source: source)
-                      .drop_metadata_flag!(flag)
-        Entry.where(entryable_type: "Transaction", entryable_id: batch).touch_all
-      end
-      ids.size
-    end
-
-    # Mirrors the inline `investment_ids` / `crypto_ids` SQL blocks in
-    # `tax_advantaged_account_ids`. Joins `depositories` and filters by
-    # `Depository::TAX_ADVANTAGED_SUBTYPES` (currently `%w[hsa]`). Extracted
-    # rather than inlined because the existing two blocks are already long
-    # enough; the extraction keeps `tax_advantaged_account_ids` readable.
-    def tax_advantaged_depository_account_ids
-      accounts
-        .joins("INNER JOIN depositories ON depositories.id = accounts.accountable_id AND accounts.accountable_type = 'Depository'")
-        .where(depositories: { subtype: Depository::TAX_ADVANTAGED_SUBTYPES })
-        .pluck(:id)
     end
 
     def normalize_enabled_currencies!
@@ -817,7 +487,7 @@ class Family < ApplicationRecord
     # Not a plain `inclusion: { in: ActiveSupport::TimeZone.all.map(&:name) }`
     # on purpose: the settings form submits `tz.tzinfo.identifier` (e.g.
     # "America/New_York"), not `tz.name` (e.g. "Eastern Time (US & Canada)")
-    # -- see LanguagesHelper#timezone_options. For every zone Rails ships,
+    # -- see RegionsHelper#timezone_options. For every zone Rails ships,
     # those two differ, so an inclusion check against `.name` would reject
     # every legitimate value the form actually submits. `ActiveSupport::TimeZone[]`
     # resolves both forms, and is the same lookup `Localize#resolved_timezone`

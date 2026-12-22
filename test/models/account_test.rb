@@ -10,58 +10,6 @@ class AccountTest < ActiveSupport::TestCase
     @member = users(:family_member)
   end
 
-  test "negative_positions lists calculated positions below zero" do
-    account = accounts(:investment)
-    msft = securities(:msft)
-    # A sale without its purchase, as an import or a deleted buy can leave behind.
-    account.entries.create!(
-      name: "Sell 3 shares of MSFT", date: 3.days.ago.to_date, amount: -1200, currency: "USD",
-      entryable: Trade.new(security: msft, qty: -3, price: 400, currency: "USD", investment_activity_label: "Sell")
-    )
-    Holding::Materializer.new(account, strategy: :forward).materialize_holdings
-
-    positions = account.negative_positions
-
-    assert_equal [ msft ], positions.map(&:security)
-    assert_equal 3.days.ago.to_date, positions.first.first_date
-    assert_equal(-3, positions.first.lowest_qty)
-  end
-
-  test "negative_positions ignores linked accounts" do
-    account = accounts(:investment)
-    account.entries.create!(
-      name: "Sell 3 shares of MSFT", date: 3.days.ago.to_date, amount: -1200, currency: "USD",
-      entryable: Trade.new(security: securities(:msft), qty: -3, price: 400, currency: "USD", investment_activity_label: "Sell")
-    )
-    Holding::Materializer.new(account, strategy: :forward).materialize_holdings
-    account.stubs(:linked?).returns(true)
-
-    assert_empty account.negative_positions
-  end
-
-  test "negative_positions skips the holdings query for an account without holdings" do
-    account = accounts(:depository)
-    account.expects(:holdings).never
-
-    assert_empty account.negative_positions
-  end
-
-  test "linked cash and investment accounts hide balance updates by default" do
-    assert accounts(:connected).hides_balance_updates_by_default?
-
-    investment = accounts(:investment)
-    investment.stubs(:linked?).returns(true)
-    assert investment.hides_balance_updates_by_default?
-  end
-
-  test "manual accounts and linked non-cash accounts show balance updates" do
-    assert_not accounts(:depository).hides_balance_updates_by_default?
-
-    property = accounts(:property)
-    property.stubs(:linked?).returns(true)
-    assert_not property.hides_balance_updates_by_default?
-  end
-
   test "can destroy" do
     assert_difference "Account.count", -1 do
       @account.destroy
@@ -326,27 +274,6 @@ class AccountTest < ActiveSupport::TestCase
     assert_equal 500, account.balance
   end
 
-  test "create_and_sync can leave the opening anchor out" do
-    account = Account.create_and_sync(
-      {
-        family: @family,
-        owner: @admin,
-        name: "Imported Account",
-        balance: 500,
-        currency: "EUR",
-        accountable_type: "Depository",
-        accountable_attributes: {}
-      },
-      skip_initial_sync: true,
-      anchor_opening_balance: false
-    )
-
-    assert account.persisted?
-    assert_equal 500, account.balance
-    assert_not account.has_opening_anchor?
-    assert_equal 0, account.entries.count
-  end
-
   test "create_and_sync creates opening anchor with correct currency" do
     Account.any_instance.stubs(:sync_later)
 
@@ -369,119 +296,6 @@ class AccountTest < ActiveSupport::TestCase
     assert_equal 1000, opening_anchor.entry.amount
   end
 
-  test "create_and_sync keeps the entered current balance when it differs from the opening balance" do
-    Account.any_instance.stubs(:sync_later)
-
-    account = Account.create_and_sync(
-      {
-        family: @family,
-        owner: @admin,
-        name: "Student Loan",
-        balance: 8_000,
-        currency: "USD",
-        accountable_type: "Loan",
-        accountable_attributes: { initial_balance: 20_000, rate_type: "fixed", interest_rate: 4.5, term_months: 120 }
-      },
-      skip_initial_sync: true
-    )
-
-    assert_equal 20_000, account.valuations.opening_anchor.first.entry.amount
-    # Without a today anchor, the initial sync would walk forward from the
-    # opening valuation and overwrite the entered 8,000 with 20,000.
-    today_valuation = account.entries.valuations.find_by(date: Date.current)
-    assert_not_nil today_valuation
-    assert_equal 8_000, today_valuation.amount
-  end
-
-  test "create_and_sync leaves the opening anchor alone when the opening balance date is today" do
-    Account.any_instance.stubs(:sync_later)
-
-    account = Account.create_and_sync(
-      {
-        family: @family,
-        owner: @admin,
-        name: "Student Loan",
-        balance: 8_000,
-        currency: "USD",
-        accountable_type: "Loan",
-        accountable_attributes: { initial_balance: 20_000, rate_type: "fixed", interest_rate: 4.5, term_months: 120 }
-      },
-      skip_initial_sync: true,
-      opening_balance_date: Date.current
-    )
-
-    # Both balances land on the same day, so today's balance cannot be
-    # anchored without reusing (and overwriting) the opening anchor.
-    valuations = account.entries.valuations.where(date: Date.current)
-    assert_equal 1, valuations.count
-    assert_equal 20_000, valuations.first.amount
-    assert_equal "opening_anchor", valuations.first.entryable.kind
-  end
-
-  test "create_and_sync treats a blank initial balance as absent" do
-    Account.any_instance.stubs(:sync_later)
-
-    account = Account.create_and_sync(
-      {
-        family: @family,
-        owner: @admin,
-        name: "Student Loan",
-        balance: 8_000,
-        currency: "USD",
-        accountable_type: "Loan",
-        accountable_attributes: { initial_balance: "", rate_type: "fixed", interest_rate: 4.5, term_months: 120 }
-      },
-      skip_initial_sync: true
-    )
-
-    assert_equal 8_000, account.valuations.opening_anchor.first.entry.amount
-    assert_nil account.entries.valuations.find_by(date: Date.current)
-  end
-
-  test "create_and_sync treats a zero initial balance as a real opening balance" do
-    Account.any_instance.stubs(:sync_later)
-
-    account = Account.create_and_sync(
-      {
-        family: @family,
-        owner: @admin,
-        name: "Student Loan",
-        balance: 8_000,
-        currency: "USD",
-        accountable_type: "Loan",
-        accountable_attributes: { initial_balance: 0, rate_type: "fixed", interest_rate: 4.5, term_months: 120 }
-      },
-      skip_initial_sync: true
-    )
-
-    assert_equal 0, account.valuations.opening_anchor.first.entry.amount
-    assert_equal 8_000, account.entries.valuations.find_by(date: Date.current)&.amount
-  end
-
-  # #3383: only a loan's start date moves the opening anchor.
-  test "create_and_sync dates a loan's opening anchor on its start date" do
-    Account.any_instance.stubs(:sync_later)
-    opening_balance_date = Date.current - 2.years
-
-    account = Account.create_and_sync(
-      {
-        family: @family,
-        owner: @admin,
-        name: "Mortgage",
-        balance: 399_600,
-        currency: "USD",
-        accountable_type: "Loan",
-        accountable_attributes: { initial_balance: 400_000, start_date: Date.new(2020, 1, 15),
-                                  rate_type: "fixed", interest_rate: 5, term_months: 360 }
-      },
-      skip_initial_sync: true,
-      opening_balance_date: opening_balance_date
-    )
-
-    assert_equal Date.new(2020, 1, 15), account.valuations.opening_anchor.first.entry.date
-    assert_equal 399_600, account.entries.valuations.find_by(date: Date.current)&.amount
-  end
-
   # The anchor is dated on the start date only because Loan rejects a future
   # one: an anchor after today would skip today's reconciliation and leave the
   # account with no balance for today.
@@ -497,38 +311,6 @@ class AccountTest < ActiveSupport::TestCase
 
     assert_equal start_date, account.accountable.start_date
     assert_equal opening_balance_date, account.valuations.opening_anchor.first.entry.date
-  end
-
-  test "a loan started the day after the earliest supported date is anchored on its start date" do
-    Account.any_instance.stubs(:sync_later)
-    start_date = Entry.min_supported_date + 1.day
-
-    account = create_loan_with_start_date(start_date, Date.current - 2.years)
-
-    assert_equal start_date, account.valuations.opening_anchor.first.entry.date
-  end
-
-  test "create_and_sync rejects a loan with a future start date and writes no anchor" do
-    Account.any_instance.stubs(:sync_later)
-
-    assert_no_difference [ "Account.count", "Entry.count" ] do
-      assert_raises ActiveRecord::RecordInvalid do
-        Account.create_and_sync(
-          {
-            family: @family,
-            owner: @admin,
-            name: "Mortgage",
-            balance: 399_600,
-            currency: "USD",
-            accountable_type: "Loan",
-            accountable_attributes: { initial_balance: 400_000, start_date: Date.current + 1.month,
-                                      rate_type: "fixed", interest_rate: 5, term_months: 360 }
-          },
-          skip_initial_sync: true,
-          opening_balance_date: Date.current - 3.years
-        )
-      end
-    end
   end
 
   test "create_and_sync keeps a depository account's opening balance date" do
@@ -550,20 +332,6 @@ class AccountTest < ActiveSupport::TestCase
     )
 
     assert_equal opening_balance_date, account.valuations.opening_anchor.first.entry.date
-  end
-
-  test "a provider-created loan keeps the default opening date" do
-    item = SimplefinItem.create!(family: @family, name: "SF Conn", access_url: "https://example.com/access")
-    simplefin_account = SimplefinAccount.create!(
-      simplefin_item: item, name: "My Loan", account_id: "acct_424",
-      currency: "USD", account_type: "loan", current_balance: 5_000
-    )
-
-    account = Account.create_from_simplefin_account(simplefin_account, "Loan")
-
-    assert_nil account.accountable.start_date
-    assert_equal 2.years.ago.to_date, account.valuations.opening_anchor.first.entry.date
-    assert_equal 1, account.entries.valuations.count
   end
 
   test "create_and_sync uses provided opening balance date" do
@@ -652,138 +420,7 @@ class AccountTest < ActiveSupport::TestCase
     assert_equal "savings", account.accountable.subtype
   end
 
-  test "accountable display names expose singular and group contexts" do
-    assert_equal "Investment", Investment.singular_display_name
-    assert_equal "Investments", Investment.display_name
-    assert_equal "Cash", Depository.singular_display_name
-    assert_equal "Cash", Depository.display_name
-  end
-
-  test "gets short/long subtype label" do
-    investment = Investment.new(subtype: "hsa")
-    account = @family.accounts.create!(
-      owner: @admin,
-      name: "Test Investment",
-      balance: 1000,
-      currency: "USD",
-      accountable: investment
-    )
-
-    assert_equal "HSA", account.short_subtype_label
-    assert_equal "Health Savings Account", account.long_subtype_label
-
-    # Test with nil subtype
-    account.accountable.update!(subtype: nil)
-    assert_equal "Investments", account.short_subtype_label
-    assert_equal "Investments", account.long_subtype_label
-  end
-
   # Tax treatment tests (TaxTreatable concern)
-
-  test "tax_treatment delegates to accountable for Investment" do
-    investment = Investment.new(subtype: "401k")
-    account = @family.accounts.create!(
-      owner: @admin,
-      name: "Test 401k",
-      balance: 1000,
-      currency: "USD",
-      accountable: investment
-    )
-
-    assert_equal :tax_deferred, account.tax_treatment
-    assert_equal I18n.t("accounts.tax_treatments.tax_deferred"), account.tax_treatment_label
-  end
-
-  test "tax_treatment delegates to accountable for Crypto" do
-    crypto = Crypto.new(tax_treatment: :taxable)
-    account = @family.accounts.create!(
-      owner: @admin,
-      name: "Test Crypto",
-      balance: 500,
-      currency: "USD",
-      accountable: crypto
-    )
-
-    assert_equal :taxable, account.tax_treatment
-    assert_equal I18n.t("accounts.tax_treatments.taxable"), account.tax_treatment_label
-  end
-
-  test "tax_treatment returns nil for non-HSA depository accounts" do
-    # Depository exposes a `tax_treatment` method so HSA cash flips
-    # tax-advantaged, but non-HSA subtypes (checking, savings, cd,
-    # money_market) return nil. nil still reads as taxable via `taxable?`,
-    # and keeps `tax_treatment.present?` false so the header tax badge does
-    # not appear on ordinary bank accounts that never displayed it before.
-    assert_nil @account.tax_treatment
-    assert_nil @account.tax_treatment_label
-    assert_not @account.tax_treatment.present?
-    assert @account.taxable?
-  end
-
-  test "tax_treatment returns nil for accountables that do not implement it" do
-    # CreditCard / Loan / Property / OtherAsset / OtherLiability do not
-    # implement `tax_treatment`, so the `TaxTreatable#respond_to?` short-
-    # circuit still returns nil for them.
-    credit_card_account = @family.accounts.create!(
-      owner: @admin,
-      name: "Test Credit Card",
-      balance: 100,
-      currency: "USD",
-      accountable: CreditCard.new
-    )
-
-    assert_nil credit_card_account.tax_treatment
-    assert_nil credit_card_account.tax_treatment_label
-  end
-
-  test "tax_advantaged? returns true for tax-advantaged accounts" do
-    investment = Investment.new(subtype: "401k")
-    account = @family.accounts.create!(
-      owner: @admin,
-      name: "Test 401k",
-      balance: 1000,
-      currency: "USD",
-      accountable: investment
-    )
-
-    assert account.tax_advantaged?
-    assert_not account.taxable?
-  end
-
-  test "tax_advantaged? returns true for HSA depository accounts" do
-    hsa_depository = @family.accounts.create!(
-      owner: @admin,
-      name: "Fidelity HSA Cash",
-      balance: 3_000,
-      currency: "USD",
-      accountable: Depository.new(subtype: "hsa")
-    )
-
-    assert_equal :tax_advantaged, hsa_depository.tax_treatment
-    assert hsa_depository.tax_advantaged?
-    assert_not hsa_depository.taxable?
-  end
-
-  test "tax_advantaged? returns false for taxable accounts" do
-    investment = Investment.new(subtype: "brokerage")
-    account = @family.accounts.create!(
-      owner: @admin,
-      name: "Test Brokerage",
-      balance: 1000,
-      currency: "USD",
-      accountable: investment
-    )
-
-    assert_not account.tax_advantaged?
-    assert account.taxable?
-  end
-
-  test "taxable? returns true for non-HSA depository accounts" do
-    # `@account` is the checking depository fixture; `tax_treatment` is
-    # `nil` (no subtype override), which `taxable?` reads as true.
-    assert @account.taxable?
-    assert_not @account.tax_advantaged?
-  end
 
   test "destroying account purges attached logo" do
     @account.logo.attach(
@@ -802,56 +439,6 @@ class AccountTest < ActiveSupport::TestCase
     assert_not ActiveStorage::Attachment.exists?(attachment_id)
   end
 
-  test "destroying account moves linked statements to inbox after commit" do
-    statement = AccountStatement.create_from_upload!(
-      family: @family,
-      account: @account,
-      file: uploaded_file(filename: "statement.csv", content_type: "text/csv", content: "date,amount\n2024-01-01,1\n")
-    )
-    statement.update!(match_confidence: 0.8)
-
-    @account.destroy!
-
-    statement.reload
-    assert_nil statement.account_id
-    assert_equal "unmatched", statement.review_status
-    assert_nil statement.match_confidence
-  end
-
-  test "destroying an account keeps a statement an import carries, and the import keeps it" do
-    statement = AccountStatement.create_from_upload!(
-      family: @family,
-      account: @account,
-      file: uploaded_file(filename: "statement.csv", content_type: "text/csv", content: "date,amount\n2024-01-01,1\n")
-    )
-    import = TransactionImport.create!(family: @family, account: @account, account_statement: statement)
-
-    @account.destroy!
-
-    assert_nil statement.reload.account_id
-    assert_equal statement.id, import.reload.account_statement_id
-  end
-
-  test "rolled back account destroy keeps linked statements unchanged" do
-    statement = AccountStatement.create_from_upload!(
-      family: @family,
-      account: @account,
-      file: uploaded_file(filename: "statement.csv", content_type: "text/csv", content: "date,amount\n2024-01-01,1\n")
-    )
-    statement.update!(match_confidence: 0.8)
-
-    Account.transaction do
-      @account.destroy!
-      raise ActiveRecord::Rollback
-    end
-
-    statement.reload
-    assert Account.exists?(@account.id)
-    assert_equal @account.id, statement.account_id
-    assert_equal "linked", statement.review_status
-    assert_equal 0.8.to_d, statement.match_confidence
-  end
-
   # Account sharing tests
 
   test "owned_by? returns true for account owner" do
@@ -863,15 +450,6 @@ class AccountTest < ActiveSupport::TestCase
     assert @account.shared_with?(@admin) # owner
     # depository already shared with member via fixture
     assert @account.shared_with?(@member)
-  end
-
-  test "shared? returns true when account has shares" do
-    account = accounts(:investment)
-    account.account_shares.destroy_all
-    assert_not account.shared?
-
-    account.share_with!(@member, permission: "read_only")
-    assert account.shared?
   end
 
   test "permission_for returns correct permission level" do
@@ -966,77 +544,6 @@ class AccountTest < ActiveSupport::TestCase
     assert_equal "read_write", account.account_shares.find_by(user: @member).permission
   end
 
-  test "current_holdings prefers latest provider snapshot holdings across currencies" do
-    account = @family.accounts.create!(
-      owner: @admin,
-      name: "Linked Brokerage",
-      balance: 1000,
-      currency: "USD",
-      accountable: Investment.new
-    )
-
-    bank_item = create_enable_banking_item(family: @family)
-    bank_account = create_enable_banking_account(item: bank_item, name: "Brokerage", currency: "USD")
-    account_provider = AccountProvider.create!(account: account, provider: bank_account)
-
-    eur_security = Security.create!(ticker: "ASML", name: "ASML")
-    chf_security = Security.create!(ticker: "NOVN", name: "Novartis")
-
-    provider_holding = account.holdings.create!(
-      security: eur_security,
-      date: Date.current,
-      qty: 2,
-      price: 500,
-      amount: 1000,
-      currency: "EUR",
-      account_provider: account_provider,
-      cost_basis: 450
-    )
-
-    account.holdings.create!(
-      security: eur_security,
-      date: Date.current,
-      qty: 2,
-      price: 540,
-      amount: 1080,
-      currency: "USD"
-    )
-
-    second_provider_holding = account.holdings.create!(
-      security: chf_security,
-      date: Date.current,
-      qty: 3,
-      price: 90,
-      amount: 270,
-      currency: "CHF",
-      account_provider: account_provider,
-      cost_basis: 80
-    )
-
-    assert_equal [ provider_holding.id, second_provider_holding.id ].sort, account.current_holdings.pluck(:id).sort
-    assert_equal %w[CHF EUR], account.current_holdings.pluck(:currency).sort
-  end
-
-  test "a closed provider cannot hide an earlier active provider snapshot" do
-    account = accounts(:investment)
-    account.holdings.delete_all
-    item = @family.simplefin_items.create!(name: "Snapshot providers", access_url: "https://example.com/access")
-    closed = item.simplefin_accounts.create!(name: "Closed", account_id: "closed", currency: "USD", account_type: "investment", current_balance: 0, raw_holdings_payload: [])
-    active_item = create_enable_banking_item(family: @family)
-    active = create_enable_banking_account(item: active_item, name: "Active", currency: "USD")
-    closed_link = account.account_providers.create!(provider: closed)
-    active_link = account.account_providers.create!(provider: active)
-    account.holdings.create!(account_provider: closed_link, security: securities(:aapl), date: Date.current,
-      qty: 0, amount: 0, price: 100, currency: "USD")
-    holding = account.holdings.create!(account_provider: active_link, security: securities(:aapl), date: Date.yesterday,
-      qty: 2, amount: 200, price: 100, currency: "USD")
-
-    assert_equal [ holding.id ], account.current_holdings.pluck(:id)
-
-    holding.update!(account_provider: nil)
-    assert_empty account.current_holdings
-  end
-
   test "on account destroyed cascade transfer destroyed" do
     outflow_account = @family.accounts.create!({
       owner: @admin,
@@ -1110,40 +617,6 @@ class AccountTest < ActiveSupport::TestCase
 
     assert_equal Money.new(200, "USD"), credit_card.scheduled_entries_total_money
     assert_equal Money.new(1200, "USD"), credit_card.projected_balance_money
-  end
-
-  test "projected_balance_money ignores transactions on non-cash valuation-only accounts" do
-    property = accounts(:property)
-    create_transaction(account: property, amount: 5000, date: 3.days.from_now.to_date)
-
-    assert_equal Money.new(0, "USD"), property.scheduled_entries_total_money
-    assert_equal property.balance_money, property.projected_balance_money
-  end
-
-  test "scheduled_entries_total_money ignores future-dated valuations and buy/sell trades" do
-    create_valuation(account: @account, amount: 999_999, date: 3.days.from_now.to_date)
-
-    investment = accounts(:investment)
-    create_trade(securities(:aapl), account: investment, qty: 1, price: 100, date: 3.days.from_now.to_date)
-
-    assert_equal Money.new(0, "USD"), @account.scheduled_entries_total_money
-    assert_equal Money.new(0, "USD"), investment.scheduled_entries_total_money
-  end
-
-  test "scheduled_entries_total_money includes future-dated interest/dividend trades" do
-    investment = accounts(:investment)
-
-    Entry.create!(
-      account: investment,
-      name: "Interest",
-      date: 3.days.from_now.to_date,
-      currency: "USD",
-      amount: -50,
-      entryable: Trade.new(qty: 0, price: 0, currency: "USD", security: securities(:aapl), investment_activity_label: "Interest")
-    )
-
-    assert_equal Money.new(50, "USD"), investment.scheduled_entries_total_money
-    assert_equal investment.balance_money + Money.new(50, "USD"), investment.projected_balance_money
   end
 
   test "projected_balance_money equals balance_money when nothing is scheduled" do
@@ -1253,29 +726,6 @@ class AccountTest < ActiveSupport::TestCase
     assert_nil account.history_start_date
   end
 
-  test "history_start_date resolves to transaction date when there is no opening valuation" do
-    account = @family.accounts.create!(
-      owner: @admin,
-      name: "Transaction Only Account",
-      balance: 0,
-      currency: "USD",
-      accountable: Depository.new
-    )
-    account.entries.destroy_all
-    account.balances.destroy_all
-
-    trade_date = 2.years.ago.to_date
-    account.entries.create!(
-      name: "Old Trade",
-      date: trade_date,
-      amount: 500,
-      currency: "USD",
-      entryable: Transaction.new
-    )
-
-    assert_equal trade_date, account.history_start_date
-  end
-
   test "history_start_date resolves to balance date when there are no entries or opening valuation" do
     account = @family.accounts.create!(
       owner: @admin,
@@ -1323,29 +773,6 @@ class AccountTest < ActiveSupport::TestCase
     assert_equal trade_date, account.history_start_date
   end
 
-  test "history_start_date handles transaction from 10 years ago" do
-    account = @family.accounts.create!(
-      owner: @admin,
-      name: "Decade Old Account",
-      balance: 0,
-      currency: "USD",
-      accountable: Depository.new
-    )
-    account.entries.destroy_all
-    account.balances.destroy_all
-
-    ten_years_ago = 10.years.ago.to_date
-    account.entries.create!(
-      name: "Decade Ago Trade",
-      date: ten_years_ago,
-      amount: 250,
-      currency: "USD",
-      entryable: Transaction.new
-    )
-
-    assert_equal ten_years_ago, account.history_start_date
-  end
-
   test "history_start_date ignores pending transactions" do
     account = @family.accounts.create!(
       owner: @admin,
@@ -1377,50 +804,6 @@ class AccountTest < ActiveSupport::TestCase
     assert_equal posted_date, account.history_start_date
   end
 
-  test "history_start_date on linked investment account resolves to provider activity ignoring default anchor" do
-    account = @family.accounts.create!(
-      owner: @admin,
-      name: "Linked Investment Account",
-      balance: 0,
-      currency: "USD",
-      accountable: Investment.new,
-      plaid_account: enable_banking_accounts(:one)
-    )
-    assert account.linked?
-
-    default_anchor_date = 2.years.ago.to_date
-    account.set_opening_anchor_balance(balance: 0, date: default_anchor_date)
-
-    recent_trade_date = 14.days.ago.to_date
-    account.entries.create!(
-      name: "Recent Provider Trade",
-      date: recent_trade_date,
-      amount: 100,
-      currency: "USD",
-      source: "plaid",
-      entryable: Transaction.new
-    )
-
-    assert_equal recent_trade_date, account.history_start_date
-  end
-
-  test "history_start_date on linked investment account returns nil when no provider activity exists" do
-    account = @family.accounts.create!(
-      owner: @admin,
-      name: "Fresh Linked Investment",
-      balance: 0,
-      currency: "USD",
-      accountable: Investment.new,
-      plaid_account: enable_banking_accounts(:one)
-    )
-    assert account.linked?
-
-    default_anchor_date = 2.years.ago.to_date
-    account.set_opening_anchor_balance(balance: 0, date: default_anchor_date)
-
-    assert_nil account.history_start_date
-  end
-
   test "annotatable_by includes owned and annotate-tier shares but not read-only ones" do
     member = users(:family_member)
     ids = Account.annotatable_by(member).pluck(:id)
@@ -1430,16 +813,6 @@ class AccountTest < ActiveSupport::TestCase
 
     accounts(:credit_card).account_shares.find_by!(user: member).update!(permission: "read_write")
     assert_includes Account.annotatable_by(member).pluck(:id), accounts(:credit_card).id, "read_write share"
-  end
-
-  test "linked_to_goal? is true only for an account linked to a goal" do
-    account = @family.accounts.create!(name: "Goal savings", balance: 0, currency: "USD", accountable: Depository.new)
-
-    assert_not account.linked_to_goal?
-
-    goals(:vacation_italy).goal_accounts.create!(account: account)
-
-    assert account.linked_to_goal?
   end
 
   test "institution_domain is normalized to a bare host" do

@@ -63,13 +63,6 @@ end
 Sidekiq.configure_server do |config|
   config.redis = redis_config
 
-  # The web reads this worker's gates (Ai::Gate::State): each heartbeat, every 10 s, refreshes them.
-  config.on(:beat) { Ai::Sequencer.publish_gates }
-
-  # At startup: app classes aren't loadable yet when this file runs. Ai::LaneFetch orders the AI
-  # queues when Setting.ai_local_chat_first is on.
-  config.on(:startup) { config[:fetch_class] = Ai::LaneFetch }
-
   # Initialize auto-sync scheduler when Sidekiq server starts
   config.on(:startup) do
     AutoSyncScheduler.sync!
@@ -78,7 +71,7 @@ Sidekiq.configure_server do |config|
     Rails.logger.error("[AutoSyncScheduler] Failed to initialize: #{e.message}")
   end
 
-  # Initialize market data (security price) import scheduler when Sidekiq server starts
+  # Initialize exchange rate import scheduler when Sidekiq server starts
   config.on(:startup) do
     MarketDataScheduler.sync!
     Rails.logger.info("[MarketDataScheduler] Initialized import_market_data cron job")

@@ -209,109 +209,6 @@ class SettingTest < ActiveSupport::TestCase
     end
   end
 
-  test "a blank SECURITIES_PROVIDER is treated as unset" do
-    Setting.where(var: %w[securities_provider securities_providers]).delete_all
-    Setting.clear_cache if Setting.respond_to?(:clear_cache)
-
-    with_env_overrides("SECURITIES_PROVIDER" => "", "SECURITIES_PROVIDERS" => nil) do
-      assert_equal "twelve_data", Setting.securities_provider
-      assert_equal [ "twelve_data" ], Setting.enabled_securities_providers
-    end
-
-    with_env_overrides("SECURITIES_PROVIDER" => "tiingo", "SECURITIES_PROVIDERS" => nil) do
-      assert_equal "tiingo", Setting.securities_provider
-    end
-  end
-
-  test "LLM_PROVIDER env wins over a stored llm_provider" do
-    original = Setting.raw_llm_provider
-    Setting.llm_provider = "anthropic"
-
-    with_env_overrides("LLM_PROVIDER" => "openai") do
-      assert_equal "openai", Setting.llm_provider
-    end
-
-    with_env_overrides("LLM_PROVIDER" => nil) do
-      assert_equal "anthropic", Setting.llm_provider
-    end
-  ensure
-    Setting.llm_provider = original
-  end
-
-  test "enabled_securities_providers falls back to twelve_data when nothing is configured" do
-    with_env_overrides("SECURITIES_PROVIDERS" => nil, "SECURITIES_PROVIDER" => nil) do
-      assert_equal [ "twelve_data" ], Setting.enabled_securities_providers
-    end
-  end
-
-  test "enabled_securities_providers returns an empty list when explicitly cleared, not the legacy default" do
-    original_providers = Setting.securities_providers
-    original_provider = Setting.securities_provider
-
-    Setting.securities_providers = ""
-    Setting.securities_provider = ""
-
-    assert_equal [], Setting.enabled_securities_providers
-  ensure
-    # Restore whatever was there before this test, not a hardcoded value —
-    # and restore via assignment (not nil) either way, since
-    # rails-settings-cached's cache layer doesn't reliably invalidate on
-    # delete within a single test process, so a later test can still read
-    # back the just-deleted blank override instead of falling through to
-    # the field's default.
-    Setting.securities_providers = original_providers.presence || ""
-    Setting.securities_provider = original_provider.presence || "twelve_data"
-  end
-
-  test "Plaid secrets use declared encrypted settings through bracket and named accessors" do
-    %w[plaid_secret plaid_eu_secret].each do |key|
-      secret = "synthetic-#{key}"
-      Setting[key] = secret
-
-      stored = Setting.find_by!(var: key).value
-      refute_includes stored, secret
-      assert_equal secret, Setting[key]
-      assert_equal secret, Setting.public_send(key)
-      assert_not Setting.exists?(var: "dynamic:#{key}")
-
-      Setting.public_send("#{key}=", "replacement-secret")
-      assert_equal "replacement-secret", Setting[key]
-      Setting[key] = nil
-      assert_nil Setting[key]
-    end
-  end
-
-  test "Plaid provider configuration retains ENV fallback and stored-secret precedence" do
-    { Provider::PlaidAdapter => "PLAID_SECRET", Provider::PlaidEuAdapter => "PLAID_EU_SECRET" }.each do |adapter, env_key|
-      key = adapter.configuration.fields.find { |field| field.name == :secret }.setting_key
-      Setting[key] = nil
-
-      with_env_overrides(env_key => "synthetic-env-secret") do
-        assert_no_changes -> { Setting.find_by(var: key.to_s)&.value } do
-          assert_equal "synthetic-env-secret", adapter.config_value(:secret)
-        end
-
-        Setting[key] = "synthetic-stored-secret"
-        assert_equal "synthetic-stored-secret", adapter.config_value(:secret)
-
-        Setting[key] = nil
-        assert_equal "synthetic-env-secret", adapter.config_value(:secret)
-      end
-    end
-  end
-
-  test "Plaid declared settings retain the existing plaintext-read compatibility" do
-    %w[plaid_secret plaid_eu_secret].each do |key|
-      store_raw_setting(key, "synthetic-legacy-secret")
-
-      assert_equal "synthetic-legacy-secret", Setting[key]
-      assert_equal "synthetic-legacy-secret", Setting.find_by!(var: key).value
-
-      Setting[key] = Setting[key]
-      refute_includes Setting.find_by!(var: key).value, "synthetic-legacy-secret"
-    end
-  end
-
   test "reencrypt_secrets_from moves values from the old key to the current key" do
     old_secret_key_base = "old-secret-key-base-" + "a" * 64
     store_raw_setting("openai_access_token", old_setting_encryptor(old_secret_key_base).encrypt_and_sign("sk-old-key"))
@@ -341,21 +238,22 @@ class SettingTest < ActiveSupport::TestCase
   end
 
   test "reencrypt_secrets_from leaves current and undecryptable values alone" do
-    Setting.where(var: "twelve_data_api_key").delete_all
     Setting.openai_access_token = "sk-current"
     other_ciphertext = old_setting_encryptor("unrelated-" + "c" * 64).encrypt_and_sign("sk-lost")
-    store_raw_setting("anthropic_access_token", other_ciphertext)
+    store_raw_setting("twelve_data_api_key", other_ciphertext)
 
     results = Setting.reencrypt_secrets_from("old-secret-key-base-" + "d" * 64, dry_run: false)
 
     assert_equal :current, results[:openai_access_token]
-    assert_equal :not_decryptable, results[:anthropic_access_token]
+    assert_equal :not_decryptable, results[:twelve_data_api_key]
     assert_equal "sk-current", Setting.openai_access_token
-    assert_equal other_ciphertext, Setting.find_by(var: "anthropic_access_token").value
-    assert_equal :not_stored, results[:twelve_data_api_key]
+    assert_equal other_ciphertext, Setting.find_by(var: "twelve_data_api_key").value
+
+    Setting.where(var: "twelve_data_api_key").delete_all
+    assert_equal :not_stored, Setting.reencrypt_secrets_from("old-secret-key-base-" + "d" * 64, dry_run: false)[:twelve_data_api_key]
   ensure
     Setting.openai_access_token = nil
-    Setting.anthropic_access_token = nil
+    Setting.twelve_data_api_key = nil
   end
 
   test "the exchange-rate default reads ENV at read time" do
@@ -420,37 +318,6 @@ class SettingTest < ActiveSupport::TestCase
     assert_equal Setting::PAGE_CACHE_MAX_MB_DEFAULT, Setting.page_cache_max_mb_in_effect
   ensure
     Setting.page_cache_max_mb = nil
-  end
-
-  test "plaid_transactions_refresh_mode defaults to manual and respects setting and ENV override" do
-    with_env_overrides("PLAID_TRANSACTIONS_REFRESH_MODE" => nil) do
-      assert_equal "manual", Setting.plaid_transactions_refresh_mode_in_effect
-      assert Setting.plaid_manual_refresh_transactions_enabled?
-      assert_not Setting.plaid_auto_refresh_transactions_enabled?
-
-      Setting.plaid_transactions_refresh_mode = "never"
-      assert_equal "never", Setting.plaid_transactions_refresh_mode_in_effect
-      assert_not Setting.plaid_manual_refresh_transactions_enabled?
-      assert_not Setting.plaid_auto_refresh_transactions_enabled?
-
-      Setting.plaid_transactions_refresh_mode = "all"
-      assert_equal "all", Setting.plaid_transactions_refresh_mode_in_effect
-      assert Setting.plaid_manual_refresh_transactions_enabled?
-      assert Setting.plaid_auto_refresh_transactions_enabled?
-
-      with_env_overrides("PLAID_TRANSACTIONS_REFRESH_MODE" => "never") do
-        assert_equal "never", Setting.plaid_transactions_refresh_mode_in_effect
-        assert_not Setting.plaid_manual_refresh_transactions_enabled?
-        assert_not Setting.plaid_auto_refresh_transactions_enabled?
-      end
-
-      with_env_overrides("PLAID_TRANSACTIONS_REFRESH_MODE" => "invalid") do
-        assert_nil Setting.plaid_transactions_refresh_mode_env_value
-        assert_equal "all", Setting.plaid_transactions_refresh_mode_in_effect
-      end
-    end
-  ensure
-    Setting.plaid_transactions_refresh_mode = nil
   end
 
   private

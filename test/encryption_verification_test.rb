@@ -67,24 +67,6 @@ class EncryptionVerificationTest < ActiveSupport::TestCase
     user.update!(first_name: original_first, last_name: original_last)
   end
 
-  test "user MFA otp_secret is encrypted" do
-    user = users(:family_admin)
-
-    # Setup MFA
-    user.setup_mfa!
-    assert user.otp_secret.present?
-
-    # Reload and verify we can still read it
-    user.reload
-    assert user.otp_secret.present?
-
-    # Verify provisioning URI works
-    assert user.provisioning_uri.present?
-
-    # Clean up
-    user.disable_mfa!
-  end
-
   test "user unconfirmed_email is encrypted" do
     user = users(:family_admin)
     original_email = user.email
@@ -208,7 +190,7 @@ class EncryptionVerificationTest < ActiveSupport::TestCase
     request.remote_addr = "203.0.113.5"
     request.user_agent = "EncryptionVerification/1.0"
 
-    log = SecurityAuditLog.log_mfa_enabled!(user: users(:family_admin), request: request)
+    log = SecurityAuditLog.log_password_changed!(user: users(:family_admin), request: request)
 
     assert_equal users(:family_admin).email, log.user_email
     assert_equal "203.0.113.5", log.ip_address
@@ -228,189 +210,8 @@ class EncryptionVerificationTest < ActiveSupport::TestCase
   end
 
   # ============================================================================
-  # MOBILE DEVICE MODEL TESTS
+  # PROVIDER ITEM TESTS
   # ============================================================================
-
-  test "mobile device device_id is encrypted and uniqueness works" do
-    device = MobileDevice.create!(
-      user: users(:family_admin),
-      device_id: "test-device-12345",
-      device_name: "Test iPhone",
-      device_type: "ios"
-    )
-
-    # Should be able to find by device_id
-    found = MobileDevice.find_by(device_id: "test-device-12345", user: users(:family_admin))
-    assert_equal device.id, found.id
-
-    # Same device_id for same user should fail
-    device2 = MobileDevice.new(
-      user: users(:family_admin),
-      device_id: "test-device-12345",
-      device_name: "Another iPhone",
-      device_type: "ios"
-    )
-    assert_not device2.valid?
-
-    # Same device_id for different user should work
-    device3 = MobileDevice.new(
-      user: users(:family_member),
-      device_id: "test-device-12345",
-      device_name: "Their iPhone",
-      device_type: "ios"
-    )
-    assert device3.valid?
-
-    device.destroy
-  end
-
-  # ============================================================================
-  # PROVIDER ITEM TESTS (if fixtures exist)
-  # ============================================================================
-
-  test "lunchflow item credentials and payloads are encrypted" do
-    skip "No lunchflow items in fixtures" unless LunchflowItem.any?
-
-    item = LunchflowItem.first
-    original_payload = item.raw_payload
-
-    # Should be able to read
-    assert item.api_key.present? || item.raw_payload.present?
-
-    # Update payload
-    item.update!(raw_payload: { test: "data" })
-    item.reload
-
-    assert_equal({ "test" => "data" }, item.raw_payload)
-
-    # Restore
-    item.update!(raw_payload: original_payload)
-  end
-
-  test "lunchflow account payloads are encrypted" do
-    skip "No lunchflow accounts in fixtures" unless LunchflowAccount.any?
-
-    account = LunchflowAccount.first
-    original_payload = account.raw_payload
-
-    # Should be able to read encrypted fields without error
-    account.reload
-    assert_nothing_raised { account.raw_payload }
-    assert_nothing_raised { account.raw_transactions_payload }
-
-    # Update and verify
-    account.update!(raw_payload: { account_test: "value" })
-    account.reload
-
-    assert_equal({ "account_test" => "value" }, account.raw_payload)
-
-    # Restore
-    account.update!(raw_payload: original_payload)
-  end
-
-  test "redbark item credentials and payloads are encrypted" do
-    skip "No redbark items in fixtures" unless RedbarkItem.any?
-
-    item = RedbarkItem.first
-    original_payload = item.raw_payload
-
-    # Should be able to read
-    assert item.api_key.present? || item.raw_payload.present?
-
-    # Update payload
-    item.update!(raw_payload: { test: "data" })
-    item.reload
-
-    assert_equal({ "test" => "data" }, item.raw_payload)
-
-    # Restore
-    item.update!(raw_payload: original_payload)
-  end
-
-  test "redbark account payloads are encrypted" do
-    skip "No redbark accounts in fixtures" unless RedbarkAccount.any?
-
-    account = RedbarkAccount.first
-    original_payload = account.raw_payload
-
-    # Should be able to read encrypted fields without error
-    account.reload
-    assert_nothing_raised { account.raw_payload }
-    assert_nothing_raised { account.raw_transactions_payload }
-
-    # Update and verify
-    account.update!(raw_payload: { account_test: "value" })
-    account.reload
-
-    assert_equal({ "account_test" => "value" }, account.raw_payload)
-
-    # Restore
-    account.update!(raw_payload: original_payload)
-  end
-
-  test "monobank item credentials and payloads are encrypted" do
-    skip "No monobank items in fixtures" unless MonobankItem.any?
-
-    item = MonobankItem.first
-    item.update!(access_token: "mono-token-plaintext-probe", raw_payload: { test: "data" })
-    item.reload
-
-    # The accessor round-trips...
-    assert_equal "mono-token-plaintext-probe", item.access_token
-    assert_equal({ "test" => "data" }, item.raw_payload)
-
-    # ...but the column must not hold the value verbatim. Without this the assertions
-    # above pass just as happily against plaintext columns.
-    assert_column_not_plaintext(MonobankItem, item.id, :access_token, "mono-token-plaintext-probe")
-    assert_column_not_plaintext(MonobankItem, item.id, :raw_payload, "test")
-  end
-
-  test "monobank account payloads are encrypted" do
-    skip "No monobank accounts in fixtures" unless MonobankAccount.any?
-
-    account = MonobankAccount.first
-    account.update!(
-      raw_payload: { account_test: "value" },
-      raw_transactions_payload: [ { id: "tx_probe" } ]
-    )
-    account.reload
-
-    assert_equal({ "account_test" => "value" }, account.raw_payload)
-
-    assert_column_not_plaintext(MonobankAccount, account.id, :raw_payload, "account_test")
-    assert_column_not_plaintext(MonobankAccount, account.id, :raw_transactions_payload, "tx_probe")
-  end
-
-  test "snaptrade account_number is encrypted" do
-    skip "No snaptrade accounts in fixtures" unless SnaptradeAccount.any?
-
-    account = SnaptradeAccount.first
-    account.update!(account_number: "9988776655")
-    account.reload
-
-    assert_equal "9988776655", account.account_number
-
-    # A brokerage account number is exactly the kind of field worth proving opaque.
-    assert_column_not_plaintext(SnaptradeAccount, account.id, :account_number, "9988776655")
-  end
-
-  test "plaid account holdings stored before encryption was enabled can be read and backfilled" do
-    account = create_enable_banking_account(item: enable_banking_items(:one), name: "Brokerage", currency: "USD", current_balance: 1000)
-    # Store plaintext, as an instance that enabled encryption after syncing would have.
-    EnableBankingAccount.where(id: account.id).update_all(
-      "raw_holdings_payload = '{\"holdings\": [{\"security_id\": \"sec_probe\"}]}'::jsonb"
-    )
-
-    with_unencrypted_data_supported do
-      account = EnableBankingAccount.find(account.id)
-      assert_equal "sec_probe", account.raw_holdings_payload["holdings"].first["security_id"]
-
-      account.encrypt
-    end
-
-    assert_equal "sec_probe", account.reload.raw_holdings_payload["holdings"].first["security_id"]
-    assert_column_not_plaintext(EnableBankingAccount, account.id, :raw_holdings_payload, "sec_probe")
-  end
 
   test "provider account identifiers are encrypted at rest" do
     family = families(:dylan_family)
@@ -419,22 +220,13 @@ class EncryptionVerificationTest < ActiveSupport::TestCase
       family: family, name: "EB probe", country_code: "FI", application_id: "app", client_certificate: "cert",
       last_psu_ip: "203.0.113.42"
     )
-    akahu_account = AkahuAccount.create!(
-      akahu_item: AkahuItem.create!(family: family, name: "Akahu probe", app_token: "app", user_token: "user"),
-      name: "Everyday", account_id: "acc_probe", currency: "NZD", formatted_account: "12-3456-7654321-00"
-    )
-    lunchflow_account = lunchflow_items(:one).lunchflow_accounts.create!(
-      name: "Brokerage", currency: "GBP", account_id: "holdings-probe",
-      raw_holdings_payload: [ { "symbol" => "HOLDPROBE" } ]
-    )
+    bank_account = create_enable_banking_account(item: eb_item, iban: "FI2112345600000785") # pipelock:ignore IBAN
 
     assert_equal "203.0.113.42", eb_item.reload.last_psu_ip
-    assert_equal "12-3456-7654321-00", akahu_account.reload.formatted_account
-    assert_equal "HOLDPROBE", lunchflow_account.reload.raw_holdings_payload.first["symbol"]
+    assert_equal "FI2112345600000785", bank_account.reload.iban
 
     assert_column_not_plaintext(EnableBankingItem, eb_item.id, :last_psu_ip, "203.0.113.42")
-    assert_column_not_plaintext(AkahuAccount, akahu_account.id, :formatted_account, "7654321")
-    assert_column_not_plaintext(LunchflowAccount, lunchflow_account.id, :raw_holdings_payload, "HOLDPROBE")
+    assert_column_not_plaintext(EnableBankingAccount, bank_account.id, :iban, "12345600000785")
   end
 
   test "provider identifiers stored before encryption stay readable" do

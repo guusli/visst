@@ -1,149 +1,179 @@
+# The one AI client: any server that speaks OpenAI's chat completions API (OpenAI, OpenRouter,
+# LiteLLM, Ollama, llama.cpp, vLLM, LM Studio). Environment variables win over the settings page.
 class Provider::Openai < Provider
-  # Subclass so errors caught in this provider are raised as Provider::Openai::Error
   Error = Class.new(Provider::Error)
+  # Passes on its own: a timeout, a rate limit or an outage.
+  RetryableError = Class.new(Error)
+  # The server refused the request's JSON mode, or its answer wasn't JSON.
+  JsonError = Class.new(Error)
 
   DEFAULT_MODEL = "gpt-4.1".freeze
   DEFAULT_REQUEST_TIMEOUT = 60
   MIN_REQUEST_TIMEOUT = 1
-  SUPPORTED_MODELS = %w[gpt-4 gpt-5 gpt-6 o1 o3].freeze
-  # Models that read images, which Ai::LegacyEnvConfig reads for `vision`.
-  VISION_CAPABLE_MODEL_PREFIXES = %w[gpt-4o gpt-4-turbo gpt-4.1 gpt-5 gpt-6 o1 o3].freeze
+  DEFAULT_ITEMS_PER_CALL = 25
   # api.openai.com and its regional hosts (us.api.openai.com), which some keys must use
   HOSTED_API_HOST = /\A(?:[a-z0-9-]+\.)?api\.openai\.com\z/
 
-  # Whether a base URL points at OpenAI's own API rather than an
-  # OpenAI-compatible provider, so OpenAI-only features stay enabled.
-  # @param uri_base [String, nil] the configured base URL
-  # @return [Boolean]
-  def self.hosted_endpoint?(uri_base)
-    uri = URI.parse(uri_base.to_s)
-    normalized_path = uri.path.to_s.sub(%r{/+\z}, "")
+  # How the server is asked for JSON. Without a choice, each is tried in turn until one works.
+  JSON_MODES = %w[strict json_object none].freeze
 
-    uri.scheme == "https" && uri.host.to_s.downcase.match?(HOSTED_API_HOST) &&
-      uri.port == 443 && normalized_path.in?([ "", "/v1" ])
-  rescue URI::InvalidURIError
-    false
-  end
+  class << self
+    def configured?
+      access_token.present? && (effective_model.present? && !model_missing?)
+    end
 
-  # Whether a base URL points at an OpenAI-compatible provider other than
-  # OpenAI. A blank base URL means OpenAI's default endpoint.
-  # @param uri_base [String, nil] the configured base URL
-  # @return [Boolean]
-  def self.custom_endpoint?(uri_base)
-    uri_base.present? && !hosted_endpoint?(uri_base)
-  end
+    def from_settings
+      new(access_token, uri_base: uri_base, model: configured_model) if configured?
+    end
 
-  # Returns the effective model that would be used by the provider.
-  # Priority: explicit ENV > Setting > DEFAULT_MODEL. A blank ENV value is
-  # treated as unset and falls through to the Setting.
-  def self.effective_model
-    configured_model = ENV["OPENAI_MODEL"].presence || Setting.openai_model
-    configured_model.presence || DEFAULT_MODEL
-  end
+    # Whether a base URL points at an OpenAI-compatible provider other than OpenAI.
+    # A blank base URL means OpenAI's default endpoint.
+    def custom_endpoint?(uri_base)
+      uri_base.present? && !hosted_endpoint?(uri_base)
+    end
 
-  def self.configured?
-    ENV["OPENAI_ACCESS_TOKEN"].present? || Setting.openai_access_token.present?
-  end
+    def hosted_endpoint?(uri_base)
+      uri = URI.parse(uri_base.to_s)
+      path = uri.path.to_s.sub(%r{/+\z}, "")
 
-  # Effective per-request HTTP timeout for OpenAI-compatible calls.
-  # Precedence matches other self-hosting settings: ENV > Setting > default.
-  #
-  # @return [Integer] timeout in seconds, at least MIN_REQUEST_TIMEOUT
-  def self.request_timeout
-    configured = ENV["OPENAI_REQUEST_TIMEOUT"].to_s.strip.to_i
-    configured = Setting.openai_request_timeout.to_i unless configured.positive?
-    return DEFAULT_REQUEST_TIMEOUT unless configured.positive?
+      uri.scheme == "https" && uri.host.to_s.downcase.match?(HOSTED_API_HOST) && uri.port == 443 && path.in?([ "", "/v1" ])
+    rescue URI::InvalidURIError
+      false
+    end
 
-    [ configured, MIN_REQUEST_TIMEOUT ].max
-  end
+    def effective_model
+      configured_model || DEFAULT_MODEL
+    end
 
-  # Extra HTTP headers for OpenAI-compatible requests, parsed from the
-  # OPENAI_EXTRA_HEADERS env var (a JSON object). ENV-only: no Setting
-  # fallback. Keys and values are stringified for Faraday; blank values are
-  # dropped. Nested JSON values are Ruby-inspect-stringified, not
-  # JSON-serialized. Fail-closed: any parse problem yields {} plus an error
-  # log (raw value never logged) so AI calls never break from bad config.
-  #
-  # @return [Hash<String, String>] parsed headers, {} when unset or invalid
-  def self.extra_headers
-    raw = ENV["OPENAI_EXTRA_HEADERS"].presence
-    return {} unless raw
+    # Seconds one request may take.
+    def request_timeout
+      configured = positive_integer(ENV["OPENAI_REQUEST_TIMEOUT"]) || positive_integer(Setting.openai_request_timeout)
+      [ configured || DEFAULT_REQUEST_TIMEOUT, MIN_REQUEST_TIMEOUT ].max
+    end
 
-    parsed = JSON.parse(raw)
-    unless parsed.is_a?(Hash)
+    # How many transactions one request may ask about.
+    def items_per_call
+      positive_integer(ENV["LLM_MAX_ITEMS_PER_CALL"]) || positive_integer(Setting.llm_max_items_per_call) || DEFAULT_ITEMS_PER_CALL
+    end
+
+    # The JSON mode chosen for this server, or nil to try each ("auto"). An
+    # unknown ENV value is ignored in favor of the stored setting.
+    def json_mode
+      return if ENV["LLM_JSON_MODE"] == "auto"
+
+      [ ENV["LLM_JSON_MODE"], Setting.openai_json_mode ].find { |mode| JSON_MODES.include?(mode) }
+    end
+
+    # Extra HTTP headers from OPENAI_EXTRA_HEADERS, a JSON object. A value that doesn't parse is
+    # logged without its content and ignored, so AI calls never break from it.
+    def extra_headers
+      raw = ENV["OPENAI_EXTRA_HEADERS"].presence
+      return {} unless raw
+
+      JSON.parse(raw).to_h.transform_keys(&:to_s).transform_values(&:to_s).compact_blank
+    rescue JSON::ParserError, TypeError, NoMethodError
       Rails.logger.error("OPENAI_EXTRA_HEADERS must be a JSON object; ignoring")
-      return {}
-    end
-    parsed.transform_keys(&:to_s).transform_values(&:to_s).compact_blank
-  rescue JSON::ParserError, TypeError
-    Rails.logger.error("OPENAI_EXTRA_HEADERS is not valid JSON; ignoring")
-    {}
-  end
-
-  # The model a call uses when it doesn't name one.
-  attr_reader :default_model
-
-  # Builds a client that uses the effective request timeout for every OpenAI call.
-  # Static extra headers from OPENAI_EXTRA_HEADERS are attached at construction;
-  # session-valued headers are withheld for per-request resolution.
-  #
-  # @param access_token [String] API token for the OpenAI-compatible endpoint
-  # @param uri_base [String, nil] custom endpoint base URL (OpenAI when nil)
-  # @param model [String, nil] default model; required when uri_base is set
-  # @return [void]
-  # extra_headers: OPENAI_EXTRA_HEADERS unless the caller scopes them to another server.
-  def initialize(access_token, uri_base: nil, model: nil, extra_headers: self.class.extra_headers)
-    client_options = { access_token: access_token }
-    llm_uri_base = uri_base.presence
-    llm_model = model.presence
-    client_options[:uri_base] = llm_uri_base if llm_uri_base.present?
-    client_options[:request_timeout] = self.class.request_timeout
-    @session_extra_headers = extra_headers.select { |_, value| value.include?("{session_id}") }
-    static_headers = extra_headers.except(*@session_extra_headers.keys)
-    client_options[:extra_headers] = static_headers if static_headers.present?
-
-    # The proxy and TLS settings come from Ai::Transport::Http, the one resolver every AI client
-    # uses (loopback never proxied, HTTPS_PROXY then HTTP_PROXY, NO_PROXY with CIDR blocks).
-    @client = ::OpenAI::Client.new(**client_options, &Ai::Transport::Http.faraday_options(llm_uri_base || Ai::Transport::Http::OPENAI_BASE))
-    @uri_base = llm_uri_base
-    if custom_provider? && llm_model.blank?
-      raise Error, "Model is required when using a custom OpenAI‑compatible provider"
-    end
-    @default_model = llm_model.presence || self.class.effective_model
-  end
-
-  def supports_model?(model)
-    # If using custom uri_base, support any model
-    return true if custom_provider?
-
-    # Otherwise, check if model starts with any supported OpenAI prefix
-    SUPPORTED_MODELS.any? { |prefix| model.start_with?(prefix) }
-  end
-
-  def supports_responses_endpoint?
-    return @supports_responses_endpoint if defined?(@supports_responses_endpoint)
-
-    env_override = ENV["OPENAI_SUPPORTS_RESPONSES_ENDPOINT"]
-    if env_override.to_s.present?
-      return @supports_responses_endpoint = ActiveModel::Type::Boolean.new.cast(env_override)
+      {}
     end
 
-    @supports_responses_endpoint = !custom_provider?
+    private
+      def access_token = ENV["OPENAI_ACCESS_TOKEN"].presence || Setting.openai_access_token.presence
+
+      def uri_base = ENV["OPENAI_URI_BASE"].presence || Setting.openai_uri_base.presence
+
+      def configured_model = ENV["OPENAI_MODEL"].presence || Setting.openai_model.presence
+
+      # Only OpenAI itself has a model to fall back to.
+      def model_missing? = custom_endpoint?(uri_base) && configured_model.nil?
+
+      def positive_integer(value)
+        number = Integer(value.to_s.strip, 10, exception: false)
+        number if number&.positive?
+      end
   end
 
-  def provider_name
-    custom_provider? ? "Custom OpenAI-compatible (#{@uri_base})" : "OpenAI"
-  end
+  attr_reader :model
 
-  def supported_models_description
-    if custom_provider?
-      @default_model.present? ? "configured model: #{@default_model}" : "any model"
-    else
-      "models starting with: #{SUPPORTED_MODELS.join(", ")}"
+  def initialize(access_token, uri_base: nil, model: nil, json_mode: self.class.json_mode)
+    if self.class.custom_endpoint?(uri_base) && model.blank?
+      raise Error, "Model is required when using a custom OpenAI-compatible provider"
     end
+
+    @model = model.presence || DEFAULT_MODEL
+    @json_modes = json_mode ? [ json_mode ] : JSON_MODES
+    @client = ::OpenAI::Client.new(**{
+      access_token:, uri_base: uri_base.presence, request_timeout: self.class.request_timeout,
+      extra_headers: self.class.extra_headers.presence
+    }.compact)
   end
 
-  def custom_provider?
-    self.class.custom_endpoint?(@uri_base)
+  # Asks for an answer in the schema's shape and returns the parsed JSON object. Each JSON mode is
+  # tried until the server accepts it and answers with JSON.
+  def complete_json(instructions:, input:, schema:, schema_name:)
+    failure = nil
+
+    @json_modes.each do |mode|
+      return parse_json(chat(instructions:, input:, response_format: response_format(mode, schema, schema_name)))
+    rescue JsonError => error
+      failure = error
+    end
+
+    raise failure
   end
+
+  private
+    attr_reader :client
+
+    def chat(instructions:, input:, response_format:)
+      response = client.chat(parameters: {
+        model:,
+        messages: [ { role: "system", content: instructions }, { role: "user", content: input } ],
+        response_format:
+      }.compact)
+
+      response.dig("choices", 0, "message", "content").to_s
+    rescue Faraday::Error => error
+      raise error_for(error)
+    rescue JSON::ParserError, NoMethodError, TypeError
+      raise Error, "the server's answer isn't a chat completion"
+    end
+
+    def response_format(mode, schema, name)
+      case mode
+      when "strict" then { type: "json_schema", json_schema: { name:, strict: true, schema: } }
+      when "json_object" then { type: "json_object" }
+      end
+    end
+
+    # Models without a JSON mode can wrap the object in thinking, prose or a code fence.
+    def parse_json(content)
+      text = content.sub(%r{\A.*</think>}m, "")
+      json = JSON.parse(text[/\{.*\}/m].to_s)
+      raise JsonError, "the model's answer isn't a JSON object" unless json.is_a?(Hash)
+
+      json
+    rescue JSON::ParserError
+      raise JsonError, "the model's answer isn't JSON"
+    end
+
+    def error_for(error)
+      status = error.response_status
+      klass = if status == 400 || status == 422
+        JsonError
+      elsif status.nil? || status == 408 || (status == 429 && !out_of_credit?(error)) || status >= 500
+        RetryableError
+      else
+        Error
+      end
+
+      klass.new([ status, provider_message(error) ].compact.join(": "))
+    end
+
+    def out_of_credit?(error) = provider_message(error).match?(/insufficient_quota|exceeded your current quota|no credits/i)
+
+    def provider_message(error)
+      body = error.response_body
+      message = body.dig("error", "message") if body.is_a?(Hash) && body["error"].is_a?(Hash)
+      (message.presence || error.message).to_s.truncate(300)
+    end
 end

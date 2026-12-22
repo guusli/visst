@@ -20,8 +20,7 @@ class Family::Syncer
     family.auto_match_transfers!
     family.backfill_provider_merchant_logos
 
-    Rails.logger.info("Applying rules for family #{family.id}")
-    ApplyRulesJob.perform_later(family)
+    CategorizeTransactionsJob.perform_later(family)
   end
 
   # Every `*_items` association whose model is Syncable, found by reflection

@@ -30,7 +30,6 @@ class IncomeStatement::CategoryNetting
   class << self
     def key(category)
       return "uncategorized" if category.uncategorized?
-      return "other_investments" if category.other_investments?
       category.id
     end
 

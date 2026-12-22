@@ -3,9 +3,8 @@ class DataCacheClearJob < ApplicationJob
 
   SYNC_RETRY_WAIT = 1.minute
 
-  # Market data is refreshed before anything is deleted: the holdings decide
-  # which security prices are needed, and the account syncs must start with
-  # the refreshed exchange rates.
+  # Market data is refreshed before anything is deleted: the account syncs
+  # must start with the refreshed exchange rates.
   #
   # A sync that is already running would have its freshly written balances
   # deleted, and sync_later would only join it, so the job waits for it.
@@ -23,7 +22,6 @@ class DataCacheClearJob < ApplicationJob
         retry_later(family)
       else
         Balance.where(account_id: family.accounts.select(:id)).delete_all
-        Holding.where(account_id: family.accounts.select(:id)).delete_all
 
         family.sync_later
       end

@@ -136,18 +136,6 @@ class RegistrationsControllerTest < ActionDispatch::IntegrationTest
     assert_select "p", text: /at least one special character/
   end
 
-  test "sign-up names the broken password rules in the user's language" do
-    assert_no_difference "User.count" do
-      post registration_url, params: { user: { email: "weakpassword@example.com", password: "abc" } },
-        headers: { "Accept-Language" => "de" }
-    end
-
-    assert_response :unprocessable_entity
-    assert_select "p", text: /Groß- und Kleinbuchstaben/
-    assert_select "p", text: /mindestens eine Ziffer/
-    assert_select "p", text: /mindestens ein Sonderzeichen/
-  end
-
   test "sign-up rejects a password longer than 72 bytes" do
     assert_no_difference "User.count" do
       post registration_url, params: { user: { email: "longpassword@example.com", password: "Aa1!" + "a" * 69 } }
@@ -170,7 +158,7 @@ class RegistrationsControllerTest < ActionDispatch::IntegrationTest
     end
   end
 
-  test "creating account from guest invitation assigns guest role and intro layout" do
+  test "creating account from guest invitation assigns the guest role" do
     invitation = invitations(:one)
     invitation.update!(role: "guest", email: "guest-signup@example.com")
 
@@ -184,10 +172,6 @@ class RegistrationsControllerTest < ActionDispatch::IntegrationTest
 
     created_user = User.find_by(email: invitation.email)
     assert_equal "guest", created_user.role
-    assert created_user.ui_layout_intro?
-    assert_not created_user.show_sidebar?
-    assert_not created_user.show_ai_sidebar?
-    assert created_user.ai_enabled?
   end
 
   test "creating account from invitation shares existing family accounts when family shares by default" do

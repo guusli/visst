@@ -10,8 +10,6 @@ class Settings::HostingsControllerTest < ActionDispatch::IntegrationTest
     # family-scoped assertions below keep using dylan_family.
     users(:family_admin).update!(role: :super_admin)
     sign_in users(:family_admin)
-    # The host's categorization variables would lock the settings these tests save.
-    @categorization_env = %w[CATEGORIZATION_CONFIDENCE_THRESHOLD CATEGORIZATION_SHADOW_RATE].to_h { [ _1, ENV.delete(_1) ] }
 
     @provider = mock
     Provider::Registry.stubs(:get_provider).with(:twelve_data).returns(@provider)
@@ -29,10 +27,9 @@ class Settings::HostingsControllerTest < ActionDispatch::IntegrationTest
   end
 
   teardown do
-    @categorization_env&.each { |name, value| ENV[name] = value if value }
     # These tests persist global Setting.* values; reset them so state can't
     # leak into later (order-dependent) tests.
-    %i[anthropic_access_token anthropic_base_url anthropic_model jev_api_key jev_endpoint jev_model categorization_provider llm_provider twelve_data_api_key openai_access_token openai_request_timeout
+    %i[twelve_data_api_key openai_access_token openai_request_timeout
        market_data_sync_enabled market_data_sync_time market_data_sync_timezone page_cache_days page_cache_max_mb page_cache_cooldown_minutes].each do |key|
       Setting.public_send("#{key}=", nil)
     end
@@ -56,14 +53,12 @@ class Settings::HostingsControllerTest < ActionDispatch::IntegrationTest
       patch settings_hosting_url, params: { setting: {
         openai_access_token: "attacker-token",
         openai_uri_base: "https://attacker.example/v1",
-        openai_model: "gpt-4.1",
-        external_assistant_url: "https://attacker.example/agent"
+        openai_model: "gpt-4.1"
       } }
 
       assert_redirected_to settings_hosting_url
       assert_equal I18n.t("settings.hostings.not_authorized"), flash[:alert]
       assert_nil Setting.openai_access_token
-      assert_nil Setting.external_assistant_url
       assert_not_equal "https://attacker.example/v1", Setting.openai_uri_base
     end
   end
@@ -77,13 +72,12 @@ class Settings::HostingsControllerTest < ActionDispatch::IntegrationTest
       assert_response :success
       assert_includes response.body, I18n.t("settings.hostings.show.instance_settings_restricted")
       assert_select "form input[name^='setting[']", count: 0
-      assert_select "select[name='family[assistant_type]']"
     end
   end
 
   test "the admin of the only family on a self-hosted instance can change instance-wide settings" do
     with_self_hosting do
-      Family.stubs(:count).returns(1)
+      Family.stubs(:limit).returns(stub(count: 1))
       sign_in users(:empty)
 
       patch settings_hosting_url, params: { setting: { twelve_data_api_key: "own-key" } }
@@ -143,119 +137,6 @@ class Settings::HostingsControllerTest < ActionDispatch::IntegrationTest
     end
   end
 
-  test "renders OpenAI model and timeout guidance in German" do
-    sign_in users(:sure_support_staff)
-
-    with_self_hosting do
-      get settings_hosting_url(locale: :de)
-
-      assert_response :success
-      assert_includes response.body, "Konfiguriertes Modell prüfen"
-      assert_includes response.body, "Tools beziehungsweise Function Calling unterstützt"
-      assert_includes response.body, "Zeitlimits"
-      assert_includes response.body, "Anfragezeitlimit in Sekunden (optional)"
-      assert_includes response.body, "OPENAI_REQUEST_TIMEOUT"
-      assert_includes response.body, "Antwortzeitlimit in Sekunden (optional)"
-      assert_includes response.body, "(1 + ASSISTANT_MAX_TOOL_CALL_ITERATIONS) × Anfragezeitlimit"
-      assert_includes response.body, "AI_RESPONSE_TIMEOUT"
-      refute_includes response.body, "Request Timeout in Seconds"
-    end
-
-    %w[
-      uri_base_local_help
-      model_required_help
-      model_function_calling_help
-      model_function_calling_link
-      timeout_heading
-      timeout_description
-      openai_request_timeout_label
-      openai_request_timeout_help
-      ai_response_timeout_label
-      ai_response_timeout_help
-      ai_health_probe_timeout_label
-      ai_health_probe_timeout_help
-    ].each do |key|
-      assert I18n.exists?("settings.hostings.openai_settings.#{key}", :de, fallback: false)
-    end
-  end
-
-  # A custom base URL needs a model, and the controller refuses one without
-  # it, so the form says so rather than leaving "(Optional)" to mislead. It
-  # also names both Ollama endpoints the hosting docs describe: localhost for
-  # a bare-metal install, and the Compose service name, because localhost
-  # inside the Sure container is not the Ollama container.
-  test "the OpenAI settings explain a local model and when the model is required" do
-    with_self_hosting do
-      get settings_hosting_url
-
-      assert_response :success
-      assert_includes response.body, I18n.t("settings.hostings.openai_settings.uri_base_local_help")
-      assert_includes response.body, I18n.t("settings.hostings.openai_settings.model_required_help")
-      assert_includes I18n.t("settings.hostings.openai_settings.uri_base_local_help"), "http://localhost:11434/v1"
-      assert_includes I18n.t("settings.hostings.openai_settings.uri_base_local_help"), "http://ollama:11434/v1"
-
-      # Every locale that translates this form translates both lines, so none
-      # falls back to English for them while the rest of the panel is local.
-      translated = I18n.available_locales.select do |locale|
-        I18n.exists?("settings.hostings.openai_settings", locale, fallback: false)
-      end
-      assert_operator translated.size, :>, 1, "no translated locale was checked"
-
-      translated.each do |locale|
-        %w[uri_base_local_help model_required_help].each do |key|
-          assert I18n.exists?("settings.hostings.openai_settings.#{key}", locale, fallback: false),
-            "#{locale} has an openai_settings block but no #{key}"
-        end
-
-        help = I18n.t("settings.hostings.openai_settings.uri_base_local_help", locale: locale)
-        assert_includes help, "http://localhost:11434/v1", "#{locale} help lost the bare-metal address"
-        assert_includes help, "http://ollama:11434/v1", "#{locale} help lacks the Docker Compose address"
-      end
-    end
-  end
-
-  test "clear cache texts promise reloaded market data only when a provider is configured" do
-    with_self_hosting do
-      ExchangeRate.stubs(:provider).returns(@provider)
-      get settings_hosting_url
-      assert_includes response.body, ERB::Util.html_escape(I18n.t("settings.hostings.show.clear_cache_warning"))
-
-      ExchangeRate.stubs(:provider).returns(nil)
-      Security.stubs(:provider).returns(nil)
-      get settings_hosting_url
-      assert_includes response.body, ERB::Util.html_escape(I18n.t("settings.hostings.show.clear_cache_warning_without_provider"))
-      assert_includes response.body, ERB::Util.html_escape(I18n.t("settings.hostings.show.confirm_clear_cache.body_without_provider"))
-      assert_not_includes response.body, ERB::Util.html_escape(I18n.t("settings.hostings.show.clear_cache_warning"))
-    end
-  end
-
-  test "a blank exchange rate setting counts as the default provider in the clear cache text" do
-    Setting.stubs(:exchange_rate_provider).returns("")
-    Security.stubs(:provider).returns(nil)
-
-    with_env_overrides("EXCHANGE_RATE_PROVIDER" => nil) do
-      with_self_hosting do
-        get settings_hosting_url
-
-        assert_response :success
-        assert_includes response.body, ERB::Util.html_escape(I18n.t("settings.hostings.show.clear_cache_warning"))
-        assert_not_includes response.body, ERB::Util.html_escape(I18n.t("settings.hostings.show.clear_cache_warning_without_provider"))
-      end
-    end
-  end
-
-  test "an unknown exchange rate provider does not hide a configured security provider" do
-    ExchangeRate.stubs(:provider).raises(Provider::Registry::Error, "Provider 'nope' not found")
-    Security.stubs(:provider).returns(@provider)
-
-    with_self_hosting do
-      get settings_hosting_url
-
-      assert_response :success
-      assert_includes response.body, ERB::Util.html_escape(I18n.t("settings.hostings.show.clear_cache_warning"))
-    end
-  end
-
   test "the exchange-rate select shows the ENV provider over a saved setting" do
     Setting.exchange_rate_provider = "twelve_data"
 
@@ -273,107 +154,29 @@ class Settings::HostingsControllerTest < ActionDispatch::IntegrationTest
   end
 
   test "the exchange-rate select shows a padded, capitalised ENV provider" do
-    with_env_overrides("EXCHANGE_RATE_PROVIDER" => " Frankfurter ") do
+    with_env_overrides("EXCHANGE_RATE_PROVIDER" => " Yahoo_Finance ") do
       with_self_hosting do
         get settings_hosting_url
 
         assert_response :success
-        assert_select "select#setting_exchange_rate_provider[disabled] option[selected][value=frankfurter]"
+        assert_select "select#setting_exchange_rate_provider[disabled] option[selected][value=yahoo_finance]"
       end
     end
   end
 
   test "the exchange-rate select shows the saved setting when ENV is unset" do
-    Setting.exchange_rate_provider = "frankfurter"
+    Setting.exchange_rate_provider = "yahoo_finance"
 
     with_env_overrides("EXCHANGE_RATE_PROVIDER" => nil) do
       with_self_hosting do
         get settings_hosting_url
 
         assert_response :success
-        assert_select "select#setting_exchange_rate_provider:not([disabled]) option[selected][value=frankfurter]"
+        assert_select "select#setting_exchange_rate_provider:not([disabled]) option[selected][value=yahoo_finance]"
       end
     end
   ensure
     Setting.exchange_rate_provider = nil
-  end
-
-  test "a pasted pair whose keys do not match is rejected" do
-    with_self_hosting do
-      key_a = WebPush.generate_key
-      key_b = WebPush.generate_key
-
-      patch settings_hosting_url, params: { setting: {
-        web_push_vapid_public_key: key_a.public_key,
-        web_push_vapid_private_key: key_b.private_key
-      } }
-
-      assert_response :unprocessable_entity
-      assert_nil Setting.web_push_vapid_public_key
-      assert_nil Setting.web_push_vapid_private_key
-    end
-  end
-
-  test "a mismatched replacement key remains in the form until the matching key is submitted" do
-    with_self_hosting do
-      old_pair = WebPush.generate_key
-      new_pair = WebPush.generate_key
-      Setting.web_push_vapid_public_key = old_pair.public_key
-      Setting.web_push_vapid_private_key = old_pair.private_key
-
-      patch settings_hosting_url, params: { setting: {
-        web_push_vapid_public_key: new_pair.public_key,
-        web_push_vapid_public_key_rendered: old_pair.public_key,
-        web_push_vapid_private_key: "********",
-        web_push_vapid_private_key_rendered: "********"
-      } }
-
-      assert_response :unprocessable_entity
-      assert_equal old_pair.public_key, Setting.web_push_vapid_public_key
-      assert_equal old_pair.private_key, Setting.web_push_vapid_private_key
-      assert_select "input[name='setting[web_push_vapid_public_key]'][value='#{new_pair.public_key}']"
-      assert_select "input[name='setting[web_push_vapid_private_key]'][value='********']"
-
-      patch settings_hosting_url, params: { setting: {
-        web_push_vapid_public_key: new_pair.public_key,
-        web_push_vapid_public_key_rendered: old_pair.public_key,
-        web_push_vapid_private_key: new_pair.private_key,
-        web_push_vapid_private_key_rendered: "********"
-      } }
-
-      assert_response :redirect
-      assert_equal new_pair.public_key, Setting.web_push_vapid_public_key
-      assert_equal new_pair.private_key, Setting.web_push_vapid_private_key
-    end
-  end
-
-  test "a mismatched key submission preserves the contact URI for correction" do
-    with_self_hosting do
-      key_a = WebPush.generate_key
-      key_b = WebPush.generate_key
-
-      patch settings_hosting_url, params: { setting: {
-        web_push_vapid_public_key: key_a.public_key,
-        web_push_vapid_private_key: key_b.private_key,
-        web_push_vapid_subject: "mailto:ops@example.test"
-      } }
-
-      assert_response :unprocessable_entity
-      assert_select "input[name='setting[web_push_vapid_subject]'][value='mailto:ops@example.test']"
-      assert_nil Setting.web_push_vapid_subject
-    end
-  end
-
-  test "key updates and generation share a transaction-scoped lock" do
-    with_self_hosting do
-      lock_sql = "SELECT pg_advisory_xact_lock(hashtext('sure:web-push-vapid-settings'))"
-      Setting.connection.expects(:select_value).with(lock_sql).twice.returns(nil)
-
-      patch settings_hosting_url, params: { setting: { web_push_vapid_subject: "mailto:ops@example.test" } }
-      post generate_web_push_keys_settings_hosting_url
-
-      assert_response :redirect
-    end
   end
 
   test "shows Yahoo Finance rate limiting as a warning" do
@@ -414,42 +217,6 @@ class Settings::HostingsControllerTest < ActionDispatch::IntegrationTest
         assert_not_includes response.body, "Could not verify Yahoo Finance."
         assert_not_includes response.body, "Yahoo Finance rate limit reached."
         assert_select "div[class~=?]", "bg-surface-inset"
-      end
-    end
-  end
-
-  test "renders Spanish Yahoo Finance health guidance" do
-    @provider.stubs(:health_status).returns(:rate_limited, :unavailable, :unknown)
-
-    with_env_overrides("EXCHANGE_RATE_PROVIDER" => "yahoo_finance") do
-      with_self_hosting do
-        get settings_hosting_url(locale: :es)
-        assert_includes response.body, "Yahoo Finance está limitando temporalmente las solicitudes."
-        assert_includes response.body, "No es necesario realizar ninguna acción."
-
-        get settings_hosting_url(locale: :es)
-        assert_includes response.body, "Yahoo Finance no está disponible en este momento."
-        assert_includes response.body, "Comprueba tu conexión a internet"
-
-        get settings_hosting_url(locale: :es)
-        assert_includes response.body, "Se está comprobando el estado de Yahoo Finance."
-      end
-    end
-  end
-
-  # Italian translates part of yahoo_finance_settings but not the rate-limited
-  # strings this path renders (status_rate_limited, rate_limited_title,
-  # rate_limited_message), which is what makes it exercise the fallback. Move to
-  # another such locale if it gains them, rather than dropping the coverage.
-  test "falls back to English for untranslated Yahoo Finance health guidance" do
-    @provider.stubs(:health_status).returns(:rate_limited)
-
-    with_env_overrides("EXCHANGE_RATE_PROVIDER" => "yahoo_finance") do
-      with_self_hosting do
-        get settings_hosting_url(locale: :it)
-
-        assert_includes response.body, "Yahoo Finance is temporarily rate limiting requests."
-        assert_not_includes response.body, "translation missing"
       end
     end
   end
@@ -525,359 +292,6 @@ class Settings::HostingsControllerTest < ActionDispatch::IntegrationTest
       patch settings_hosting_url, params: { setting: { openai_access_token: "********" } }
 
       assert_equal "previous-token", Setting.openai_access_token
-    end
-  end
-
-  test "can update anthropic access token when self hosting is enabled" do
-    with_self_hosting do
-      patch settings_hosting_url, params: { setting: { anthropic_access_token: "fake-anthropic-key-for-tests" } }
-
-      assert_equal "fake-anthropic-key-for-tests", Setting.anthropic_access_token
-    end
-  end
-
-  # Regression: issue #2465 symptom for the Anthropic token.
-  test "can clear anthropic access token by submitting a blank value" do
-    with_self_hosting do
-      Setting.anthropic_access_token = "previous-token"
-
-      patch settings_hosting_url, params: { setting: { anthropic_access_token: "" } }
-
-      assert_nil Setting.anthropic_access_token
-    end
-  end
-
-  test "ignores redacted anthropic token placeholder" do
-    with_self_hosting do
-      Setting.anthropic_access_token = "previous-token"
-
-      patch settings_hosting_url, params: { setting: { anthropic_access_token: "********" } }
-
-      assert_equal "previous-token", Setting.anthropic_access_token
-    end
-  end
-
-  test "can update anthropic base_url and model" do
-    with_self_hosting do
-      patch settings_hosting_url, params: { setting: { anthropic_base_url: "https://bedrock.example.com", anthropic_model: "claude-opus-4-7" } }
-
-      assert_equal "https://bedrock.example.com", Setting.anthropic_base_url
-      assert_equal "claude-opus-4-7", Setting.anthropic_model
-    end
-  end
-
-  test "rejects non-URL anthropic base_url" do
-    with_self_hosting do
-      Setting.anthropic_base_url = nil
-
-      patch settings_hosting_url, params: { setting: { anthropic_base_url: "not-a-url" } }
-
-      assert_response :unprocessable_entity
-      assert_match(/Anthropic Base URL must be an http/, flash[:alert])
-      assert_nil Setting.anthropic_base_url
-    end
-  end
-
-  test "clears anthropic base_url when blank value submitted" do
-    with_self_hosting do
-      Setting.anthropic_base_url = "https://bedrock.example.com"
-
-      patch settings_hosting_url, params: { setting: { anthropic_base_url: "" } }
-
-      assert_nil Setting.anthropic_base_url
-    end
-  end
-
-  test "requires anthropic model when a custom base_url is set" do
-    with_self_hosting do
-      Setting.anthropic_base_url = nil
-      Setting.anthropic_model = nil
-
-      patch settings_hosting_url, params: { setting: { anthropic_base_url: "https://bedrock.example.com" } }
-
-      assert_response :unprocessable_entity
-      assert_match(/Anthropic Model is required/, flash[:alert])
-      assert_nil Setting.anthropic_base_url
-    end
-  end
-
-  # One choice for every family on the instance.
-  test "saves the instance's categorization provider when opted into preview features" do
-    # The host's CATEGORIZATION_PROVIDER would make the controller skip the write.
-    with_env_overrides("CATEGORIZATION_PROVIDER" => nil) do
-      with_self_hosting do
-        enable_preview_features!
-
-        patch settings_hosting_url, params: { setting: { categorization_provider: "jev" } }
-        assert_equal "jev", Setting.categorization_provider
-
-        patch settings_hosting_url, params: { setting: { categorization_provider: "something-else" } }
-        assert_equal "jev", Setting.categorization_provider
-      end
-    end
-  end
-
-  test "ignores the categorization provider from a user without preview features" do
-    with_self_hosting do
-      patch settings_hosting_url, params: { setting: { categorization_provider: "jev" } }
-
-      assert_nil Setting.categorization_provider
-    end
-  end
-
-  test "can update categorization tuning when opted into preview features" do
-    with_self_hosting do
-      enable_preview_features!
-
-      patch settings_hosting_url, params: {
-        family: { categorization_confidence_threshold: "0.7", categorization_shadow_rate: "0.25" }
-      }
-
-      @user.family.reload
-      assert_in_delta 0.7, @user.family.categorization_confidence_threshold, 0.001
-      assert_in_delta 0.25, @user.family.categorization_shadow_rate, 0.001
-    end
-  end
-
-  test "rejects a categorization threshold outside 0 and 1" do
-    with_self_hosting do
-      enable_preview_features!
-      # Compare against what was actually stored rather than a literal, so this
-      # keeps testing "rejection leaves the value alone" if the default moves.
-      before = @user.family.categorization_confidence_threshold
-
-      patch settings_hosting_url, params: {
-        family: { categorization_confidence_threshold: "1.5" }
-      }
-
-      assert_response :unprocessable_entity
-      assert_match(/between 0 and 1/, flash[:alert])
-      assert_in_delta before, @user.family.reload.categorization_confidence_threshold, 0.001
-    end
-  end
-
-  test "rejects a non-numeric categorization shadow rate" do
-    with_self_hosting do
-      enable_preview_features!
-
-      patch settings_hosting_url, params: { family: { categorization_shadow_rate: "lots" } }
-
-      assert_response :unprocessable_entity
-      assert_in_delta 0.0, @user.family.reload.categorization_shadow_rate, 0.001
-    end
-  end
-
-  test "ignores categorization tuning from a user without preview features" do
-    with_self_hosting do
-      family = users(:family_admin).family
-      assert_not family.preview_features_enabled?
-
-      patch settings_hosting_url, params: { family: { categorization_shadow_rate: "0.5" } }
-
-      assert_in_delta 0.0, family.reload.categorization_shadow_rate, 0.001
-    end
-  end
-
-  test "can update jev api key when self hosting is enabled" do
-    with_self_hosting do
-      patch settings_hosting_url, params: { setting: { jev_api_key: "fake-jev-key-for-tests" } }
-
-      assert_equal "fake-jev-key-for-tests", Setting.jev_api_key
-    end
-  end
-
-  test "ignores redacted jev api key placeholder" do
-    with_self_hosting do
-      Setting.jev_api_key = "previous-key"
-
-      patch settings_hosting_url, params: { setting: { jev_api_key: "********" } }
-
-      assert_equal "previous-key", Setting.jev_api_key
-    end
-  end
-
-  test "can clear jev api key by submitting a blank value" do
-    with_self_hosting do
-      Setting.jev_api_key = "previous-key"
-
-      patch settings_hosting_url, params: { setting: { jev_api_key: "" } }
-
-      assert_nil Setting.jev_api_key
-    end
-  end
-
-  test "the jev panel warns when JEV_ENDPOINT is set to an endpoint RubyLLM can't reach" do
-    with_self_hosting do
-      users(:family_admin).update!(preferences: (users(:family_admin).preferences || {}).merge("preview_features_enabled" => true))
-      with_env_overrides("CATEGORIZATION_PROVIDER" => "jev", "JEV_API_KEY" => "env-jev-key",
-                         "JEV_ENDPOINT" => "https://gw.example.com/v1/jev") do
-        get settings_hosting_url
-
-        assert_response :success
-        assert_select "p.text-warning", /not supported and is ignored/
-      end
-    end
-  end
-
-  test "can update jev endpoint and model" do
-    with_self_hosting do
-      patch settings_hosting_url, params: { setting: { jev_endpoint: "https://api.typesafe.ai/v1/systemone", jev_model: "jev-latest" } }
-
-      assert_equal "https://api.typesafe.ai/v1/systemone", Setting.jev_endpoint
-      assert_equal "jev-latest", Setting.jev_model
-    end
-  end
-
-  # A gateway endpoint can carry its key in the userinfo or the query string,
-  # and `show` has no admin gate: any member who turns on preview features sees
-  # the categorization panel once the family's provider is Jev. The Jev
-  # connection is an instance setting, so a member gets no field for it, and
-  # whoever manages it sees the endpoint without its credentials.
-  test "the jev panel shows a member neither the endpoint field nor its credentials" do
-    with_self_hosting do
-      Setting.jev_endpoint = "https://gw-user:gw-secret@gw.example.com/v1/systemone?api_key=qk-secret" # pipelock:ignore Credential in URL
-      member = users(:family_member)
-      Setting.categorization_provider = "jev"
-      member.update!(preferences: (member.preferences || {}).merge("preview_features_enabled" => true))
-      sign_in member
-
-      get settings_hosting_url
-
-      assert_response :success
-      assert_select "input[name='setting[jev_endpoint]']", 0
-      assert_no_match(/gw-secret|qk-secret|gw-user/, response.body)
-    end
-  end
-
-  test "the jev panel shows the instance settings manager the endpoint without its credentials" do
-    with_self_hosting do
-      Setting.jev_endpoint = "https://gw-user:gw-secret@gw.example.com/v1/systemone?api_key=qk-secret" # pipelock:ignore Credential in URL
-      admin = users(:family_admin)
-      Setting.categorization_provider = "jev"
-      admin.update!(preferences: (admin.preferences || {}).merge("preview_features_enabled" => true))
-
-      get settings_hosting_url
-
-      assert_response :success
-      assert_select "input[name='setting[jev_endpoint]'][value='https://gw.example.com/v1/systemone']", 1
-      assert_no_match(/gw-secret|qk-secret|gw-user/, response.body)
-    end
-  end
-
-  # The field auto-submits on blur, so the redacted value it now shows comes
-  # straight back. Saving it would silently strip the operator's credentials.
-  test "submitting the redacted jev endpoint back keeps the stored one" do
-    with_self_hosting do
-      stored = "https://gw-user:gw-secret@gw.example.com/v1/systemone?api_key=qk-secret" # pipelock:ignore Credential in URL
-      Setting.jev_endpoint = stored
-
-      patch settings_hosting_url, params: { setting: { jev_endpoint: "https://gw.example.com/v1/systemone" } }
-
-      assert_equal stored, Setting.jev_endpoint
-    end
-  end
-
-  # Only the echoed redacted value is held back: a different endpoint still
-  # replaces a stored one that carries credentials.
-  test "submitting a different jev endpoint replaces a stored one with credentials" do
-    with_self_hosting do
-      Setting.jev_endpoint = "https://gw-user:gw-secret@gw.example.com/v1/systemone?api_key=qk-secret" # pipelock:ignore Credential in URL
-
-      patch settings_hosting_url, params: { setting: { jev_endpoint: "https://other.example.com/v1/systemone" } }
-
-      assert_equal "https://other.example.com/v1/systemone", Setting.jev_endpoint
-    end
-  end
-
-  test "rejects non-URL jev endpoint" do
-    with_self_hosting do
-      Setting.jev_endpoint = nil
-
-      patch settings_hosting_url, params: { setting: { jev_endpoint: "not-a-url" } }
-
-      assert_response :unprocessable_entity
-      assert_match(/Jev Endpoint must be an http/, flash[:alert])
-      assert_nil Setting.jev_endpoint
-    end
-  end
-
-  # Section 7: https for cloud endpoints, http for a server on a private network.
-  test "accepts an http jev endpoint on a private network" do
-    with_self_hosting do
-      Setting.jev_endpoint = nil
-
-      patch settings_hosting_url, params: { setting: { jev_endpoint: "http://jev:8080/v1/systemone" } }
-
-      assert_equal "http://jev:8080/v1/systemone", Setting.jev_endpoint
-    end
-  end
-
-  # Sure's Jev transport speaks TypeSafe's dialect and OpenRouter's decisions dialect; other paths are refused.
-  test "rejects a neither-dialect jev endpoint, accepts the decisions one" do
-    with_self_hosting do
-      Setting.jev_endpoint = nil
-
-      patch settings_hosting_url, params: { setting: { jev_endpoint: "https://gw.example.com/v1/jev" } }
-
-      assert_response :unprocessable_entity
-      assert_match(%r{/v1/systemone}, flash[:alert])
-      assert_nil Setting.jev_endpoint
-
-      patch settings_hosting_url, params: { setting: { jev_endpoint: "https://openrouter.ai/api/alpha/decisions" } }
-
-      assert_equal "https://openrouter.ai/api/alpha/decisions", Setting.jev_endpoint
-    end
-  end
-
-  test "clears jev endpoint when blank value submitted" do
-    with_self_hosting do
-      Setting.jev_endpoint = "https://api.typesafe.ai/v1/systemone"
-
-      patch settings_hosting_url, params: { setting: { jev_endpoint: "" } }
-
-      assert_nil Setting.jev_endpoint
-    end
-  end
-
-  test "can update llm_provider to anthropic" do
-    with_self_hosting do
-      patch settings_hosting_url, params: { setting: { llm_provider: "anthropic" } }
-
-      assert_equal "anthropic", Setting.llm_provider
-    end
-  end
-
-  test "max items per batch field is shown for every LLM provider" do
-    with_self_hosting do
-      get settings_hosting_url
-
-      assert_select "input[name=?]", "setting[llm_max_items_per_call]", count: 1
-      assert_select "[data-provider=openai] input[name=?]", "setting[llm_max_items_per_call]", count: 0
-    end
-  end
-
-  test "falls back to openai when stored llm_provider is invalid" do
-    with_self_hosting do
-      Setting.llm_provider = "bogus"
-      Provider::Openai.stubs(:configured?).returns(false)
-
-      get settings_hosting_url
-
-      assert_response :success
-      assert_select "select[name=?] option[selected][value=?]", "setting[llm_provider]", "openai"
-      assert_no_match(/translation missing/i, @response.body)
-    end
-  ensure
-    Setting.llm_provider = nil
-  end
-
-  test "rejects unknown llm_provider values" do
-    with_self_hosting do
-      Setting.llm_provider = "openai"
-
-      patch settings_hosting_url, params: { setting: { llm_provider: "bogus" } }
-
-      assert_equal "openai", Setting.llm_provider
     end
   end
 
@@ -972,162 +386,27 @@ class Settings::HostingsControllerTest < ActionDispatch::IntegrationTest
     end
   end
 
-  test "can clear data cache when self hosting is enabled" do
-    account = accounts(:investment)
-    holding = account.holdings.first
-    exchange_rate = exchange_rates(:one)
-    security_price = holding.security.prices.first
-    account_balance = account.balances.create!(date: Date.current, balance: 1000, currency: "USD")
-    Family::MarketDataRefresher.any_instance.expects(:refresh)
-
-    with_self_hosting do
-      perform_enqueued_jobs(only: DataCacheClearJob) do
-        delete clear_cache_settings_hosting_url
-      end
-    end
-
-    assert_redirected_to settings_hosting_url
-    assert_equal I18n.t("settings.hostings.clear_cache.cache_cleared"), flash[:notice]
-
-    # Market data is shared with other families, so it is refreshed rather than deleted
-    assert ExchangeRate.exists?(exchange_rate.id)
-    assert Security::Price.exists?(security_price.id)
-    assert_not Holding.exists?(holding.id)
-    assert_not Balance.exists?(account_balance.id)
-  end
-
-  test "validation error page keeps the discovered agent options" do
-    with_self_hosting do
-      with_env_overrides("EXTERNAL_ASSISTANT_URL" => nil, "EXTERNAL_ASSISTANT_TOKEN" => nil, "EXTERNAL_ASSISTANT_MODEL" => nil) do
-        users(:family_admin).family.update!(assistant_type: "external")
-        Setting.external_assistant_url = "https://agent.example.com/v1/chat/completions"
-        Setting.external_assistant_token = "secret"
-        Setting.external_assistant_model = "openclaw/main"
-        Assistant::External::ModelCatalog.any_instance.stubs(:models).returns([
-          { id: "openclaw/main", label: "main (openclaw/main)" },
-          { id: "openclaw/research", label: "research (openclaw/research)" }
-        ])
-
-        patch settings_hosting_url, params: { setting: { external_assistant_model: "openclaw/missing" } }
-
-        assert_response :unprocessable_entity
-        assert_select "select[name='setting[external_assistant_model]']:not([disabled])" do
-          assert_select "option[selected][value='openclaw/main']"
-          assert_select "option[value='openclaw/research']"
-        end
-      end
-    end
-  ensure
-    Setting.external_assistant_url = nil
-    Setting.external_assistant_token = nil
-    Setting.external_assistant_model = nil
-  end
-
-  test "changing the endpoint clears an agent the new endpoint does not offer" do
-    with_self_hosting do
-      with_env_overrides("EXTERNAL_ASSISTANT_URL" => nil, "EXTERNAL_ASSISTANT_TOKEN" => nil, "EXTERNAL_ASSISTANT_MODEL" => nil) do
-        Setting.external_assistant_url = "https://old.example.com/v1/chat/completions"
-        Setting.external_assistant_token = "secret"
-        Setting.external_assistant_model = "openclaw/research"
-        Setting.external_assistant_agent_id = "research"
-        Assistant::External::ModelCatalog.any_instance.stubs(:models).returns([
-          { id: "openclaw/main", label: "main (openclaw/main)" }
-        ])
-
-        patch settings_hosting_url, params: { setting: {
-          external_assistant_url: "https://new.example.com/v1/chat/completions",
-          external_assistant_token: "********",
-          external_assistant_model: "openclaw/research"
-        } }
-
-        assert_redirected_to settings_hosting_url
-        assert_equal I18n.t("settings.hostings.assistant_settings.external_agent_reselect"), flash[:alert]
-        assert_equal "https://new.example.com/v1/chat/completions", Setting.external_assistant_url
-        assert_equal "secret", Setting.external_assistant_token
-        assert_nil Setting.external_assistant_model
-        assert_nil Setting.external_assistant_agent_id
-      end
-    end
-  ensure
-    Setting.external_assistant_url = nil
-    Setting.external_assistant_token = nil
-    Setting.external_assistant_model = nil
-    Setting.external_assistant_agent_id = nil
-  end
-
-  test "settings page shows a discovery error instead of failing on TLS errors" do
-    with_self_hosting do
-      with_env_overrides("EXTERNAL_ASSISTANT_URL" => nil, "EXTERNAL_ASSISTANT_TOKEN" => nil, "EXTERNAL_ASSISTANT_MODEL" => nil) do
-        users(:family_admin).family.update!(assistant_type: "external")
-        Setting.external_assistant_url = "https://agent.example.com/v1/chat/completions"
-        Setting.external_assistant_token = "secret"
-        stub_request(:get, "https://agent.example.com/v1/models").to_raise(OpenSSL::SSL::SSLError)
-
-        get settings_hosting_url
-
-        assert_response :success
-        assert_select "p.text-destructive", text: /Could not load agents/
-      end
-    end
-  ensure
-    Setting.external_assistant_url = nil
-    Setting.external_assistant_token = nil
-  end
-
-  test "does not overwrite token with masked placeholder" do
-    with_self_hosting do
-      Setting.external_assistant_token = "real-secret"
-
-      patch settings_hosting_url, params: { setting: { external_assistant_token: "********" } }
-
-      assert_equal "real-secret", Setting.external_assistant_token
-    end
-  ensure
-    Setting.external_assistant_token = nil
-  end
-
   test "accepts valid llm budget overrides and blanks clear them" do
     with_self_hosting do
       patch settings_hosting_url, params: { setting: {
-        llm_context_window: "4096",
-        llm_max_response_tokens: "1024",
         llm_max_items_per_call: "40",
-        openai_request_timeout: "180",
-        ai_response_timeout: "240",
-        ai_health_probe_timeout: "30"
+        openai_request_timeout: "180"
       } }
 
       assert_redirected_to settings_hosting_url
-      assert_equal 4096, Setting.llm_context_window
-      assert_equal 1024, Setting.llm_max_response_tokens
       assert_equal 40, Setting.llm_max_items_per_call
       assert_equal 180, Setting.openai_request_timeout
-      assert_equal 240, Setting.ai_response_timeout
-      assert_equal 30, Setting.ai_health_probe_timeout
 
       patch settings_hosting_url, params: { setting: {
-        llm_context_window: "",
-        llm_max_response_tokens: "",
         llm_max_items_per_call: "",
-        openai_request_timeout: "",
-        ai_response_timeout: "",
-        ai_health_probe_timeout: ""
+        openai_request_timeout: ""
       } }
-
-      assert_nil Setting.llm_context_window
-      assert_nil Setting.llm_max_response_tokens
       assert_nil Setting.llm_max_items_per_call
       assert_nil Setting.openai_request_timeout
-      assert_nil Setting.ai_response_timeout
-      assert_nil Setting.ai_health_probe_timeout
     end
   ensure
-    Setting.llm_context_window = nil
-    Setting.llm_max_response_tokens = nil
     Setting.llm_max_items_per_call = nil
     Setting.openai_request_timeout = nil
-    Setting.ai_response_timeout = nil
-    Setting.ai_health_probe_timeout = nil
   end
 
   test "saves how long cached pages are kept, and a blank goes back to the default" do
@@ -1212,22 +491,10 @@ class Settings::HostingsControllerTest < ActionDispatch::IntegrationTest
 
   test "rejects llm budget below field minimum" do
     with_self_hosting do
-      patch settings_hosting_url, params: { setting: { llm_context_window: "0" } }
-
-      assert_response :unprocessable_entity
-      assert_equal "Context Window (Optional) must be a whole number ≥ 256.", flash[:alert]
-      assert_nil Setting.llm_context_window
-
-      patch settings_hosting_url, params: { setting: { llm_max_response_tokens: "-5" } }
-
-      assert_response :unprocessable_entity
-      assert_equal "Max Response Tokens (Optional) must be a whole number ≥ 64.", flash[:alert]
-      assert_nil Setting.llm_max_response_tokens
-
       patch settings_hosting_url, params: { setting: { llm_max_items_per_call: "not-a-number" } }
 
       assert_response :unprocessable_entity
-      assert_equal "Max Items Per Batch (Optional) must be a whole number ≥ 1.", flash[:alert]
+      assert_equal "Transactions per request (Optional) must be a whole number ≥ 1.", flash[:alert]
       assert_nil Setting.llm_max_items_per_call
 
       patch settings_hosting_url, params: { setting: { openai_request_timeout: "0" } }
@@ -1235,16 +502,8 @@ class Settings::HostingsControllerTest < ActionDispatch::IntegrationTest
       assert_response :unprocessable_entity
       assert_match(/must be a whole number/, flash[:alert])
       assert_nil Setting.openai_request_timeout
-
-      patch settings_hosting_url, params: { setting: { ai_health_probe_timeout: "0" } }
-
-      assert_response :unprocessable_entity
-      assert_match(/must be a whole number/, flash[:alert])
-      assert_nil Setting.ai_health_probe_timeout
     end
   ensure
-    Setting.llm_context_window = nil
-    Setting.llm_max_response_tokens = nil
     Setting.llm_max_items_per_call = nil
     Setting.openai_request_timeout = nil
   end
@@ -1264,38 +523,10 @@ class Settings::HostingsControllerTest < ActionDispatch::IntegrationTest
     Setting.openai_request_timeout = nil
   end
 
-  test "shows environment backed health check timeout when field is disabled" do
-    with_self_hosting do
-      Setting.ai_health_probe_timeout = 30
-
-      with_env_overrides("AI_HEALTH_PROBE_TIMEOUT" => "45") do
-        get settings_hosting_url
-
-        assert_response :success
-        assert_select "input[name='setting[ai_health_probe_timeout]'][value='45'][disabled='disabled']"
-      end
-
-      # A non-positive env value is ignored by the probes, so it must not lock the field either.
-      with_env_overrides("AI_HEALTH_PROBE_TIMEOUT" => "0") do
-        get settings_hosting_url
-
-        assert_response :success
-        assert_select "input[name='setting[ai_health_probe_timeout]'][value='30']:not([disabled])"
-      end
-    end
-  ensure
-    Setting.ai_health_probe_timeout = nil
-  end
-
   ENV_LOCKED_AI_FIELDS = {
     "input[name='setting[openai_uri_base]']" => [ "OPENAI_URI_BASE", :openai_uri_base, "http://stored.example", "http://env.example/v1" ],
     "input[name='setting[openai_model]']" => [ "OPENAI_MODEL", :openai_model, "stored-model", "env-model" ],
-    "input[name='setting[llm_context_window]']" => [ "LLM_CONTEXT_WINDOW", :llm_context_window, 4096, "8192" ],
-    "input[name='setting[llm_max_response_tokens]']" => [ "LLM_MAX_RESPONSE_TOKENS", :llm_max_response_tokens, 256, "1024" ],
-    "input[name='setting[ai_response_timeout]']" => [ "AI_RESPONSE_TIMEOUT", :ai_response_timeout, 120, "200" ],
-    "input[name='setting[llm_max_items_per_call]']" => [ "LLM_MAX_ITEMS_PER_CALL", :llm_max_items_per_call, 10, "40" ],
-    "input[name='setting[anthropic_base_url]']" => [ "ANTHROPIC_BASE_URL", :anthropic_base_url, "https://stored.example", "https://env.example" ],
-    "input[name='setting[anthropic_model]']" => [ "ANTHROPIC_MODEL", :anthropic_model, "stored-claude", "env-claude" ]
+    "input[name='setting[llm_max_items_per_call]']" => [ "LLM_MAX_ITEMS_PER_CALL", :llm_max_items_per_call, 10, "40" ]
   }.freeze
 
   test "env-locked AI fields show the environment value, not the stored setting" do
@@ -1317,32 +548,24 @@ class Settings::HostingsControllerTest < ActionDispatch::IntegrationTest
       assert_select "select[name='setting[openai_json_mode]'] option[selected][value='none']", 0
     end
   ensure
-    %i[openai_uri_base openai_model llm_context_window llm_max_response_tokens llm_max_items_per_call openai_json_mode].each { |key| Setting.public_send("#{key}=", nil) }
+    %i[openai_uri_base openai_model llm_max_items_per_call openai_json_mode].each { |key| Setting.public_send("#{key}=", nil) }
   end
 
   test "an env value the runtime ignores locks the field but shows the value in use" do
     with_self_hosting do
       Setting.llm_max_items_per_call = 10
-      Setting.llm_max_response_tokens = 256
-      Setting.llm_context_window = 4096
-      Setting.ai_response_timeout = 120
       Setting.openai_json_mode = "none"
 
-      with_env_overrides("LLM_MAX_ITEMS_PER_CALL" => "0", "LLM_MAX_RESPONSE_TOKENS" => "0", "LLM_CONTEXT_WINDOW" => "0",
-                         "AI_RESPONSE_TIMEOUT" => "10", "LLM_JSON_MODE" => "bogus") do
+      with_env_overrides("LLM_MAX_ITEMS_PER_CALL" => "0", "LLM_JSON_MODE" => "bogus") do
         get settings_hosting_url
       end
 
       assert_response :success
       assert_select "input[name='setting[llm_max_items_per_call]'][disabled='disabled'][value='10']"
-      assert_select "input[name='setting[llm_max_response_tokens]'][disabled='disabled'][value='256']"
-      assert_select "input[name='setting[llm_context_window]'][disabled='disabled'][value='4096']"
-      # Chat.response_timeout raises a positive env value below MIN_RESPONSE_TIMEOUT to that minimum.
-      assert_select "input[name='setting[ai_response_timeout]'][disabled='disabled'][value='#{Chat::MIN_RESPONSE_TIMEOUT.to_i}']"
       assert_select "select[name='setting[openai_json_mode]'][disabled='disabled'] option[selected][value='none']"
     end
   ensure
-    %i[llm_max_items_per_call llm_max_response_tokens llm_context_window openai_json_mode].each { |key| Setting.public_send("#{key}=", nil) }
+    %i[llm_max_items_per_call openai_json_mode].each { |key| Setting.public_send("#{key}=", nil) }
   end
 
   test "without env values, or with blank ones, AI fields stay editable and show the stored setting" do
@@ -1362,7 +585,7 @@ class Settings::HostingsControllerTest < ActionDispatch::IntegrationTest
       end
     end
   ensure
-    %i[openai_uri_base openai_model llm_context_window llm_max_response_tokens llm_max_items_per_call].each { |key| Setting.public_send("#{key}=", nil) }
+    %i[openai_uri_base openai_model llm_max_items_per_call].each { |key| Setting.public_send("#{key}=", nil) }
   end
 
   test "can clear data only when admin" do

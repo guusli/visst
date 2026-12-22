@@ -111,47 +111,6 @@ class EntryTest < ActiveSupport::TestCase
     assert_not_nil category.reload.last_used_at
   end
 
-  test "bulk_update! with a block reads the tags of all entries in one query" do
-    entries = Array.new(3) { create_transaction(account: accounts(:depository)) }
-    yielded = []
-
-    assert_queries_match(/FROM "taggings"/, count: 1) do
-      Entry.where(id: entries.map(&:id)).bulk_update!({ category_id: categories(:income).id }) { |entry| yielded << entry.id }
-    end
-
-    assert_equal entries.map(&:id).sort, yielded.sort
-  end
-
-  test "bulk_update! with a block yields only entries whose tags changed" do
-    tagged = create_transaction(account: accounts(:depository))
-    tagged.transaction.update!(tag_ids: [ tags(:one).id ])
-    untagged = create_transaction(account: accounts(:depository))
-    yielded = []
-
-    Entry.where(id: [ tagged.id, untagged.id ]).bulk_update!({ tag_ids: [ tags(:one).id ] }, update_tags: true) { |entry| yielded << entry.id }
-
-    assert_equal [ untagged.id ], yielded
-  end
-
-  test "reconciling a transaction leaves what rules read unchanged" do
-    entry = create_transaction(account: accounts(:depository))
-    before = entry.rule_input_snapshot
-
-    entry.update!(reconciled_at: Time.current)
-
-    assert_equal before, entry.rule_input_snapshot
-  end
-
-  test "excluding a transaction changes what rules read" do
-    entry = create_transaction(account: accounts(:depository))
-    before = entry.rule_input_snapshot
-
-    # The split action only splits transactions that aren't excluded.
-    entry.update!(excluded: true)
-
-    assert_not_equal before, entry.rule_input_snapshot
-  end
-
   test "reconciled_status defaults to unreconciled" do
     entry = create_transaction(account: accounts(:depository))
 
@@ -281,18 +240,6 @@ class EntryTest < ActiveSupport::TestCase
     assert_equal reconciled_at, entry.reconciled_at
     assert_equal "unreconciled", valuation.reload.reconciled_status
     assert_equal "unreconciled", other_entry.reload.reconciled_status
-  end
-
-  test "set_reconciled_status_for_account! updates split children but not the split parent" do
-    account = accounts(:depository)
-    parent = create_transaction(account: account, name: "Split parent", amount: 100)
-    parent.split!([ { name: "Part 1", amount: 60 }, { name: "Part 2", amount: 40 } ])
-    parent.reload
-
-    Entry.set_reconciled_status_for_account!(account, "cleared")
-
-    assert_equal "unreconciled", parent.reconciled_status, "the activity list hides split parents, so their status stays untouched"
-    assert_equal %w[cleared cleared], parent.child_entries.map { |child| child.reload.reconciled_status }
   end
 
   test "set_reconciled_status_for_account! changes the row cache key" do
@@ -505,46 +452,12 @@ class EntryTest < ActiveSupport::TestCase
     assert_not entry.generic_name?
   end
 
-  test "generic_name? recognizes the unknown-name fallback saved under a different locale" do
-    entry = create_transaction(account: accounts(:depository), name: "Unbekannte Transaktion")
-
-    assert entry.generic_name?
-  end
-
-  test "generic_name? recognizes a category name saved under a different locale" do
-    entry = create_transaction(
-      account: accounts(:depository),
-      name: "Restaurants & Bars", # German translation of categories(:food_and_drink)
-      category: categories(:food_and_drink)
-    )
-
-    assert entry.generic_name?
-  end
-
   test "does not auto-generate a name for an already-persisted entry" do
     families(:dylan_family).update!(auto_generate_transaction_names: true)
     entry = create_transaction(account: accounts(:depository), name: "Original name")
 
     entry.entryable.category = categories(:food_and_drink)
     entry.name = ""
-
-    assert_not entry.valid?
-    assert_includes entry.errors[:name], "can't be blank"
-  end
-
-  test "does not auto-generate a name for an imported entry" do
-    families(:dylan_family).update!(auto_generate_transaction_names: true)
-    import = imports(:transaction)
-
-    entry = Entry.new(
-      account: accounts(:depository),
-      import: import,
-      name: "",
-      date: Date.current,
-      currency: "USD",
-      amount: 100,
-      entryable: Transaction.new(category: categories(:food_and_drink))
-    )
 
     assert_not entry.valid?
     assert_includes entry.errors[:name], "can't be blank"

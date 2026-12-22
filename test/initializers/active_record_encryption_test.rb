@@ -170,7 +170,7 @@ class ActiveRecordEncryptionInitializerTest < ActiveSupport::TestCase
     skip "Encryption not configured" unless User.encryption_ready?
 
     # Unlike find_by(email:), the uniqueness validator's query is extended to
-    # plaintext rows, so an SSO signup or email change cannot duplicate a
+    # plaintext rows, so a signup or email change cannot duplicate a
     # not-yet-backfilled user.
 
     user = users(:family_admin)
@@ -178,7 +178,7 @@ class ActiveRecordEncryptionInitializerTest < ActiveSupport::TestCase
       ActiveRecord::Base.sanitize_sql([ "UPDATE users SET email = ? WHERE id = ?", "legacy-plaintext@example.com", user.id ])
     )
 
-    duplicate = User.new(email: "Legacy-Plaintext@example.com", family: Family.new, skip_password_validation: true)
+    duplicate = User.new(email: "Legacy-Plaintext@example.com", family: Family.new, password: "Password123!")
     assert_not duplicate.valid?
     assert duplicate.errors.of_kind?(:email, :taken)
 
@@ -204,14 +204,14 @@ class ActiveRecordEncryptionInitializerTest < ActiveSupport::TestCase
   end
 
   test "reads a legacy plaintext jsonb value as its original Hash, not a String" do
-    skip "Encryption not configured" unless SnaptradeAccount.encryption_ready?
+    skip "Encryption not configured" unless EnableBankingAccount.encryption_ready?
 
     account = create_enable_banking_account(item: enable_banking_items(:one))
     payload = { "account_category" => "DEPOSIT" }
     # jsonb columns need an explicit ::jsonb cast; a bare bind param would be
     # sent as text and rejected by the column type.
     ActiveRecord::Base.connection.execute(
-      ActiveRecord::Base.sanitize_sql([ "UPDATE snaptrade_accounts SET raw_payload = ?::jsonb WHERE id = ?", payload.to_json, account.id ])
+      ActiveRecord::Base.sanitize_sql([ "UPDATE enable_banking_accounts SET raw_payload = ?::jsonb WHERE id = ?", payload.to_json, account.id ])
     )
 
     reloaded = account.reload.raw_payload

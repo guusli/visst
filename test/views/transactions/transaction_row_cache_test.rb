@@ -52,17 +52,6 @@ class Transactions::TransactionRowCacheTest < ActionView::TestCase
     assert_includes render_row, "Renamed account"
   end
 
-  test "the key depends on the viewer, locale, view context and grouping" do
-    base = row_key
-
-    assert_not_equal base, row_key(view_ctx: "account")
-    assert_not_equal base, row_key(in_split_group: true)
-    assert_not_equal base, I18n.with_locale(:de) { row_key }
-
-    Current.session = Session.create!(user: users(:family_member))
-    assert_not_equal base, row_key
-  end
-
   test "the key changes when manual reconciliation is toggled" do
     base = row_key
 
@@ -115,17 +104,6 @@ class Transactions::TransactionRowCacheTest < ActionView::TestCase
     assert_includes render_row, "Renamed behind the cache"
   end
 
-  # A crypto account's subtype decides whether its rows show the activity
-  # label or the category menu, and changing it leaves the account's
-  # displayed attributes as they were.
-  test "the key changes when the account starts supporting trades" do
-    base = row_key
-
-    Account.any_instance.stubs(:supports_trades?).returns(true)
-
-    assert_not_equal base, row_key
-  end
-
   test "the key carries a digest of the row's templates and components" do
     TransactionsHelper::TRANSACTION_ROW_SOURCES.each do |pattern|
       assert Dir[Rails.root.join(pattern).to_s].any?, "#{pattern} matches no file"
@@ -159,8 +137,8 @@ class Transactions::TransactionRowCacheTest < ActionView::TestCase
   end
 
   private
-    def row_key(entry: @entry, view_ctx: "global", in_split_group: false)
-      transaction_row_cache_key(entry.reload, view_ctx: view_ctx, in_split_group: in_split_group)
+    def row_key(entry: @entry, view_ctx: "global")
+      transaction_row_cache_key(entry.reload, view_ctx: view_ctx)
     end
 
     def render_row

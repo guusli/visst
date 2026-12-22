@@ -1,8 +1,0 @@
----
-es:
-  activerecord:
-    errors:
-      models:
-        loan:
-          invalid_rate_change: Las filas de cambio de tipo necesitan una fecha de efecto y un tipo.
-          rate_change_before_origination: Un cambio de tipo no puede tener efecto antes de la formalización del préstamo.

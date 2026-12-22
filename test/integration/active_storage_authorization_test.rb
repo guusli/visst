@@ -12,16 +12,6 @@ class ActiveStorageAuthorizationTest < ActionDispatch::IntegrationTest
       content_type: "application/pdf"
     )
     @attachment_a = @transaction_a.attachments.first
-
-    @statement_a = AccountStatement.create_from_upload!(
-      family: @user_a.family,
-      account: @transaction_a.entry.account,
-      file: uploaded_file(
-        filename: "statement.pdf",
-        content_type: "application/pdf",
-        content: "%PDF-1.4 Family A Secret Statement"
-      )
-    )
   end
 
   test "user can access attachments within their own family" do
@@ -42,7 +32,7 @@ class ActiveStorageAuthorizationTest < ActionDispatch::IntegrationTest
   test "disk service urls require authentication" do
     sign_in @user_a
 
-    get rails_blob_path(@statement_a.original_file)
+    get rails_blob_path(@attachment_a)
     assert_response :redirect
     disk_url = response.location
     sign_out @user_a
@@ -71,27 +61,13 @@ class ActiveStorageAuthorizationTest < ActionDispatch::IntegrationTest
   test "a disk service url for a protected file still has the browser ask every time" do
     sign_in @user_a
 
-    get rails_blob_path(@statement_a.original_file)
+    get rails_blob_path(@attachment_a)
     get response.location
 
     assert_response :success
     cache_control = response.headers["Cache-Control"]
     assert_not_includes cache_control, "immutable"
     assert_includes cache_control, "must-revalidate"
-  end
-
-  test "disk service urls enforce statement blob authorization" do
-    sign_in @user_a
-
-    get rails_blob_path(@statement_a.original_file)
-    assert_response :redirect
-    disk_url = response.location
-    sign_out @user_a
-    sign_in @user_b
-
-    get disk_url
-
-    assert_response :not_found
   end
 
   test "user cannot access attachments from a different family" do
@@ -121,92 +97,36 @@ class ActiveStorageAuthorizationTest < ActionDispatch::IntegrationTest
     assert_response :not_found
   end
 
-  test "user cannot access statement blob from a different family" do
-    sign_in @user_b
+  test "another user of the family cannot access attachments on an account not shared with them" do
+    entry = accounts(:savings).entries.create!(
+      name: "Private purchase", date: Date.current, amount: 10, currency: "USD", entryable: Transaction.new
+    )
+    entry.transaction.attachments.attach(io: StringIO.new("Private receipt"), filename: "private.pdf", content_type: "application/pdf")
 
-    get rails_blob_path(@statement_a.original_file)
+    sign_in users(:family_member)
+    get rails_blob_path(entry.transaction.attachments.first)
 
     assert_response :not_found
   end
 
-  test "unauthenticated user is redirected before statement blob access" do
-    get rails_blob_path(@statement_a.original_file)
+  test "a file attached to a transaction stays protected when it is also a public logo" do
+    @transaction_a.entry.account.logo.attach(@attachment_a.blob)
+
+    sign_in @user_b
+    get rails_blob_path(@attachment_a)
+
+    assert_response :not_found
+  end
+
+  test "unauthenticated user is redirected before attachment access" do
+    get rails_blob_path(@attachment_a)
 
     assert_redirected_to new_session_url
   end
 
-  test "user cannot access linked statement blob for an inaccessible account" do
-    private_account = accounts(:other_asset)
-    statement = AccountStatement.create_from_upload!(
-      family: @user_a.family,
-      account: private_account,
-      file: uploaded_file(
-        filename: "private_statement.pdf",
-        content_type: "application/pdf",
-        content: "%PDF-1.4 Private Family Statement"
-      )
-    )
-
-    sign_in users(:family_member)
-
-    get rails_blob_path(statement.original_file)
-
-    assert_response :not_found
-  end
-
-  test "user can access linked statement blob for a shared account" do
-    statement = AccountStatement.create_from_upload!(
-      family: @user_a.family,
-      account: accounts(:credit_card),
-      file: uploaded_file(
-        filename: "shared_statement.pdf",
-        content_type: "application/pdf",
-        content: "%PDF-1.4 Shared Family Statement"
-      )
-    )
-
-    sign_in users(:family_member)
-
-    get rails_blob_path(statement.original_file)
-
-    assert_response :redirect
-    follow_redirect!
-    assert_response :success
-    assert_match(/rails\/active_storage\/disk/, request.path)
-  end
-
-  test "guest cannot access unmatched statement blob" do
-    statement = AccountStatement.create_from_upload!(
-      family: @user_a.family,
-      account: nil,
-      file: uploaded_file(
-        filename: "unmatched_statement.pdf",
-        content_type: "application/pdf",
-        content: "%PDF-1.4 Unmatched Family Statement"
-      )
-    )
-
-    sign_in family_guest
-
-    get rails_blob_path(statement.original_file)
-
-    assert_response :not_found
-  end
-
-  test "orphaned statement attachment fails closed" do
-    attachment = @statement_a.original_file.attachment
-    attachment.update_columns(record_id: SecureRandom.uuid)
-
-    sign_in @user_a
-
-    get rails_blob_path(attachment)
-
-    assert_response :not_found
-  end
-
   test "unattached blobs fail closed" do
     blob = ActiveStorage::Blob.create_and_upload!(
-      io: StringIO.new("unattached statement"),
+      io: StringIO.new("unattached file"),
       filename: "unattached.csv",
       content_type: "text/csv"
     )
@@ -214,37 +134,6 @@ class ActiveStorageAuthorizationTest < ActionDispatch::IntegrationTest
     sign_in @user_a
 
     get rails_blob_path(blob)
-
-    assert_response :not_found
-  end
-
-  test "blob authorization checks protected attachments even when blob is also attached elsewhere" do
-    document = FamilyDocument.create!(family: @user_a.family, filename: "shared.pdf", status: "ready")
-    document.file.attach(@statement_a.original_file.blob)
-
-    sign_in @user_b
-
-    get rails_blob_path(document.file)
-
-    assert_response :not_found
-  end
-
-  test "blob authorization denies when any protected attachment is unauthorized" do
-    statement_b = AccountStatement.new(
-      family: @user_b.family,
-      filename: "shared_statement.pdf",
-      content_type: @statement_a.content_type,
-      byte_size: @statement_a.byte_size,
-      checksum: @statement_a.checksum,
-      content_sha256: @statement_a.content_sha256,
-      currency: @user_b.family.currency
-    )
-    statement_b.original_file.attach(@statement_a.original_file.blob)
-    statement_b.save!
-
-    sign_in @user_a
-
-    get rails_blob_path(@statement_a.original_file)
 
     assert_response :not_found
   end
@@ -265,7 +154,7 @@ class ActiveStorageAuthorizationTest < ActionDispatch::IntegrationTest
       }
     )
 
-    with_protected_record_types("Transaction", "AccountStatement", "ProtectedAttachmentProbe") do
+    with_protected_record_types("Transaction", "ProtectedAttachmentProbe") do
       sign_in @user_a
 
       get rails_blob_path(blob)
@@ -313,164 +202,6 @@ class ActiveStorageAuthorizationTest < ActionDispatch::IntegrationTest
     assert_response :not_found
   end
 
-  test "family admin can access their own family export" do
-    export = attach_family_export(@user_a.family)
-
-    sign_in @user_a
-
-    get rails_blob_path(export.export_file)
-
-    assert_response :redirect
-    follow_redirect!
-    assert_response :success
-  end
-
-  test "user cannot access family export from a different family" do
-    export = attach_family_export(@user_a.family)
-
-    sign_in @user_b
-
-    get rails_blob_path(export.export_file)
-
-    assert_response :not_found
-  end
-
-  test "non-admin family member cannot access family export" do
-    export = attach_family_export(@user_a.family)
-
-    sign_in users(:family_member)
-
-    get rails_blob_path(export.export_file)
-
-    assert_response :not_found
-  end
-
-  test "user can access pdf import file within their own family" do
-    import = imports(:pdf)
-    import.pdf_file.attach(io: StringIO.new("%PDF-1.4 Family A Import"), filename: "import.pdf", content_type: "application/pdf")
-
-    sign_in @user_a
-
-    get rails_blob_path(import.pdf_file)
-
-    assert_response :redirect
-    follow_redirect!
-    assert_response :success
-  end
-
-  test "user cannot access pdf import file from a different family" do
-    import = imports(:pdf)
-    import.pdf_file.attach(io: StringIO.new("%PDF-1.4 Family A Import"), filename: "import.pdf", content_type: "application/pdf")
-
-    sign_in @user_b
-
-    get rails_blob_path(import.pdf_file)
-
-    assert_response :not_found
-  end
-
-  test "user cannot access pdf import file linked to a statement they cannot view" do
-    statement = AccountStatement.create_from_upload!(
-      family: @user_a.family,
-      account: accounts(:other_asset),
-      file: uploaded_file(
-        filename: "private_import_statement.pdf",
-        content_type: "application/pdf",
-        content: "%PDF-1.4 Private Import Statement"
-      )
-    )
-    import = imports(:pdf)
-    import.update!(account_statement: statement)
-    import.pdf_file.attach(io: StringIO.new("%PDF-1.4 Private Import"), filename: "import.pdf", content_type: "application/pdf")
-
-    sign_in users(:family_member)
-
-    get rails_blob_path(import.pdf_file)
-
-    assert_response :not_found
-  end
-
-  test "user can access pdf import file linked to a statement they can view" do
-    statement = AccountStatement.create_from_upload!(
-      family: @user_a.family,
-      account: accounts(:depository),
-      file: uploaded_file(
-        filename: "viewable_import_statement.pdf",
-        content_type: "application/pdf",
-        content: "%PDF-1.4 Viewable Import Statement"
-      )
-    )
-    import = imports(:pdf)
-    import.update!(account_statement: statement)
-    import.pdf_file.attach(io: StringIO.new("%PDF-1.4 Viewable Import"), filename: "import.pdf", content_type: "application/pdf")
-
-    sign_in @user_a
-
-    get rails_blob_path(import.pdf_file)
-
-    assert_response :redirect
-    follow_redirect!
-    assert_response :success
-  end
-
-  test "member can access pdf import file linked to a statement on an account shared with them" do
-    statement = AccountStatement.create_from_upload!(
-      family: @user_a.family,
-      account: accounts(:credit_card),
-      file: uploaded_file(
-        filename: "shared_import_statement.pdf",
-        content_type: "application/pdf",
-        content: "%PDF-1.4 Shared Import Statement"
-      )
-    )
-    import = imports(:pdf)
-    import.update!(account_statement: statement)
-    import.pdf_file.attach(io: StringIO.new("%PDF-1.4 Shared Import"), filename: "import.pdf", content_type: "application/pdf")
-
-    sign_in users(:family_member)
-
-    get rails_blob_path(import.pdf_file)
-
-    assert_response :redirect
-    follow_redirect!
-    assert_response :success
-  end
-
-  test "user cannot access sure import file from a different family" do
-    import = SureImport.create!(family: @user_a.family)
-    import.ndjson_file.attach(io: StringIO.new("{}\n"), filename: "import.ndjson", content_type: "application/x-ndjson")
-
-    sign_in @user_b
-
-    get rails_blob_path(import.ndjson_file)
-
-    assert_response :not_found
-  end
-
-  test "user can access family document within their own family" do
-    document = family_documents(:tax_return)
-    document.file.attach(io: StringIO.new("Family A Tax Return"), filename: "tax.pdf", content_type: "application/pdf")
-
-    sign_in @user_a
-
-    get rails_blob_path(document.file)
-
-    assert_response :redirect
-    follow_redirect!
-    assert_response :success
-  end
-
-  test "user cannot access family document from a different family" do
-    document = family_documents(:tax_return)
-    document.file.attach(io: StringIO.new("Family A Tax Return"), filename: "tax.pdf", content_type: "application/pdf")
-
-    sign_in @user_b
-
-    get rails_blob_path(document.file)
-
-    assert_response :not_found
-  end
-
   test "every attachment is either access-checked or intentionally public" do
     assert_empty unchecked_attachment_owners, "Add new attachment owners to PROTECTED_RECORD_TYPES or mark them public here"
   end
@@ -489,9 +220,8 @@ class ActiveStorageAuthorizationTest < ActionDispatch::IntegrationTest
     assert_empty owners.grep(/\A#/)
   end
 
-  # Logos and avatars are not sensitive. Archived exports have no owning family;
-  # ArchivedExportsController releases them by download token.
-  PUBLIC_ATTACHMENTS = %w[User#profile_image ArchivedExport#export_file Account#logo Merchant#logo].freeze
+  # Logos and avatars are not sensitive.
+  PUBLIC_ATTACHMENTS = %w[User#profile_image Account#logo Merchant#logo].freeze
 
   private
 
@@ -514,12 +244,6 @@ class ActiveStorageAuthorizationTest < ActionDispatch::IntegrationTest
           attachment unless attachment.in?(PUBLIC_ATTACHMENTS)
         end
       end.uniq
-    end
-
-    def attach_family_export(family)
-      export = family.family_exports.create!(status: :completed)
-      export.export_file.attach(io: StringIO.new("zip"), filename: "export.zip", content_type: "application/zip")
-      export
     end
 
     def sign_out(user)

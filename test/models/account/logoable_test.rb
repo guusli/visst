@@ -45,8 +45,6 @@ class Account::LogoableTest < ActiveSupport::TestCase
     account = Account.with_logo_data.find(@account.id)
 
     assert account.association(:logo_attachment).loaded?
-    assert account.association(:bank_account).loaded?
-    assert account.association(:simplefin_account).loaded?
     assert account.association(:account_providers).loaded?
     assert account.account_providers.all? { |ap| ap.association(:provider).loaded? }
 

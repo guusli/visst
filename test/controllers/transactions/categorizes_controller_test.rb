@@ -122,55 +122,6 @@ class Transactions::CategorizesControllerTest < ActionDispatch::IntegrationTest
 
   # Account sharing authorization
 
-  test "show only groups entries from accounts accessible to the user" do
-    accessible_account = accounts(:depository)       # shared with family_member (full_control)
-    inaccessible_account = accounts(:investment)     # not shared with family_member
-
-    create_transaction(account: accessible_account, name: "Starbucks")
-    create_transaction(account: inaccessible_account, name: "Starbucks")
-
-    sign_in users(:family_member)
-    get transactions_categorize_url(position: 0)
-
-    assert_response :success
-    # Only 1 entry should appear in the group — the inaccessible account's entry is hidden
-    assert_select "input[name='entry_ids[]']", count: 1
-  end
-
-  test "create does not categorize entries from inaccessible accounts" do
-    inaccessible_account = accounts(:investment)     # not shared with family_member
-    entry = create_transaction(account: inaccessible_account, name: "Starbucks")
-
-    sign_in users(:family_member)
-    post transactions_categorize_url,
-      params: {
-        position: 0,
-        grouping_key: "Starbucks",
-        entry_ids: [ entry.id ],
-        all_entry_ids: [ entry.id ],
-        category_id: @category.id
-      },
-      headers: { "Accept" => "text/vnd.turbo-stream.html" }
-
-    assert_nil entry.transaction.reload.category
-  end
-
-  test "assign_entry does not categorize an entry from an inaccessible account" do
-    inaccessible_account = accounts(:investment)     # not shared with family_member
-    entry = create_transaction(account: inaccessible_account, name: "Starbucks")
-
-    sign_in users(:family_member)
-    patch assign_entry_transactions_categorize_url, params: {
-      entry_id: entry.id,
-      category_id: @category.id,
-      position: 0,
-      all_entry_ids: [ entry.id ]
-    }
-
-    assert_response :not_found
-    assert_nil entry.transaction.reload.category
-  end
-
   test "create does not categorize entries from read-only shared accounts" do
     read_only_account = accounts(:credit_card) # shared read_only with family_member
     entry = create_transaction(account: read_only_account, name: "Starbucks")
@@ -187,25 +138,6 @@ class Transactions::CategorizesControllerTest < ActionDispatch::IntegrationTest
       headers: { "Accept" => "text/vnd.turbo-stream.html" }
 
     assert_nil entry.transaction.reload.category
-  end
-
-  test "create does not create a rule when no entry could be categorized" do
-    read_only_account = accounts(:credit_card) # shared read_only with family_member
-    entry = create_transaction(account: read_only_account, name: "Starbucks")
-
-    sign_in users(:family_member)
-    assert_no_difference "Rule.count" do
-      post transactions_categorize_url,
-        params: {
-          position: 0,
-          grouping_key: "Starbucks",
-          entry_ids: [ entry.id ],
-          all_entry_ids: [ entry.id ],
-          category_id: @category.id,
-          create_rule: "1"
-        },
-        headers: { "Accept" => "text/vnd.turbo-stream.html" }
-    end
   end
 
   test "create categorizes entries from read_write shared accounts" do
@@ -243,106 +175,7 @@ class Transactions::CategorizesControllerTest < ActionDispatch::IntegrationTest
     assert_nil entry.transaction.reload.category
   end
 
-  test "show and preview_rule skip entries from read-only shared accounts" do
-    read_only_account = accounts(:credit_card) # shared read_only with family_member
-    entry = create_transaction(account: read_only_account, name: "ReadOnlyShop")
-
-    sign_in users(:family_member)
-
-    get transactions_categorize_url
-    assert_not_includes response.body, entry.id
-
-    get preview_rule_transactions_categorize_url(filter: "ReadOnlyShop"),
-      headers: { "Accept" => "text/vnd.turbo-stream.html" }
-    assert_response :success
-    assert_not_includes response.body, entry.id
-  end
-
   # GET /transactions/categorize/preview_rule
-
-  test "preview_rule returns matching entries for a filter" do
-    create_transaction(account: @account, name: "Amazon Prime")
-    create_transaction(account: @account, name: "Amazon Music")
-    create_transaction(account: @account, name: "Starbucks")
-
-    get preview_rule_transactions_categorize_url(filter: "Amazon"),
-      headers: { "Accept" => "text/vnd.turbo-stream.html" }
-
-    assert_response :success
-    assert_includes response.body, "Amazon Prime"
-    assert_includes response.body, "Amazon Music"
-    assert_not_includes response.body, "Starbucks"
-  end
-
-  test "preview_rule returns empty list for blank filter" do
-    create_transaction(account: @account, name: "Amazon")
-
-    get preview_rule_transactions_categorize_url(filter: ""),
-      headers: { "Accept" => "text/vnd.turbo-stream.html" }
-
-    assert_response :success
-    assert_not_includes response.body, "Amazon"
-  end
-
-  test "preview_rule requires authentication" do
-    sign_out
-    get preview_rule_transactions_categorize_url(filter: "Amazon")
-    assert_redirected_to new_session_url
-  end
-
-  test "create runs rules set to apply immediately on the categorized transactions" do
-    create_immediate_rule
-    entry1 = create_transaction(account: @account, name: "Starbucks")
-    entry2 = create_transaction(account: @account, name: "Starbucks")
-
-    post transactions_categorize_url,
-      params: {
-        position: 0,
-        grouping_key: "Starbucks",
-        entry_ids: [ entry1.id, entry2.id ],
-        all_entry_ids: [ entry1.id, entry2.id ],
-        category_id: @category.id
-      },
-      headers: { "Accept" => "text/vnd.turbo-stream.html" }
-
-    assert_response :success
-    assert_equal [ entry1.entryable_id, entry2.entryable_id ].sort, immediate_job_transaction_ids.sort
-  end
-
-  test "create runs immediate rules only on transactions whose category changed" do
-    create_immediate_rule
-    changed = create_transaction(account: @account, name: "Starbucks")
-    unchanged = create_transaction(account: @account, name: "Starbucks", category: @category)
-
-    post transactions_categorize_url,
-      params: {
-        position: 0,
-        grouping_key: "Starbucks",
-        entry_ids: [ changed.id, unchanged.id ],
-        all_entry_ids: [ changed.id, unchanged.id ],
-        category_id: @category.id
-      },
-      headers: { "Accept" => "text/vnd.turbo-stream.html" }
-
-    assert_response :success
-    assert_equal [ changed.entryable_id ], immediate_job_transaction_ids
-  end
-
-  test "assign_entry runs rules set to apply immediately on the categorized transaction" do
-    create_immediate_rule
-    entry = create_transaction(account: @account, name: "Starbucks")
-    other = create_transaction(account: @account, name: "Starbucks")
-
-    patch assign_entry_transactions_categorize_url, params: {
-      entry_id: entry.id,
-      category_id: @category.id,
-      position: 0,
-      all_entry_ids: [ entry.id, other.id ]
-    }
-
-    assert_response :success
-    assert_equal [ entry.entryable_id ], immediate_job_transaction_ids
-  end
 
   private
     def create_immediate_rule
@@ -358,7 +191,6 @@ class Transactions::CategorizesControllerTest < ActionDispatch::IntegrationTest
       assert_equal 1, jobs.size
       jobs.first[:args].last["transaction_ids"]
     end
-
 
     def sign_out
       # Deleting sessions through the controller de-authenticates the request the
@@ -412,30 +244,6 @@ class Transactions::CategorizesControllerTest < ActionDispatch::IntegrationTest
       assert_includes response.body, "categorize_entry_#{entry2.id}"
       # No redirect stream — still in the group
       assert_not_includes response.body, "action=\"redirect\""
-    end
-
-    test "create with create_rule param creates rule with name and type conditions" do
-      entry = create_transaction(account: @account, name: "Netflix", amount: 15)
-
-      assert_difference "@family.rules.count", 1 do
-        post transactions_categorize_url,
-          params: {
-            position: 0,
-            grouping_key: "Netflix",
-            transaction_type: "expense",
-            entry_ids: [ entry.id ],
-            all_entry_ids: [ entry.id ],
-            category_id: @category.id,
-            create_rule: "1"
-          },
-          headers: { "Accept" => "text/vnd.turbo-stream.html" }
-      end
-
-      rule = @family.rules.find_by(name: "Netflix")
-      assert_not_nil rule
-      assert rule.active
-      assert rule.conditions.any? { |c| c.condition_type == "transaction_name" && c.value == "Netflix" }
-      assert rule.conditions.any? { |c| c.condition_type == "transaction_type" && c.value == "expense" }
     end
 
     test "create falls back to html redirect without turbo stream header" do

@@ -6,14 +6,12 @@ class PasskeySessionsControllerTest < ActionDispatch::IntegrationTest
     @user = users(:family_admin)
     @user.webauthn_credentials.destroy_all
     sign_in @user
-    @user.setup_mfa!
-    @user.enable_mfa!
     @client = register_webauthn_credential
     @stored_credential = @user.webauthn_credentials.reload.first
     sign_out
   end
 
-  test "signs in with a discoverable passkey, skipping password and TOTP" do
+  test "signs in with a discoverable passkey, skipping the password" do
     assertion = passkey_assertion
 
     post passkey_session_path, params: { credential: assertion }, as: :json
@@ -151,27 +149,6 @@ class PasskeySessionsControllerTest < ActionDispatch::IntegrationTest
     assert_not Session.exists?(user_id: @user.id)
   end
 
-  test "rejects users who are not allowed to use local login" do
-    AuthConfig.stubs(:local_login_allowed_for?).returns(false)
-    assertion = passkey_assertion
-
-    post passkey_session_path, params: { credential: assertion }, as: :json
-
-    assert_response :unprocessable_entity
-    assert_not Session.exists?(user_id: @user.id)
-  end
-
-  test "both endpoints are unavailable when passkey login is disabled" do
-    AuthConfig.stubs(:passkey_login_enabled?).returns(false)
-
-    post passkey_session_options_path, as: :json
-    assert_response :forbidden
-
-    post passkey_session_path, params: { credential: {} }, as: :json
-    assert_response :forbidden
-    assert_not Session.exists?(user_id: @user.id)
-  end
-
   test "requests a discoverable credential with user verification required" do
     post passkey_session_options_path, as: :json
 
@@ -215,15 +192,11 @@ class PasskeySessionsControllerTest < ActionDispatch::IntegrationTest
 
     def register_webauthn_credential(origin: "http://www.example.com", rp_id: "www.example.com")
       client = WebAuthn::FakeClient.new(origin)
-
-      # A backup code confirms the registration so the current TOTP step stays
-      # free for the sign-in steps these tests go on to exercise.
-      code = @user.enable_mfa!.first
-      post options_settings_webauthn_credentials_path, params: { webauthn_credential: { code: code } }, as: :json
+      post options_settings_webauthn_credentials_path, params: { webauthn_credential: { password: user_password_test } }, as: :json
       options = JSON.parse(response.body)
-      credential = client.create(challenge: options.fetch("challenge"), rp_id: rp_id)
+      credential = client.create(challenge: options.fetch("challenge"), rp_id: rp_id, user_verified: true)
       post settings_webauthn_credentials_path, params: {
-        webauthn_credential: { nickname: "MacBook Touch ID", code: code },
+        webauthn_credential: { nickname: "MacBook Touch ID", password: user_password_test },
         credential: credential
       }, as: :json
       assert_response :success

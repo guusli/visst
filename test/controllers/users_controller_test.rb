@@ -10,28 +10,6 @@ class UsersControllerTest < ActionDispatch::IntegrationTest
     assert_redirected_to root_url
   end
 
-  test "can update user profile" do
-    patch user_url(@user), params: {
-      user: {
-        first_name: "John",
-        last_name: "Doe",
-        onboarded_at: Time.current,
-        profile_image: file_fixture_upload("profile_image.png", "image/png", :binary),
-        family_attributes: {
-          name: "New Family Name",
-          country: "US",
-          date_format: "%m/%d/%Y",
-          currency: "USD"
-        },
-        locale: "es"
-      }
-    }
-
-    assert_redirected_to settings_profile_url
-    assert_equal "Your profile has been updated.", flash[:notice]
-    assert_equal "es", @user.reload.locale
-  end
-
   test "admin can update enabled family currencies" do
     patch user_url(@user), params: {
       user: {
@@ -81,32 +59,6 @@ class UsersControllerTest < ActionDispatch::IntegrationTest
     assert_equal original_codes, @member.family.reload.enabled_currency_codes
   end
 
-  test "admin can stop counting investing as spending" do
-    patch user_url(@user), params: {
-      user: {
-        redirect_to: "preferences",
-        family_attributes: { id: @user.family.id, investment_contributions_as_spending: "0" }
-      }
-    }
-
-    assert_redirected_to settings_preferences_url
-    assert_not @user.family.reload.investment_contributions_as_spending?
-  end
-
-  test "non-admin cannot change whether investing counts as spending" do
-    sign_in @member = users(:family_member)
-
-    patch user_url(@member), params: {
-      user: {
-        redirect_to: "preferences",
-        family_attributes: { id: @member.family.id, investment_contributions_as_spending: "0" }
-      }
-    }
-
-    assert_redirected_to settings_profile_url
-    assert @member.family.reload.investment_contributions_as_spending?
-  end
-
   test "admin can enable manual reconciliation" do
     patch user_url(@user), params: {
       user: {
@@ -154,85 +106,6 @@ class UsersControllerTest < ActionDispatch::IntegrationTest
 
     assert_redirected_to settings_profile_url
     assert_not @member.family.reload.manual_reconciliation?
-  end
-
-  test "admin can reset family data" do
-    account = accounts(:investment)
-    category = categories(:income)
-    tag = tags(:one)
-    merchant = merchants(:netflix)
-    import = imports(:transaction)
-    budget = budgets(:one)
-    bank_item = enable_banking_items(:one)
-
-    provider = mock
-    provider.expects(:remove_item).with(bank_item.access_token).once
-    EnableBankingItem.any_instance.stubs(:plaid_provider).returns(provider)
-
-    perform_enqueued_jobs(only: FamilyResetJob) do
-      delete reset_user_url(@user)
-    end
-
-    assert_redirected_to settings_profile_url
-    assert_equal I18n.t("users.reset.success"), flash[:notice]
-
-    assert_not Account.exists?(account.id)
-    assert_not Category.exists?(category.id)
-    assert_not Tag.exists?(tag.id)
-    assert_not Merchant.exists?(merchant.id)
-    assert_not Import.exists?(import.id)
-    assert_not Budget.exists?(budget.id)
-    assert_not EnableBankingItem.exists?(bank_item.id)
-  end
-
-  test "admin can reset family data and load sample data" do
-    account = accounts(:investment)
-    category = categories(:income)
-    tag = tags(:one)
-    merchant = merchants(:netflix)
-    import = imports(:transaction)
-    budget = budgets(:one)
-    bank_item = enable_banking_items(:one)
-
-    provider = mock
-    provider.expects(:remove_item).with(bank_item.access_token).once
-    EnableBankingItem.any_instance.stubs(:plaid_provider).returns(provider)
-    Demo::Generator.any_instance.expects(:generate_new_user_data_for!).with(@user.family, email: @user.email)
-
-    perform_enqueued_jobs(only: FamilyResetJob) do
-      delete reset_with_sample_data_user_url(@user)
-    end
-
-    assert_redirected_to settings_profile_url
-    assert_equal I18n.t("users.reset_with_sample_data.success"), flash[:notice]
-
-    assert_not Account.exists?(account.id)
-    assert_not Category.exists?(category.id)
-    assert_not Tag.exists?(tag.id)
-    assert_not Merchant.exists?(merchant.id)
-    assert_not Import.exists?(import.id)
-    assert_not Budget.exists?(budget.id)
-    assert_not EnableBankingItem.exists?(bank_item.id)
-  end
-
-  test "non-admin cannot reset family data" do
-    sign_in @member = users(:family_member)
-
-    delete reset_user_url(@member)
-
-    assert_redirected_to settings_profile_url
-    assert_equal I18n.t("users.reset.unauthorized"), flash[:alert]
-    assert_no_enqueued_jobs only: FamilyResetJob
-  end
-
-  test "non-admin cannot reset family data with sample data" do
-    sign_in @member = users(:family_member)
-
-    delete reset_with_sample_data_user_url(@member)
-
-    assert_redirected_to settings_profile_url
-    assert_equal I18n.t("users.reset.unauthorized"), flash[:alert]
-    assert_no_enqueued_jobs only: FamilyResetJob
   end
 
   test "member can deactivate their account" do

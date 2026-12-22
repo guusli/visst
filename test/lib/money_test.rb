@@ -135,85 +135,9 @@ class MoneyTest < ActiveSupport::TestCase
     assert_not Money.new(-1000).positive?
   end
 
-  test "can format" do
-    assert_equal "$1,000.90", Money.new(1000.899).to_s
-    assert_equal "€1,000.12", Money.new(1000.12, :eur).to_s
-    assert_equal "€ 1.000,12", Money.new(1000.12, :eur).format(locale: :nl)
-  end
-
   test "rounds for display using currency precision" do
     assert_equal Money.new(1000.9, :usd), Money.new(1000.899, :usd).for_display
     assert_equal Money.new(1001, :jpy), Money.new(1000.6, :jpy).for_display
-  end
-
-  test "formats correctly for French locale" do
-    # French uses non-breaking spaces (NBSP = \u00A0) between thousands and before currency symbol
-    assert_equal "1\u00A0000,12\u00A0€", Money.new(1000.12, :eur).format(locale: :fr)
-    assert_equal "1\u00A0000,12\u00A0$", Money.new(1000.12, :usd).format(locale: :fr)
-  end
-
-  test "formats correctly for German locale" do
-    assert_equal "1.000,12 €", Money.new(1000.12, :eur).format(locale: :de)
-    assert_equal "1.000,12 $", Money.new(1000.12, :usd).format(locale: :de)
-  end
-
-  test "formats correctly for Spanish locale" do
-    assert_equal "1.000,12 €", Money.new(1000.12, :eur).format(locale: :es)
-    assert_equal "100.12 MX$", Money.new(100.12, :mxn).format(locale: :es)
-  end
-
-  test "formats correctly for Italian locale" do
-    assert_equal "1.000,12 €", Money.new(1000.12, :eur).format(locale: :it)
-  end
-
-  test "formats correctly for Portuguese (Brazil) locale" do
-    assert_equal "R$ 1.000,12", Money.new(1000.12, :brl).format(locale: :"pt-BR")
-  end
-
-  test "formats correctly for Polish locale" do
-    # Polish uses space as thousands delimiter, comma as decimal separator, symbol after number
-    assert_equal "1 000,12 zł", Money.new(1000.12, :pln).format(locale: :pl)
-    assert_equal "1 000,12 €", Money.new(1000.12, :eur).format(locale: :pl)
-  end
-
-  test "formats correctly for Turkish locale" do
-    # Turkish uses dot as thousands delimiter, comma as decimal separator, symbol after number
-    assert_equal "1.000,12 ₺", Money.new(1000.12, :try).format(locale: :tr)
-    assert_equal "1.000,12 €", Money.new(1000.12, :eur).format(locale: :tr)
-  end
-
-  test "formats correctly for Norwegian Bokmål locale" do
-    # Norwegian uses space as thousands delimiter, comma as decimal separator, symbol after number
-    assert_equal "1 000,12 kr", Money.new(1000.12, :nok).format(locale: :nb)
-    assert_equal "1 000,12 €", Money.new(1000.12, :eur).format(locale: :nb)
-  end
-
-  test "formats correctly for Catalan locale" do
-    # Catalan uses dot as thousands delimiter, comma as decimal separator, symbol after number
-    assert_equal "1.000,12 €", Money.new(1000.12, :eur).format(locale: :ca)
-  end
-
-  test "formats correctly for Romanian locale" do
-    # Romanian uses dot as thousands delimiter, comma as decimal separator, symbol after number
-    assert_equal "1.000,12 Lei", Money.new(1000.12, :ron).format(locale: :ro)
-    assert_equal "1.000,12 €", Money.new(1000.12, :eur).format(locale: :ro)
-  end
-
-  test "formats correctly for Dutch locale" do
-    # Dutch uses dot as thousands delimiter, comma as decimal separator, symbol before number
-    assert_equal "€ 1.000,12", Money.new(1000.12, :eur).format(locale: :nl)
-    assert_equal "$ 1.000,12", Money.new(1000.12, :usd).format(locale: :nl)
-  end
-
-  test "formats correctly for Chinese Simplified locale" do
-    # Chinese Simplified uses English-style formatting (comma as thousands delimiter, dot as decimal separator)
-    assert_equal "¥1,000.12", Money.new(1000.12, :cny).format(locale: :"zh-CN")
-  end
-
-  test "formats correctly for Chinese Traditional locale" do
-    # Chinese Traditional uses English-style formatting (comma as thousands delimiter, dot as decimal separator)
-    # TWD symbol is prefixed with "TW" to distinguish from other dollar currencies
-    assert_equal "TW$1,000.12", Money.new(1000.12, :twd).format(locale: :"zh-TW")
   end
 
   test "formats INR amounts with the Indian numbering system" do
@@ -230,80 +154,12 @@ class MoneyTest < ActiveSupport::TestCase
     assert_equal "₹12,34,56,789.50", Money.new(123_456_789.5, :inr).format
   end
 
-  test "formats with Indian grouping for Indian locales" do
-    assert_equal "₹12,34,567.89", Money.new(1234567.89, :inr).format(locale: :"en-IN")
-    assert_equal "₹12,34,567.89", Money.new(1234567.89, :inr).format(locale: :hi)
-    assert_equal "$1,00,000.00", Money.new(100_000, :usd).format(locale: :"en-IN")
-    assert_equal "$1,00,000.00", Money.new(100_000, :usd).format(locale: :hi)
-  end
-
-  test "uses Indian separators for non-INR currencies in Indian locales" do
-    assert_equal "€12,34,567.89", Money.new(1_234_567.89, :eur).format(locale: :"en-IN")
-    assert_equal "€12,34,567.89", Money.new(1_234_567.89, :eur).format(locale: :hi)
-  end
-
-  test "Indian grouping always uses Indian punctuation" do
-    assert_equal "12,34,567.89 ₹", Money.new(1_234_567.89, :inr).format(locale: :de)
-    assert_equal "12,34,567.89 ₹", Money.new(1_234_567.89, :inr).format(locale: :pl)
-    assert_equal "12,34,567.89 €", Money.new(1_234_567.89, :eur).format(locale: :de, indian_grouping: true)
-    assert_equal "12,34,567.89\u00A0€", Money.new(1_234_567.89, :eur).format(locale: :fr, indian_grouping: true)
-    assert_equal "€12,34,567.89", Money.new(1_234_567.89, :eur).format(locale: :ja, indian_grouping: true)
-  end
-
-  test "explicit locale applies that locale's zero stripping" do
-    assert_equal "1 000,5 $", I18n.with_locale(:en) { Money.new(1000.50, :usd).format(locale: :pl) }
-    assert_equal "1 000 $", I18n.with_locale(:en) { Money.new(1000.00, :usd).format(locale: :hu) }
-  end
-
-  test "explicit locale keeps decimal precision for money" do
-    assert_equal "1 000,12 $", I18n.with_locale(:en) { Money.new(1000.12, :usd).format(locale: :hu) }
-  end
-
-  test "explicit locale keeps the caller's significant-digit option" do
-    assert_equal "1.200 $", I18n.with_locale(:en) { Money.new(1234.56, :usd).format(locale: :de, precision: 2, significant: true) }
-  end
-
-  test "allows opting out of Indian grouping" do
-    assert_equal "₹100,000.00", Money.new(100_000, :inr).format(indian_grouping: false)
-    assert_equal "₹1,234,567.89", Money.new(1_234_567.89, :inr).format(indian_grouping: false)
-    assert_equal "$100,000.00", Money.new(100_000, :usd).format(locale: :"en-IN", indian_grouping: false)
-  end
-
-  test "Indian locale separators survive the grouping opt-out" do
-    assert_equal "€1,234,567.89", Money.new(1_234_567.89, :eur).format(locale: :"en-IN", indian_grouping: false)
-    assert_equal "€1,234,567.89", Money.new(1_234_567.89, :eur).format(locale: :hi, indian_grouping: false)
-  end
-
   test "allows opting into Indian grouping for other currencies" do
     assert_equal "$1,00,000.00", Money.new(100_000, :usd).format(indian_grouping: true)
   end
 
   test "explicit unit overrides keep Indian grouping" do
     assert_equal "&#x20b9;1,00,000.00", Money.new(100_000, :inr).format(unit: "&#x20b9;")
-  end
-
-  test "formats correctly for Hungarian locale" do
-    # Hungarian uses space as thousands delimiter, comma as decimal separator, symbol after number
-    # HUF has 0 decimal places (no fillér)
-    assert_equal "1 000 Ft", Money.new(1000, :huf).format(locale: :hu)
-    # Non-HUF currencies keep their own precision
-    assert_equal "1 000,12 $", Money.new(1000.12, :usd).format(locale: :hu)
-    assert_equal "1 000,12 €", Money.new(1000.12, :eur).format(locale: :hu)
-  end
-
-  test "all supported locales can format money without errors" do
-    # Ensure all supported locales from LanguagesHelper::SUPPORTED_LOCALES work
-    supported_locales = LanguagesHelper::SUPPORTED_LOCALES
-
-    supported_locales.each do |locale|
-      locale_sym = locale.to_sym
-      # Format with USD and EUR to ensure locale handling works for different currencies
-      result_usd = Money.new(1000.12, :usd).format(locale: locale_sym)
-      result_eur = Money.new(1000.12, :eur).format(locale: locale_sym)
-
-      assert result_usd.present?, "Locale #{locale} should format USD without errors"
-      assert result_eur.present?, "Locale #{locale} should format EUR without errors"
-    end
   end
 
   test "converts currency when rate available" do

@@ -179,23 +179,15 @@
                   </div>
                 <% end %>
 
-                <% if segment[:clickable] %>
-                  <%= link_to transactions_path(q: { categories: [ segment[:filter_value] ], status: drilldown_statuses, start_date: period.date_range.first, end_date: period.date_range.last, account_ids: drilldown_account_ids }.compact),
-                      class: "flex items-center justify-between mx-3 p-3 rounded-lg cursor-pointer group gap-3",
-                      data: {
-                        turbo_frame: "_top",
-                        turbo_prefetch: false,
-                        category_id: segment[:id],
-                        action: "mouseenter->donut-chart#highlightSegment mouseleave->donut-chart#unhighlightSegment"
-                      } do %>
-                    <%= segment_content %>
-                  <% end %>
-                <% else %>
-                  <div class="flex items-center justify-between mx-3 p-3 rounded-lg group gap-3"
-                      data-category-id="<%= segment[:id] %>"
-                      data-action="mouseenter->donut-chart#highlightSegment mouseleave->donut-chart#unhighlightSegment">
-                    <%= segment_content %>
-                  </div>
+                <%= link_to transactions_path(q: { categories: [ segment[:filter_value] ], status: drilldown_statuses, start_date: period.date_range.first, end_date: period.date_range.last, account_ids: drilldown_account_ids }.compact),
+                    class: "flex items-center justify-between mx-3 p-3 rounded-lg cursor-pointer group gap-3",
+                    data: {
+                      turbo_frame: "_top",
+                      turbo_prefetch: false,
+                      category_id: segment[:id],
+                      action: "mouseenter->donut-chart#highlightSegment mouseleave->donut-chart#unhighlightSegment"
+                    } do %>
+                  <%= segment_content %>
                 <% end %>
                 <% if idx < group[:segments].size - 1 %>
                   <%= render "shared/ruler", classes: "mx-3 @2xl:mx-4" %>

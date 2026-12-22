@@ -10,7 +10,6 @@ module SettingsHelper
     # Transactions section
     { name: -> { t("settings.settings_nav.categories_label") }, path: :categories_path },
     { name: -> { t("settings.settings_nav.tags_label") }, path: :tags_path },
-    { name: -> { t("settings.settings_nav.rules_label") }, path: :rules_path },
     { name: -> { t("settings.settings_nav.merchants_label") }, path: :family_merchants_path },
     # Advanced section
     { name: -> { t("settings.settings_nav.self_hosting_label") }, path: :settings_hosting_path, condition: :self_hosted_and_admin? }

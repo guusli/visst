@@ -3,13 +3,12 @@
 # Balance::SyncCache converts each foreign-currency entry into its account's
 # currency when the balances are materialized, at the rate stored then: the
 # latest usable one up to NEAREST_RATE_LOOKBACK_DAYS before the date. With
-# none, the entry is dropped. Holding::PortfolioCache converts a security's
-# price the same way and falls back to 1:1. Nothing rebuilt those balances
+# none, the entry is dropped. Nothing rebuilt those balances
 # when the rate arrived or was corrected later, so a balance stayed wrong until
 # something else happened to sync the account.
 #
-# Given the rates a write newly stored, this syncs every account with an entry,
-# a holding or a trade priced in that currency that had no usable rate before
+# Given the rates a write newly stored, this syncs every account with an entry
+# in that currency that had no usable rate before
 # them: every usable rate in its lookback is one of the new ones, or was stored
 # after them by another write, whose own refresh counts these as already
 # there. A rate following yesterday's, which the conversion already had,
@@ -97,10 +96,7 @@ class ExchangeRate::BalanceRefresh
 
     # What a balance converted from `from` into an account kept in `to`: an
     # entry already applied (a day of headroom past today, since a sync reads
-    # today in the family's zone), a holding whose security is priced in
-    # `from`, or a trade priced in `from` with shares in it, which
-    # Holding::PortfolioCache prices the security from even at amount 0 (a
-    # transfer or split) -- at a date whose lookback holds a new rate and no
+    # today in the family's zone), at a date whose lookback holds a new rate and no
     # other usable one stored before it, so the conversion found none before.
     # A rate another write stored later is not one the balance had. A
     # valuation counts even at amount 0: it sets the balance, and a sync drops
@@ -111,17 +107,6 @@ class ExchangeRate::BalanceRefresh
         FROM (
           SELECT entries.account_id, entries.date FROM entries
           WHERE entries.currency = :from AND (entries.amount <> 0 OR entries.entryable_type = 'Valuation')
-            AND entries.date BETWEEN :first_date AND LEAST(:last_date, CAST(:today AS date))
-          UNION ALL
-          SELECT holdings.account_id, holdings.date FROM holdings
-          WHERE holdings.amount <> 0
-            AND holdings.date BETWEEN :first_date AND :last_date
-            AND (holdings.currency = :from OR EXISTS (
-              SELECT 1 FROM security_prices sp WHERE sp.security_id = holdings.security_id AND sp.currency = :from))
-          UNION ALL
-          SELECT entries.account_id, entries.date FROM entries
-          JOIN trades ON entries.entryable_type = 'Trade' AND trades.id = entries.entryable_id
-          WHERE trades.currency = :from AND trades.qty <> 0
             AND entries.date BETWEEN :first_date AND LEAST(:last_date, CAST(:today AS date))
         ) converted
         JOIN accounts ON accounts.id = converted.account_id AND accounts.currency = :to

@@ -29,14 +29,13 @@ class SyncScheduleTest < ActiveSupport::TestCase
 
     assert_not account.valid?
     assert_not family.valid?
-    assert SyncSchedule.new(syncable: wise_items(:one), interval_minutes: 30).valid?
+    assert SyncSchedule.new(syncable: @item, interval_minutes: 30).valid?
   end
 
   test "schedulable associations are the family's syncable item associations" do
     associations = SyncSchedule.schedulable_associations
 
-    assert_equal :plaid_items, associations["EnableBankingItem"]
-    assert_equal :truelayer_items, associations["TruelayerItem"]
+    assert_equal :enable_banking_items, associations["EnableBankingItem"]
     assert_not associations.key?("Account")
   end
 
@@ -124,19 +123,13 @@ class SyncScheduleTest < ActiveSupport::TestCase
     assert_equal 1, SyncSchedule.where(syncable: @item).count
   end
 
-  test "admins may edit any connection's schedule, members only one they own on an ownable provider" do
+  test "admins may edit a connection's schedule, members may not" do
     admin = users(:family_admin)
     member = users(:family_member)
-    redbark = redbark_items(:one)
 
     assert SyncSchedule.editable_by?(@item, admin)
-    assert SyncSchedule.editable_by?(redbark, admin)
     assert_not SyncSchedule.editable_by?(@item, member)
-    assert_not SyncSchedule.editable_by?(redbark, member)
     assert_not SyncSchedule.editable_by?(@item, nil)
-
-    @item.update!(owner: member)
-    assert SyncSchedule.editable_by?(@item, member)
   end
 
   test "a connection being deleted takes no schedule" do
@@ -148,7 +141,7 @@ class SyncScheduleTest < ActiveSupport::TestCase
   test "due lists schedules whose time has come" do
     due = @item.create_sync_schedule!(interval_minutes: 15)
     due.update_column(:next_run_at, 1.minute.ago)
-    later = wise_items(:one).create_sync_schedule!(interval_minutes: 15)
+    later = create_enable_banking_item(family: @item.family).create_sync_schedule!(interval_minutes: 15)
 
     assert_includes SyncSchedule.due, due
     assert_not_includes SyncSchedule.due, later

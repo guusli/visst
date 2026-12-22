@@ -151,51 +151,6 @@ en:
         save_keys: Save browser notification settings
         subject_label: Contact URI
         subject_placeholder: mailto:you@example.com or https://sure.example.com
-      llm_provider_selector:
-        title: AI Provider
-        description: Choose which LLM powers AI chat, merchant detection and PDF processing. Transaction categorization is configured separately below.
-        env_configured_message: Successfully configured through the LLM_PROVIDER environment variable.
-        provider_label: Active LLM provider
-        provider_openai: OpenAI
-        provider_anthropic: Anthropic (Claude)
-        provider_help: Switching providers takes effect on the next chat. Configure the active provider's credentials below.
-        not_configured_hint: "Add a %{provider} API key below to activate it."
-        data_retention_heading: Data handling
-        data_retention: API inputs are not used to train models by default; the providers' hosted APIs retain data for ~30 days for trust & safety. Custom or self-hosted endpoints follow your own policy.
-        max_items_per_call_label: Max Items Per Batch (Optional)
-        max_items_per_call_help: "Upper bound for auto-categorize / merchant detection batches. Default: 25. With OpenAI-compatible providers, larger batches are auto-sliced to fit the context window."
-      anthropic_settings:
-        title: Anthropic (Claude)
-        description: Enter your Anthropic API key. Optionally point Base URL at AWS Bedrock or GCP Vertex.
-        env_configured_message: Successfully configured through environment variables.
-        access_token_label: API Key
-        access_token_placeholder: Enter your Anthropic API key
-        base_url_label: Base URL (Optional)
-        base_url_placeholder: "https://api.anthropic.com (default)"
-        model_label: Default Model (Optional)
-        model_placeholder: "claude-sonnet-4-6 (default)"
-        model_help: Used for chat and PDF processing. Batch operations (categorize, merchant detection) default to Haiku for cost.
-      categorization_provider_selector:
-        title: Transaction Categorization
-        preview_pill: Preview
-        description: Choose which provider categorizes transactions for every family on this instance. This is separate from the AI provider above, which handles chat and PDF processing.
-        env_notice: "Set to %{type} through environment variables."
-        provider_label: Categorization provider
-        provider_llm: AI provider (OpenAI or Anthropic)
-        provider_jev: Jev (TypeSafe)
-        provider_help: The AI provider reads a batch of transactions and writes back category names. Jev picks from your category list and returns a calibrated confidence for each transaction.
-        jev_configured: Jev API key configured.
-        jev_not_configured: Jev is selected but has no API key configured. Categorization keeps using the AI provider until you add one below.
-        data_retention_heading: Data sharing
-        data_retention_direct: Transaction descriptions, amounts and your category names are sent to TypeSafe to be categorized. Review their retention policy before enabling this on real data.
-        data_retention_proxied: Transaction descriptions, amounts and your category names are sent to %{host}. Whether it forwards them onward, and to whom, depends on whoever runs it — review that operator's retention policy before enabling this on real data.
-        confidence_threshold_label: Minimum confidence (0–1)
-        confidence_threshold_help: Below this confidence the category is not applied and the transaction is left uncategorized, so a later run can try again. Nothing is discarded. Set to 0 to apply every answer.
-        confidence_threshold_env_notice: Locked by the CATEGORIZATION_CONFIDENCE_THRESHOLD environment variable.
-        shadow_rate_label: Shadow comparison rate (0–1)
-        shadow_rate_help: Runs the provider you did NOT select alongside the one you did, recording where they disagree without changing any category. This doubles the API spend on every categorization run it samples. Set to 0 to turn it off.
-        shadow_rate_env_notice: Locked by the CATEGORIZATION_SHADOW_RATE environment variable.
-        unsupported_env_endpoint: This Jev endpoint is not supported and is ignored (it must end in /v1/systemone or /alpha/decisions). Categorization keeps using the AI provider until you fix it.
       categorization_shadow_results:
         shadow_results_heading: Shadow comparison
         shadow_results_empty: No comparisons recorded yet. Set a shadow comparison rate above 0 and run categorization to collect some.
@@ -215,7 +170,7 @@ en:
         model_placeholder: "jev-latest (default)"
         model_help: Defaults to TypeSafe directly. A self-hosted server works too if its URL ends in /v1/systemone. Jev through OpenRouter works at https://openrouter.ai/api/alpha/decisions, with your OpenRouter key and the model ~typesafe/jev-latest.
       openai_settings:
-        description: Enter the access token and optionally configure a custom OpenAI-compatible provider
+        description: "Works with OpenAI and any server that speaks its API, such as OpenRouter, LiteLLM or Ollama. Used only to categorize transactions: names, amounts and your category names are sent to it."
         env_configured_message: Successfully configured through environment variables.
         access_token_label: Access Token
         access_token_placeholder: Enter your access token here
@@ -224,8 +179,6 @@ en:
         uri_base_local_help: "For a model on your own machine, enter its OpenAI-compatible endpoint, for example Ollama at http://localhost:11434/v1, or http://ollama:11434/v1 when Sure and Ollama run as Docker Compose services."
         model_label: Model (Optional)
         model_placeholder: "gpt-4.1 (default)"
-        model_function_calling_help: "The AI assistant reads your data through function calls, so pick a model your provider documents as supporting tools/function calling. Models without it fail chat with an opaque provider error."
-        model_function_calling_link: Check the configured model
         model_required_help: "Required when you set an API base URL: enter the model name your server uses, such as llama3.1 for Ollama."
         json_mode_label: JSON Mode
         json_mode_auto: Auto (recommended)
@@ -233,21 +186,15 @@ en:
         json_mode_none: None (best for standard models)
         json_mode_json_object: JSON Object
         json_mode_help: "Strict mode works best with thinking models (qwen-thinking, deepseek-reasoner). None mode works best with standard models (llama, mistral, gpt-oss)."
-        budget_heading: Token Budget
-        budget_description: Applies to OpenAI-compatible calls (chat, auto-categorization, merchant detection, and PDF processing). Defaults are conservative for small-context local models. Raise for cloud models with larger context windows.
-        context_window_label: Context Window (Optional)
-        context_window_help: "Total tokens the model will accept. Default: 2048 — raise to 8192+ for cloud OpenAI or large-context local models."
-        max_response_tokens_label: Max Response Tokens (Optional)
-        max_response_tokens_help: "Tokens reserved for the model's reply. Default: 512. Lower to free up room for longer history."
-        timeout_heading: Timeouts
-        timeout_description: Controls how long OpenAI-compatible model calls may run before Sure gives up. Raise these if you run a local model on slow hardware.
+        budget_heading: "Batch size"
+        budget_description: "Transactions are categorized in batches, one request each."
+        timeout_heading: "Timeout"
+        timeout_description: "How long one request may run before it is given up and tried again. Raise it for a local model on slow hardware."
         openai_request_timeout_label: Request Timeout in Seconds (Optional)
-        openai_request_timeout_help: "Default: 60. Applies to each OpenAI-compatible HTTP request, including auto-categorization, merchant detection, chat, PDF processing, and vector-store calls. OPENAI_REQUEST_TIMEOUT overrides this field."
-        ai_response_timeout_label: Response Timeout in Seconds (Optional)
-        ai_response_timeout_help: "Default: 90. Applies only to chat's whole-turn watchdog, so size it as a sum: (1 + ASSISTANT_MAX_TOOL_CALL_ITERATIONS) × request timeout, plus tool execution. It counts from when the reply starts. AI_RESPONSE_TIMEOUT overrides this field."
-        ai_health_probe_timeout_label: Health Check Timeout in Seconds (Optional)
-        ai_health_probe_timeout_help: "Default: 5. Applies only to the live AI checks under Settings → System health, never to real AI calls. Raise it if the PDF checks report a timeout with a cloud model. AI_HEALTH_PROBE_TIMEOUT overrides this field."
-        title: OpenAI
+        openai_request_timeout_help: "Default: 60. OPENAI_REQUEST_TIMEOUT overrides this field."
+        title: "AI categorization"
+        max_items_per_call_label: "Transactions per request (Optional)"
+        max_items_per_call_help: "Default: 25. Lower it if a local model with a small context window gives poor answers. LLM_MAX_ITEMS_PER_CALL overrides this field."
       yahoo_finance_settings:
         title: Yahoo Finance
         description: Yahoo Finance provides free access to stock prices, exchange rates, and financial data without requiring an API key.

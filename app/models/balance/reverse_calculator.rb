@@ -4,8 +4,7 @@ class Balance::ReverseCalculator < Balance::BaseCalculator
       # Since it's a reverse sync, we're starting with the "end of day" balance components and
       # calculating backwards to derive the "start of day" balance components.
       end_cash_balance = derive_cash_balance_on_date_from_total(
-        total_balance: account.current_anchor_balance,
-        date: account.current_anchor_date
+        total_balance: account.current_anchor_balance
       )
       end_non_cash_balance = account.current_anchor_balance - end_cash_balance
 
@@ -23,14 +22,12 @@ class Balance::ReverseCalculator < Balance::BaseCalculator
 
         if use_opening_anchor_for_date?(date)
           end_cash_balance = derive_cash_balance_on_date_from_total(
-            total_balance: account.opening_anchor_balance,
-            date: date
+            total_balance: account.opening_anchor_balance
           )
           end_non_cash_balance = account.opening_anchor_balance - end_cash_balance
 
           start_cash_balance = end_cash_balance
           start_non_cash_balance = end_non_cash_balance
-          market_value_change = 0
         elsif valuation && valuation.entryable.reconciliation?
           # Reconciliation waypoint: hard-reset the END-of-day balance to the
           # API-reported value, neutralizing any drift accumulated from missing
@@ -38,26 +35,22 @@ class Balance::ReverseCalculator < Balance::BaseCalculator
           # derived from this day's own flows, so a same-day transaction is
           # attributed exactly once (and not added on top of the waypoint).
           end_cash_balance = derive_cash_balance_on_date_from_total(
-            total_balance: valuation.amount,
-            date: date
+            total_balance: valuation.amount
           )
           end_non_cash_balance = valuation.amount - end_cash_balance
 
           start_cash_balance = derive_start_cash_balance(end_cash_balance: end_cash_balance, date: date)
           start_non_cash_balance = derive_start_non_cash_balance(end_non_cash_balance: end_non_cash_balance, date: date)
-          market_value_change = market_value_change_on_date(date, flows)
         else
           start_cash_balance = derive_start_cash_balance(end_cash_balance: end_cash_balance, date: date)
           start_non_cash_balance = derive_start_non_cash_balance(end_non_cash_balance: end_non_cash_balance, date: date)
-          market_value_change = market_value_change_on_date(date, flows)
         end
 
         if use_opening_boundary_adjustment_for_date?(date)
           boundary_adjustment = opening_boundary_adjustment(
             end_cash_balance: end_cash_balance,
             end_non_cash_balance: end_non_cash_balance,
-            flows: flows,
-            market_value_change: market_value_change
+            flows: flows
           )
 
           start_cash_balance = boundary_adjustment[:start_cash_balance]
@@ -77,8 +70,7 @@ class Balance::ReverseCalculator < Balance::BaseCalculator
           non_cash_inflows: flows[:non_cash_inflows],
           non_cash_outflows: flows[:non_cash_outflows],
           cash_adjustments: cash_adjustments,
-          non_cash_adjustments: non_cash_adjustments,
-          net_market_flows: market_value_change
+          non_cash_adjustments: non_cash_adjustments
         )
 
         end_cash_balance = start_cash_balance
@@ -109,7 +101,7 @@ class Balance::ReverseCalculator < Balance::BaseCalculator
     # Alias method, for algorithmic clarity
     # Derives non-cash balance, starting from the end-of-day, applying entries in reverse to get the start-of-day balance
     def derive_start_non_cash_balance(end_non_cash_balance:, date:)
-      derive_non_cash_balance(end_non_cash_balance, date, direction: :reverse)
+      derive_non_cash_balance(end_non_cash_balance, date)
     end
 
     # Checks if this date should use the opening anchor balance instead of deriving it.
@@ -134,34 +126,16 @@ class Balance::ReverseCalculator < Balance::BaseCalculator
     end
 
     # Builds explicit adjustments that make the opening-boundary row auditably reconcile.
-    def opening_boundary_adjustment(end_cash_balance:, end_non_cash_balance:, flows:, market_value_change:)
-      opening_cash_balance, opening_non_cash_balance = opening_balance_components
+    def opening_boundary_adjustment(end_cash_balance:, end_non_cash_balance:, flows:)
+      opening_cash_balance = derive_cash_balance_on_date_from_total(total_balance: account.opening_anchor_balance)
+      opening_non_cash_balance = account.opening_anchor_balance - opening_cash_balance
 
       {
         start_cash_balance: opening_cash_balance,
         start_non_cash_balance: opening_non_cash_balance,
         cash_adjustments: cash_adjustments_for_date(opening_cash_balance, end_cash_balance, cash_flows_total(flows)),
-        non_cash_adjustments: opening_boundary_non_cash_adjustments(
-          opening_non_cash_balance: opening_non_cash_balance,
-          end_non_cash_balance: end_non_cash_balance,
-          flows: flows,
-          market_value_change: market_value_change
-        )
+        non_cash_adjustments: non_cash_adjustments_for_date(opening_non_cash_balance, end_non_cash_balance, non_cash_flows_total(flows))
       }
-    end
-
-    # Splits the opening anchor total into the calculator's persisted components.
-    # The boundary day's end cash still comes from the later anchor, so its
-    # 1:1 mark is kept alongside the opening anchor's.
-    def opening_balance_components
-      end_cash_at_parity = @cash_at_parity
-      opening_cash_balance = derive_cash_balance_on_date_from_total(
-        total_balance: account.opening_anchor_balance,
-        date: account.opening_anchor_date
-      )
-      @cash_at_parity ||= end_cash_at_parity
-
-      [ opening_cash_balance, account.opening_anchor_balance - opening_cash_balance ]
     end
 
     # Converts same-day cash flow columns into their signed balance impact.
@@ -172,10 +146,5 @@ class Balance::ReverseCalculator < Balance::BaseCalculator
     # Converts same-day non-cash flow columns into their signed balance impact.
     def non_cash_flows_total(flows)
       (flows[:non_cash_inflows] - flows[:non_cash_outflows]) * flows_factor
-    end
-
-    # Keeps boundary non-cash math market-value-aware for investment accounts.
-    def opening_boundary_non_cash_adjustments(opening_non_cash_balance:, end_non_cash_balance:, flows:, market_value_change:)
-      end_non_cash_balance - opening_non_cash_balance - non_cash_flows_total(flows) - market_value_change
     end
 end

@@ -3,7 +3,7 @@ class Provider::Registry
 
   Error = Class.new(StandardError)
 
-  CONCEPTS = %i[exchange_rates securities llm]
+  CONCEPTS = %i[exchange_rates]
 
   validates :concept, inclusion: { in: CONCEPTS }
 
@@ -18,10 +18,6 @@ class Provider::Registry
       raise Error.new("Provider '#{name}' not found in registry")
     end
 
-    def llm_provider_order
-      Setting.llm_provider == "anthropic" ? %i[anthropic openai] : %i[openai anthropic]
-    end
-
     private
       def twelve_data
         api_key = ENV["TWELVE_DATA_API_KEY"].presence || Setting.twelve_data_api_key
@@ -31,95 +27,13 @@ class Provider::Registry
         Provider::TwelveData.new(api_key)
       end
 
-      def openai
-        access_token = ENV["OPENAI_ACCESS_TOKEN"].presence || Setting.openai_access_token
-
-        return nil unless access_token.present?
-
-        uri_base = ENV["OPENAI_URI_BASE"].presence || Setting.openai_uri_base
-        model = ENV["OPENAI_MODEL"].presence || Setting.openai_model
-
-        if Provider::Openai.custom_endpoint?(uri_base) && model.blank?
-          Rails.logger.error("Custom OpenAI provider configured without a model; please set OPENAI_MODEL or Setting.openai_model")
-          return nil
-        end
-
-        Provider::Openai.new(access_token, uri_base: uri_base, model: model)
-      end
-
-      def anthropic
-        access_token = ENV["ANTHROPIC_ACCESS_TOKEN"].presence ||
-                       ENV["ANTHROPIC_API_KEY"].presence ||
-                       Setting.anthropic_access_token
-
-        return nil unless access_token.present?
-
-        base_url = ENV["ANTHROPIC_BASE_URL"].presence || Setting.anthropic_base_url
-        model = ENV["ANTHROPIC_MODEL"].presence || Setting.anthropic_model
-
-        Provider::Anthropic.new(access_token, base_url: base_url, model: model)
-      end
-
       def yahoo_finance
         Provider::YahooFinance.new
-      end
-
-      def tiingo
-        api_key = ENV["TIINGO_API_KEY"].presence || Setting.tiingo_api_key # pipelock:ignore
-
-        return nil unless api_key.present?
-
-        Provider::Tiingo.new(api_key)
-      end
-
-      def eodhd
-        api_key = ENV["EODHD_API_KEY"].presence || Setting.eodhd_api_key # pipelock:ignore
-
-        return nil unless api_key.present?
-
-        Provider::Eodhd.new(api_key)
-      end
-
-      def alpha_vantage
-        api_key = ENV["ALPHA_VANTAGE_API_KEY"].presence || Setting.alpha_vantage_api_key # pipelock:ignore
-
-        return nil unless api_key.present?
-
-        Provider::AlphaVantage.new(api_key)
-      end
-
-      def mansa
-        api_key = ENV["MANSA_API_KEY"].presence || Setting.mansa_api_key # pipelock:ignore
-
-        return nil unless api_key.present?
-
-        Provider::Mansa.new(api_key)
-      end
-
-      def mfapi
-        Provider::Mfapi.new
-      end
-
-      def binance_public
-        Provider::BinancePublic.new
-      end
-
-      def moex_public
-        Provider::MoexPublic.new
       end
 
       def frankfurter
         Provider::Frankfurter.new
       end
-
-      def tinkoff_invest
-        api_key = ENV["TINKOFF_INVEST_API_KEY"].presence || Setting.tinkoff_invest_api_key # pipelock:ignore
-
-        return nil unless api_key.present?
-
-        Provider::TinkoffInvest.new(api_key)
-      end
-
   end
 
   def initialize(concept)
@@ -128,16 +42,16 @@ class Provider::Registry
   end
 
   def providers
-    available_providers.map { |p| self.class.send(p) }.compact
+    provider_keys.map { |p| self.class.send(p) }.compact
   end
 
   # Returns the list of provider key names (symbols) registered for this concept.
   def provider_keys
-    available_providers
+    %i[twelve_data yahoo_finance frankfurter]
   end
 
   def get_provider(name)
-    provider_method = available_providers.find { |p| p == name.to_sym }
+    provider_method = provider_keys.find { |p| p == name.to_sym }
 
     raise Error.new("Provider '#{name}' not found for concept: #{concept}") unless provider_method.present?
 
@@ -146,17 +60,4 @@ class Provider::Registry
 
   private
     attr_reader :concept
-
-    def available_providers
-      case concept
-      when :exchange_rates
-        %i[twelve_data yahoo_finance moex_public frankfurter]
-      when :securities
-        %i[twelve_data yahoo_finance tiingo eodhd alpha_vantage mfapi binance_public moex_public tinkoff_invest mansa]
-      when :llm
-        %i[openai anthropic]
-      else
-        %i[openai anthropic]
-      end
-    end
 end

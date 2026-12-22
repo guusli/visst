@@ -1,16 +1,11 @@
 # Data-quality problems on one account, shown next to its sync state on the
 # account page. Each check returns an Issue or nil; a new one is a private
-# `*_issue` method added to `issues`. Details stay data (negative positions);
-# UI::Account::HealthStatus formats them for the viewer's family.
+# `*_issue` method added to `issues`.
 #
 # Computed for the account the viewer opened, so it is only ever shown to
 # someone who can see that account.
 class Account::HealthStatus
-  Issue = Data.define(:severity, :message, :details, :hint, :link) do
-    def initialize(severity:, message:, details: [], hint: nil, link: nil)
-      super
-    end
-  end
+  Issue = Data.define(:severity, :message, :hint)
 
   attr_reader :account
 
@@ -19,7 +14,7 @@ class Account::HealthStatus
   end
 
   def issues
-    @issues ||= [ sync_issue, negative_positions_issue ].compact
+    @issues ||= [ sync_issue ].compact
   end
 
   private
@@ -36,19 +31,6 @@ class Account::HealthStatus
         severity: sync.failed? ? :error : :warning,
         message: I18n.t("accounts.health_status.#{key}.message"),
         hint: I18n.t("accounts.health_status.sync_hint")
-      )
-    end
-
-    def negative_positions_issue
-      positions = account.negative_positions
-      return if positions.empty?
-
-      Issue.new(
-        severity: :warning,
-        message: I18n.t("accounts.health_status.negative_positions.message"),
-        details: positions,
-        hint: I18n.t("accounts.health_status.negative_positions.hint"),
-        link: { text: I18n.t("accounts.health_status.negative_positions.link"), href: Rails.application.routes.url_helpers.account_path(account, tab: "holdings") }
       )
     end
 end

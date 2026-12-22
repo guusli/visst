@@ -33,12 +33,6 @@ class Valuation < ApplicationRecord
     # so it isn't called "manual" there.
     key = reconciliation? && entry.account.linked? ? name.synced_translation_key : name.translation_key
     translation_key = "valuations.names.#{key}"
-    if opening_anchor? &&
-        !I18n.exists?(translation_key, I18n.locale, fallback: false) &&
-        I18n.exists?("valuations.show.opening_balance", I18n.locale, fallback: false)
-      return I18n.t("valuations.show.opening_balance")
-    end
-
     I18n.t(translation_key)
   end
 end

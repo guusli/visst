@@ -9,11 +9,6 @@ require_relative "../config/environment"
 
 ENV["RAILS_ENV"] ||= "test"
 
-# Set Plaid to sandbox mode for tests
-ENV["PLAID_ENV"] = "sandbox"
-ENV["PLAID_CLIENT_ID"] ||= "test_client_id"
-ENV["PLAID_SECRET"] ||= "test_secret"
-
 # Fixes Segfaults on M1 Macs when running tests in parallel (temporary workaround)
 ENV["PGGSSENCMODE"] = "disable"
 
@@ -30,10 +25,6 @@ require Rails.root.join("test/support/sql_query_capture").to_s
 require Rails.root.join("test/support/rake_task_test_helper").to_s
 require Rails.root.join("test/support/family_lock_test_helper").to_s
 require Rails.root.join("test/support/secret_key_base_rotation_helper").to_s
-require Rails.root.join("test/support/ai_test_helper").to_s
-require Rails.root.join("test/support/ai_legacy_setups").to_s
-require Rails.root.join("test/support/ai_test_generation").to_s
-require Rails.root.join("test/support/ai_e2e_helper").to_s
 require Rails.root.join("test/support/enable_banking_test_helper").to_s
 
 VCR.configure do |config|
@@ -56,18 +47,7 @@ VCR.configure do |config|
   end
   # A missing cassette fails the test instead of recording live requests.
   config.default_cassette_options = { erb: true, record: :none }
-  config.filter_sensitive_data("<OPENAI_ACCESS_TOKEN>") { ENV["OPENAI_ACCESS_TOKEN"] }
-  config.filter_sensitive_data("<OPENAI_ORGANIZATION_ID>") { ENV["OPENAI_ORGANIZATION_ID"] }
-  config.filter_sensitive_data("<STRIPE_SECRET_KEY>") { ENV["STRIPE_SECRET_KEY"] }
-  config.filter_sensitive_data("<STRIPE_WEBHOOK_SECRET>") { ENV["STRIPE_WEBHOOK_SECRET"] }
-  config.filter_sensitive_data("<PLAID_CLIENT_ID>") { ENV["PLAID_CLIENT_ID"] }
-  config.filter_sensitive_data("<PLAID_SECRET>") { ENV["PLAID_SECRET"] }
 end
-
-# Configure OmniAuth for testing
-OmniAuth.config.test_mode = true
-# Allow both GET and POST for OIDC callbacks in tests
-OmniAuth.config.allowed_request_methods = [ :get, :post ]
 
 module ActiveSupport
   class TestCase
@@ -95,13 +75,7 @@ module ActiveSupport
     # test so each starts from the rolled-back DB state.
     setup { Setting.clear_cache }
 
-    # Local model hosts' gates are per process: each test sizes its own, without asking the host
-    # (test/architecture/ai_gate_test.rb asks a stubbed one).
-    Ai::Sequencer.ask_servers = false
-    setup { Ai::Sequencer.forget_gates }
-
     include SqlQueryCapture
-    include AiTestHelper
     include EnableBankingTestHelper
 
     # Add more helper methods to be used by all tests here...
@@ -120,13 +94,6 @@ module ActiveSupport
       ClimateControl.modify(**overrides, &block)
     end
 
-    # Fixes the enabled securities providers for the test. Assigning the
-    # setting is not enough: SECURITIES_PROVIDERS in the environment running
-    # the tests takes precedence over it.
-    def stub_securities_providers(*providers)
-      Setting.stubs(:enabled_securities_providers).returns(providers)
-    end
-
     # Self-hosted mode makes ApplicationController run SelfHostable's
     # `verify_self_host_config` prepended before_action, which pings Redis and
     # redirects to the Redis configuration error page when it can't connect.
@@ -141,10 +108,6 @@ module ActiveSupport
       Rails.configuration.stubs(:app_mode).returns("self_hosted".inquiry)
       ApplicationController.any_instance.stubs(:redis_connected?).returns(redis_connected)
       yield
-    end
-
-    def api_headers(api_key)
-      { "X-Api-Key" => api_key.plain_key }
     end
 
     def user_password_test
@@ -179,18 +142,6 @@ module ActiveSupport
         onboarded_at: Time.current,
         ui_layout: "dashboard"
       )
-    end
-
-    # Ensures the Investment Contributions category exists for a family
-    # Used in transfer tests where this bootstrapped category is required
-    # Uses family locale to ensure consistent naming
-    def ensure_investment_contributions_category(family)
-      I18n.with_locale(family.locale) do
-        family.categories.find_or_create_by!(name: Category.investment_contributions_name) do |c|
-          c.color = "#0d9488"
-          c.lucide_icon = "trending-up"
-        end
-      end
     end
   end
 end

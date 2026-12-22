@@ -1,21 +1,13 @@
 class Transactions::BulkDeletionsController < ApplicationController
   def create
-    # Exclude split children from bulk delete - they must be deleted via unsplit on parent
     # Only allow deletion from accounts where user has owner or full_control permission
-    writable_account_ids = writable_accounts.pluck(:id)
-    entries_scope = Current.family.entries
-                      .where(account_id: writable_account_ids)
-                      .where(parent_entry_id: nil)
-    kept = []
-    destroyed = entries_scope.where(id: bulk_delete_params[:entry_ids]).filter_map do |entry|
-      entry.destroy_unless_split_part_transferred!
-    rescue Entry::SplitPartTransferredError
-      kept << entry
-      nil
-    end
+    entries = Current.family.entries
+                .where(account_id: writable_accounts.pluck(:id))
+                .where(parent_entry_id: nil)
+                .where(id: bulk_delete_params[:entry_ids])
+    destroyed = entries.destroy_all
     destroyed.map(&:account).uniq.each(&:sync_later)
 
-    flash[:alert] = t(".part_transferred", count: kept.size) if kept.any?
     redirect_back_or_to transactions_url, notice: "#{destroyed.count} transaction#{destroyed.count == 1 ? "" : "s"} deleted"
   end
 

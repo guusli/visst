@@ -8,40 +8,8 @@ class AccountProviderTest < ActiveSupport::TestCase
     # Create provider items
     @bank_item = create_enable_banking_item(family: @family)
 
-    @simplefin_item = SimplefinItem.create!(
-      family: @family,
-      name: "Test SimpleFin Bank",
-      access_url: "https://example.com/access"
-    )
-
     # Create provider accounts
-    @bank_account = create_enable_banking_account(item: @bank_item, name: "Plaid Checking", currency: "USD", current_balance: 1000)
-
-    @simplefin_account = SimplefinAccount.create!(
-      simplefin_item: @simplefin_item,
-      name: "SimpleFin Checking",
-      account_id: "sf_123",
-      account_type: "checking",
-      currency: "USD",
-      current_balance: 2000
-    )
-  end
-
-  test "allows an account to have multiple different provider types" do
-    # Should be able to link both Plaid and SimpleFin to same account
-    plaid_provider = AccountProvider.create!(
-      account: @account,
-      provider: @bank_account
-    )
-
-    simplefin_provider = AccountProvider.create!(
-      account: @account,
-      provider: @simplefin_account
-    )
-
-    assert_equal 2, @account.account_providers.count
-    assert_includes @account.account_providers, plaid_provider
-    assert_includes @account.account_providers, simplefin_provider
+    @bank_account = create_enable_banking_account(item: @bank_item, name: "Checking", currency: "USD", current_balance: 1000)
   end
 
   test "prevents duplicate provider type for same account" do
@@ -52,35 +20,16 @@ class AccountProviderTest < ActiveSupport::TestCase
     )
 
     # Create another EnableBankingAccount
-    another_plaid_account = create_enable_banking_account(item: @bank_item, name: "Another Plaid Account", currency: "USD", current_balance: 5000)
+    another_bank_account = create_enable_banking_account(item: @bank_item, name: "Another account", currency: "USD", current_balance: 5000)
 
     # Should not be able to link another EnableBankingAccount to same account
     duplicate_provider = AccountProvider.new(
       account: @account,
-      provider: another_plaid_account
+      provider: another_bank_account
     )
 
     assert_not duplicate_provider.valid?
     assert_includes duplicate_provider.errors[:account_id], "has already been taken"
-  end
-
-  test "prevents same provider account from linking to multiple accounts" do
-    # Link provider to first account
-    AccountProvider.create!(
-      account: @account,
-      provider: @bank_account
-    )
-
-    # Try to link same provider to another account
-    another_account = accounts(:investment)
-
-    duplicate_link = AccountProvider.new(
-      account: another_account,
-      provider: @bank_account
-    )
-
-    assert_not duplicate_link.valid?
-    assert_includes duplicate_link.errors[:provider_id], "has already been taken"
   end
 
   test "adapter method returns correct adapter" do
@@ -91,86 +40,24 @@ class AccountProviderTest < ActiveSupport::TestCase
 
     adapter = provider.adapter
 
-    assert_kind_of Provider::PlaidAdapter, adapter
-    assert_equal "plaid", adapter.provider_name
+    assert_kind_of Provider::EnableBankingAdapter, adapter
+    assert_equal "enable_banking", adapter.provider_name
     assert_equal @account, adapter.account
   end
 
-  test "provider_name delegates to adapter" do
-    plaid_provider = AccountProvider.create!(
-      account: @account,
-      provider: @bank_account
-    )
-
-    simplefin_provider = AccountProvider.create!(
-      account: accounts(:investment),
-      provider: @simplefin_account
-    )
-
-    assert_equal "plaid", plaid_provider.provider_name
-    assert_equal "simplefin", simplefin_provider.provider_name
-  end
-
-  test "destroying account_provider does not destroy non-coinstats provider accounts" do
+  test "destroying account_provider does not destroy the bank account" do
     provider = AccountProvider.create!(
       account: @account,
       provider: @bank_account
     )
 
-    plaid_account_id = @bank_account.id
+    bank_account_id = @bank_account.id
 
-    assert EnableBankingAccount.exists?(plaid_account_id)
-
-    provider.destroy!
-
-    # Non-CoinStats provider accounts should remain (can enter "needs setup" state)
-    assert EnableBankingAccount.exists?(plaid_account_id)
-  end
-
-  test "destroying account_provider destroys coinstats provider account" do
-    bank_item = CoinstatsItem.create!(
-      family: @family,
-      name: "Test CoinStats",
-      api_key: "test_key"
-    )
-
-    bank_account = CoinstatsAccount.create!(
-      bank_item: bank_item,
-      name: "Test Wallet",
-      currency: "USD",
-      current_balance: 1000
-    )
-
-    provider = AccountProvider.create!(
-      account: @account,
-      provider: bank_account
-    )
-
-    coinstats_account_id = bank_account.id
-
-    assert CoinstatsAccount.exists?(coinstats_account_id)
+    assert EnableBankingAccount.exists?(bank_account_id)
 
     provider.destroy!
 
-    # CoinStats provider accounts should be destroyed to avoid orphaned records
-    assert_not CoinstatsAccount.exists?(coinstats_account_id)
-  end
-
-  test "linking an ignored provider account stops ignoring it" do
-    indexa_account = indexa_capital_accounts(:pension_plan)
-    indexa_account.ignore!
-
-    AccountProvider.create!(account: @account, provider: indexa_account)
-
-    assert_not indexa_account.reload.ignored?
-  end
-
-  test "linking stops ignoring an account that was ignored after it was loaded" do
-    indexa_account = indexa_capital_accounts(:pension_plan)
-    IndexaCapitalAccount.find(indexa_account.id).ignore!
-
-    AccountProvider.create!(account: @account, provider: indexa_account)
-
-    assert_not indexa_account.reload.ignored?
+    # It should remain (can enter "needs setup" state)
+    assert EnableBankingAccount.exists?(bank_account_id)
   end
 end

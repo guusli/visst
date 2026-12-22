@@ -1,18 +1,12 @@
 class UI::Account::ActivityDate < ApplicationComponent
-  attr_reader :account, :data, :compact, :group_by_date, :filtered
+  attr_reader :account, :data, :filtered
 
-  delegate :date, :entries, :balance, :projected_balance_money, :transfers, :split_parents, to: :data
+  delegate :date, :entries, :balance, :projected_balance_money, :transfers, to: :data
 
-  def initialize(account:, data:, compact: false, group_by_date: true, filtered: false)
+  def initialize(account:, data:, filtered: false)
     @account = account
     @data = data
-    @compact = compact
-    @group_by_date = group_by_date
     @filtered = filtered
-  end
-
-  def compact?
-    !!@compact
   end
 
   def filtered?

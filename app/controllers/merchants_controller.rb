@@ -29,10 +29,6 @@ class MerchantsController < ApplicationController
       ),
       limit: safe_per_page(50)
     )
-    Transaction::ActivitySecurityPreloader.new(@transactions).preload
-
-    @split_parents = load_split_parents
-    @split_parent_entry_ids = Entry.split_parent_ids_among(@transactions.map { |t| t.entry.id })
   end
 
   def clear_filter
@@ -59,14 +55,5 @@ class MerchantsController < ApplicationController
       ).to_h.compact_blank
       q.delete("amount_operator") unless q["amount"].present?
       q
-    end
-
-    def load_split_parents
-      return {} unless Current.user.show_split_grouped?
-
-      parent_ids = @transactions.filter_map { |t| t.entry.parent_entry_id }.uniq
-      return {} if parent_ids.empty?
-
-      Entry.where(id: parent_ids).includes(:account, entryable: [ :category, :merchant ]).index_by(&:id)
     end
 end

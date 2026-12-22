@@ -89,23 +89,15 @@
               </div>
             <% end %>
 
-            <% if category[:clickable] != false %>
-              <%= link_to transactions_path(q: { categories: [category[:filter_value]], start_date: period.date_range.first, end_date: period.date_range.last }),
-                  class: "flex items-center justify-between mx-3 p-3 rounded-lg cursor-pointer group gap-3",
-                  data: {
-                    turbo_frame: "_top",
-                    turbo_prefetch: false,
-                    category_id: category[:id],
-                    action: "mouseenter->donut-chart#highlightSegment mouseleave->donut-chart#unhighlightSegment"
-                  } do %>
-                <%= category_content %>
-              <% end %>
-            <% else %>
-              <div class="flex items-center justify-between mx-3 p-3 rounded-lg group gap-3"
-                  data-category-id="<%= category[:id] %>"
-                  data-action="mouseenter->donut-chart#highlightSegment mouseleave->donut-chart#unhighlightSegment">
-                <%= category_content %>
-              </div>
+            <%= link_to transactions_path(q: { categories: [category[:filter_value]], start_date: period.date_range.first, end_date: period.date_range.last }),
+                class: "flex items-center justify-between mx-3 p-3 rounded-lg cursor-pointer group gap-3",
+                data: {
+                  turbo_frame: "_top",
+                  turbo_prefetch: false,
+                  category_id: category[:id],
+                  action: "mouseenter->donut-chart#highlightSegment mouseleave->donut-chart#unhighlightSegment"
+                } do %>
+              <%= category_content %>
             <% end %>
             <% if idx < outflows_data[:categories].size - 1 %>
               <%= render "shared/ruler", classes: "mx-3 @2xl:mx-4" %>

@@ -14,7 +14,7 @@ class ActiveStorageDerivedBlobAuthorizationTest < ActionDispatch::IntegrationTes
   end
 
   test "member cannot access a receipt on an account that is not shared with them" do
-    entry = create_transaction(account: accounts(:other_asset))
+    entry = create_transaction(account: accounts(:savings))
     receipt = attach_pdf(entry.transaction)
 
     sign_in @member
@@ -60,7 +60,7 @@ class ActiveStorageDerivedBlobAuthorizationTest < ActionDispatch::IntegrationTes
   end
 
   test "member cannot access previews of a receipt on an account that is not shared with them" do
-    entry = create_transaction(account: accounts(:other_asset))
+    entry = create_transaction(account: accounts(:savings))
     preview = attach_preview(attach_pdf(entry.transaction).blob)
     variant_blob = preview.variant(resize_to_limit: [ 20, 20 ]).processed.image.blob
 

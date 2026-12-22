@@ -7,21 +7,11 @@ class BalanceSheetTest < ActiveSupport::TestCase
     @family = families(:empty)
   end
 
-  test "calculates total assets" do
-    assert_equal 0, BalanceSheet.new(@family).assets.total
-
-    create_account(balance: 1000, accountable: Depository.new)
-    create_account(balance: 5000, accountable: OtherAsset.new)
-    create_account(balance: 10000, accountable: CreditCard.new) # ignored
-
-    assert_equal 1000 + 5000, BalanceSheet.new(@family).assets.total
-  end
-
   test "calculates total liabilities" do
     assert_equal 0, BalanceSheet.new(@family).liabilities.total
 
     create_account(balance: 1000, accountable: CreditCard.new)
-    create_account(balance: 5000, accountable: OtherLiability.new)
+    create_account(balance: 5000, accountable: CreditCard.new)
     create_account(balance: 10000, accountable: Depository.new) # ignored
 
     assert_equal 1000 + 5000, BalanceSheet.new(@family).liabilities.total
@@ -59,7 +49,7 @@ class BalanceSheetTest < ActiveSupport::TestCase
     create_account(balance: 1000, accountable: CreditCard.new)
     create_account(balance: 10000, accountable: Depository.new)
 
-    other_liability = create_account(balance: 5000, accountable: OtherLiability.new)
+    other_liability = create_account(balance: 5000, accountable: CreditCard.new)
     other_liability.disable!
 
     assert_equal 10000 - 1000, BalanceSheet.new(@family).net_worth
@@ -195,33 +185,18 @@ class BalanceSheetTest < ActiveSupport::TestCase
     assert_equal assets.total, assets.account_groups.sum(&:total)
   end
 
-  test "calculates asset group totals" do
-    create_account(balance: 1000, accountable: Depository.new)
-    create_account(balance: 2000, accountable: Depository.new)
-    create_account(balance: 3000, accountable: Investment.new)
-    create_account(balance: 5000, accountable: OtherAsset.new)
-    create_account(balance: 10000, accountable: CreditCard.new) # ignored
-
-    asset_groups = BalanceSheet.new(@family).assets.account_groups
-
-    assert_equal 3, asset_groups.size
-    assert_equal 1000 + 2000, asset_groups.find { |ag| ag.name == Depository.display_name }.total
-    assert_equal 3000, asset_groups.find { |ag| ag.name == Investment.display_name }.total
-    assert_equal 5000, asset_groups.find { |ag| ag.name == OtherAsset.display_name }.total
-  end
-
   test "calculates liability group totals" do
     create_account(balance: 1000, accountable: CreditCard.new)
     create_account(balance: 2000, accountable: CreditCard.new)
-    create_account(balance: 3000, accountable: OtherLiability.new)
-    create_account(balance: 5000, accountable: OtherLiability.new)
+    create_account(balance: 3000, accountable: Loan.new)
+    create_account(balance: 5000, accountable: Loan.new)
     create_account(balance: 10000, accountable: Depository.new) # ignored
 
     liability_groups = BalanceSheet.new(@family).liabilities.account_groups
 
     assert_equal 2, liability_groups.size
     assert_equal 1000 + 2000, liability_groups.find { |ag| ag.name == CreditCard.display_name }.total
-    assert_equal 3000 + 5000, liability_groups.find { |ag| ag.name == OtherLiability.display_name }.total
+    assert_equal 3000 + 5000, liability_groups.find { |ag| ag.name == Loan.display_name }.total
   end
 
   test "sorts accounts alphabetically ignoring case" do

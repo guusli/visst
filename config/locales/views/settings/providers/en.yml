@@ -6,6 +6,9 @@ en:
         updated_successfully: Provider settings updated successfully
         no_changes: No changes were made
       not_authorized: Not authorized
+      enable_banking:
+        title: Enable Banking
+        subtitle: Connect your bank accounts through open banking. Transactions and balances sync automatically.
       bank_sync:
         page_title: Bank sync
         lede: Connect external accounts so transactions, balances and holdings flow into Sure automatically.

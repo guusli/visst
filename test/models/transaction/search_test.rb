@@ -140,28 +140,6 @@ class Transaction::SearchTest < ActiveSupport::TestCase
       "one_time is excluded from budget analytics, not from categorization"
   end
 
-  test "uncategorized filter lists budget-tracked transfers (loan_payment, investment_contribution)" do
-    # Regression for https://github.com/we-promise/sure/issues/2592
-    # The dashboard Cashflow widget counts uncategorized loan_payment /
-    # investment_contribution transactions under Outflows → Uncategorized,
-    # but the Transactions page filter used TRANSFER_KINDS and hid them, so
-    # the widget's figure could not be reproduced from the list — and the
-    # transactions could not be found, let alone categorized. These two kinds
-    # are budget-tracked outflows (the intentional-tracking contract also
-    # asserted by the BudgetCategoriesController drilldown tests), so they
-    # stay listed.
-    loan_payment = create_transaction(account: @loan_account, amount: 300, kind: "loan_payment")
-    investment_contribution = create_transaction(account: @checking_account, amount: 400, kind: "investment_contribution")
-
-    uncategorized_ids = Transaction::Search.new(@family, filters: { categories: [ Category::UNCATEGORIZED_FILTER_VALUE ] })
-                                   .transactions_scope.pluck(:id)
-
-    assert_includes uncategorized_ids, loan_payment.entryable.id,
-      "uncategorized loan_payment is visible on the dashboard; the list must include it (see #2592)"
-    assert_includes uncategorized_ids, investment_contribution.entryable.id,
-      "uncategorized investment_contribution is visible on the dashboard; the list must include it (see #2592)"
-  end
-
   test "uncategorized filter and Entry.uncategorized_transactions agree on every kind" do
     # The Transactions filter, the uncategorized badge count and the Quick
     # Categorize wizard must describe the same set, or the badge promises rows
@@ -301,46 +279,6 @@ class Transaction::SearchTest < ActiveSupport::TestCase
     assert_equal @family.transactions.joins(entry: :account).where(
       "entries.amount >= 0 AND NOT (transactions.kind IN (?))", Transaction::TRANSFER_KINDS
     ).count, results.count
-  end
-
-  test "transfer filter includes investment_contribution transactions" do
-    investment_contribution = create_transaction(
-      account: @checking_account,
-      amount: 500,
-      kind: "investment_contribution"
-    )
-
-    funds_movement = create_transaction(
-      account: @checking_account,
-      amount: 200,
-      kind: "funds_movement"
-    )
-
-    search = Transaction::Search.new(@family, filters: { types: [ "transfer" ] })
-    result_ids = search.transactions_scope.pluck(:id)
-
-    assert_includes result_ids, investment_contribution.entryable.id
-    assert_includes result_ids, funds_movement.entryable.id
-  end
-
-  test "expense filter excludes investment_contribution transactions" do
-    investment_contribution = create_transaction(
-      account: @checking_account,
-      amount: 500,
-      kind: "investment_contribution"
-    )
-
-    standard_expense = create_transaction(
-      account: @checking_account,
-      amount: 100,
-      kind: "standard"
-    )
-
-    search = Transaction::Search.new(@family, filters: { types: [ "expense" ] })
-    result_ids = search.transactions_scope.pluck(:id)
-
-    assert_not_includes result_ids, investment_contribution.entryable.id
-    assert_includes result_ids, standard_expense.entryable.id
   end
 
   test "family-based API requires family parameter" do
@@ -631,19 +569,6 @@ class Transaction::SearchTest < ActiveSupport::TestCase
     assert_equal transfer_totals.count, transfer_totals.transfer_count
   end
 
-  test "totals excludes an excluded split child" do
-    parent = create_transaction(account: @checking_account, amount: 100, kind: "standard")
-    kept, excluded = parent.split!([
-      { name: "Kept", amount: 60 },
-      { name: "Excluded", amount: 40, excluded: true }
-    ])
-
-    search = Transaction::Search.new(@family)
-
-    assert_equal Money.new(60, "USD"), search.totals.expense_money
-    assert_equal [ excluded.entryable_id, kept.entryable_id ].sort, search.transactions_scope.map(&:id).sort
-  end
-
   test "category filter includes subcategories" do
     # Create a transaction with the parent category
     parent_entry = create_transaction(
@@ -786,40 +711,6 @@ class Transaction::SearchTest < ActiveSupport::TestCase
 
     # Should not match unrelated transactions
     assert_not_includes result_ids, no_match.entryable.id
-  end
-
-  test "uncategorized filter works regardless of current locale since the filter value is a stable sentinel" do
-    # The category filter now matches on the stable Category::UNCATEGORIZED_FILTER_VALUE sentinel
-    # (not the translated display name), so the current locale can no longer affect matching.
-    uncategorized1 = create_transaction(
-      account: @checking_account,
-      amount: 100,
-      kind: "standard"
-    )
-
-    uncategorized2 = create_transaction(
-      account: @checking_account,
-      amount: 200,
-      kind: "standard"
-    )
-
-    categorized = create_transaction(
-      account: @checking_account,
-      amount: 300,
-      category: categories(:food_and_drink),
-      kind: "standard"
-    )
-
-    LanguagesHelper::SUPPORTED_LOCALES.each do |locale|
-      I18n.with_locale(locale) do
-        results = Transaction::Search.new(@family, filters: { categories: [ Category::UNCATEGORIZED_FILTER_VALUE ] }).transactions_scope
-        result_ids = results.pluck(:id)
-
-        assert_includes result_ids, uncategorized1.entryable.id
-        assert_includes result_ids, uncategorized2.entryable.id
-        assert_not_includes result_ids, categorized.entryable.id
-      end
-    end
   end
 
   test "a real category literally named like the localized Uncategorized label remains selectable" do
@@ -1405,36 +1296,6 @@ class Transaction::SearchTest < ActiveSupport::TestCase
     assert_equal 1, search.totals.count
   end
 
-  test "split children count as attached when the file is on their parent" do
-    parent = create_transaction(account: @checking_account, amount: 100, kind: "standard")
-    attach_file(parent.entryable)
-    child_ids = parent.split!([ { name: "Part one", amount: 60 }, { name: "Part two", amount: 40 } ]).map(&:entryable_id)
-
-    plain = create_transaction(account: @checking_account, amount: 25, kind: "standard").entryable
-
-    with_ids = Transaction::Search.new(@family, filters: { attachment_status: [ "with" ] })
-                                .transactions_scope.pluck(:id)
-    without_ids = Transaction::Search.new(@family, filters: { attachment_status: [ "without" ] })
-                                   .transactions_scope.pluck(:id)
-
-    assert_equal child_ids.sort, with_ids.sort
-    assert_equal [ plain.id ], without_ids
-  end
-
-  test "a split child's own file does not mark its siblings as attached" do
-    parent = create_transaction(account: @checking_account, amount: 100, kind: "standard")
-    with_file, without_file = parent.split!([ { name: "Part one", amount: 60 }, { name: "Part two", amount: 40 } ]).map(&:entryable)
-    attach_file(with_file)
-
-    with_ids = Transaction::Search.new(@family, filters: { attachment_status: [ "with" ] })
-                                .transactions_scope.pluck(:id)
-    without_ids = Transaction::Search.new(@family, filters: { attachment_status: [ "without" ] })
-                                   .transactions_scope.pluck(:id)
-
-    assert_equal [ with_file.id ], with_ids
-    assert_equal [ without_file.id ], without_ids
-  end
-
   # The API's filters (Api::V1::TransactionsController#index) are attributes
   # whose defaults leave the web query exactly as it was.
   test "the defaults reproduce the web query" do
@@ -1449,16 +1310,6 @@ class Transaction::SearchTest < ActiveSupport::TestCase
     web_query = EntrySearch.apply_date_filters(web_query, filters[:start_date], nil)
 
     assert_equal web_query.to_sql, Transaction::Search.new(@family, filters:).transactions_scope.to_sql
-  end
-
-  test "include_split_parents keeps split parents next to their children" do
-    parent = create_transaction(account: @checking_account, amount: 100)
-    children = parent.split!([ { name: "One", amount: 60 }, { name: "Two", amount: 40 } ]).map(&:entryable_id)
-
-    assert_equal children.sort, search_ids
-    search = Transaction::Search.new(@family, include_split_parents: true)
-    assert_equal [ parent.entryable_id, *children ].sort, search.transactions_scope.pluck(:id).sort
-    assert_not_equal Transaction::Search.new(@family).cache_key_base, search.cache_key_base
   end
 
   # Callers such as the assistant pass user input as filters, so the caller's
@@ -1550,42 +1401,6 @@ class Transaction::SearchTest < ActiveSupport::TestCase
     search = Transaction::Search.new(@family, filters: { search: "plan", merchants: [ merchants(:netflix).name ] }, search_merchant_names: true)
     assert_equal 1, search.transactions_scope.to_sql.scan("JOIN merchants").size
     assert_equal [ by_merchant.entryable_id ], search.transactions_scope.pluck(:id)
-  end
-
-  test "budget keeps only the rows the budget drill-down counts" do
-    budget = @family.budgets.create!(start_date: 7.months.ago.beginning_of_month.to_date,
-      end_date: 7.months.ago.end_of_month.to_date, budgeted_spending: 1000, currency: "USD")
-    budget.current_user = users(:family_admin)
-    counted = create_transaction(account: @checking_account, amount: 30, date: budget.start_date + 3.days)
-    create_transaction(account: @checking_account, amount: 30, date: budget.start_date - 1.day)
-    create_transaction(account: @checking_account, amount: 500, date: budget.start_date + 3.days, kind: "funds_movement")
-
-    search = Transaction::Search.new(@family, budget:)
-    assert_equal [ counted.entryable_id ], search.transactions_scope.pluck(:id)
-    assert_includes search.cache_key_base, budget.id
-    assert_not_equal Transaction::Search.new(@family).cache_key_base, search.cache_key_base
-  end
-
-  test "cached budget totals follow each viewer's reporting accounts" do
-    Rails.stubs(:cache).returns(ActiveSupport::Cache::MemoryStore.new)
-    account_shares(:depository_shared_with_member).update!(include_in_finances: false)
-    budget = @family.budgets.create!(start_date: 7.months.ago.beginning_of_month.to_date,
-      end_date: 7.months.ago.end_of_month.to_date, budgeted_spending: 1000, currency: "USD")
-    category = categories(:food_and_drink)
-    create_transaction(account: @checking_account, amount: 40, category:, date: budget.start_date + 3.days)
-
-    totals_for = ->(user) do
-      viewer_budget = Budget.find(budget.id).tap { |b| b.current_user = user }
-      search = Transaction::Search.new(@family, filters: { categories: [ category.name ] },
-        accessible_account_ids: [ @checking_account.id ], budget: viewer_budget)
-      [ search.transactions_scope.count, search.totals ]
-    end
-
-    admin_count, admin_totals = totals_for.(users(:family_admin))
-    member_count, member_totals = totals_for.(users(:family_member))
-
-    assert_equal [ 1, Money.new(40, "USD") ], [ admin_count, admin_totals.expense_money ]
-    assert_equal [ 0, 0, Money.new(0, "USD") ], [ member_count, member_totals.count, member_totals.expense_money ]
   end
 
   private

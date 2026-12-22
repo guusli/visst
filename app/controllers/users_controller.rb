@@ -63,11 +63,6 @@ class UsersController < ApplicationController
     end
   end
 
-  def rule_prompt_settings
-    @user.update!(rule_prompt_settings_params)
-    redirect_back_or_to settings_profile_path
-  end
-
   private
     def handle_redirect(notice)
       case user_params[:redirect_to]
@@ -95,22 +90,18 @@ class UsersController < ApplicationController
       user_params[:email].present? && user_params[:email] != @user.email
     end
 
-    def rule_prompt_settings_params
-      params.require(:user).permit(:rule_prompt_dismissed_at, :rule_prompts_disabled)
-    end
-
     def user_params
-      family_attrs = [ :name, :currency, :country, :date_format, :timezone, :locale, :month_start_day, :id ]
+      family_attrs = [ :name, :currency, :country, :date_format, :timezone, :month_start_day, :id ]
       if Current.user.admin?
-        family_attrs.push(:investment_contributions_as_spending, :manual_reconciliation) # Needed for updating existing family
+        family_attrs.push(:manual_reconciliation)
         family_attrs.push(:moniker, :default_account_sharing)
         family_attrs << { enabled_currencies: [] }
       end
 
       params.require(:user).permit(
         :first_name, :last_name, :email, :profile_image, :redirect_to, :delete_profile_image, :onboarded_at,
-        :show_sidebar, :default_period, :default_account_order, :ai_enabled, :theme, :set_onboarding_preferences_at, :locale,
-        :rule_prompts_disabled, :show_balance_updates,
+        :show_sidebar, :default_period, :default_account_order, :ai_enabled, :theme, :set_onboarding_preferences_at,
+        :show_balance_updates,
         family_attributes: family_attrs
       )
     end
@@ -126,11 +117,9 @@ class UsersController < ApplicationController
       moniker_changed = family_attrs[:moniker].present? && family_attrs[:moniker] != Current.family.moniker
       sharing_changed = family_attrs[:default_account_sharing].present? && family_attrs[:default_account_sharing] != Current.family.default_account_sharing
       enabled_currencies_changed = family_attrs.key?(:enabled_currencies)
-      investment_contributions_as_spending_changed = family_attrs.key?(:investment_contributions_as_spending)
       manual_reconciliation_changed = family_attrs.key?(:manual_reconciliation)
 
-      moniker_changed || sharing_changed || enabled_currencies_changed ||
-        investment_contributions_as_spending_changed || manual_reconciliation_changed
+      moniker_changed || sharing_changed || enabled_currencies_changed || manual_reconciliation_changed
     end
 
     def ensure_admin

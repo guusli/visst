@@ -28,12 +28,9 @@ module AccountableResource
 
     # The balance change and the attribute update are one form, so they commit
     # or roll back as one. `set_current_balance` writes a valuation and the
-    # account's cached balance; before this, a validation failing on the
-    # attributes (a half-filled loan rate change, say) returned 422 with the
-    # balance half of the rejected form already committed.
-    saved = with_account_update_lock do
-      # Loan updates already hold a row-lock transaction. Use a savepoint so
-      # Rollback undoes these writes without being swallowed by that outer scope.
+    # account's cached balance, so a validation failing on the attributes must
+    # undo both.
+    saved =
       Account.transaction(requires_new: true) do
         # Handle balance update if the value actually changed
         if account_params[:balance].present? && account_params[:balance].to_d != @account.balance
@@ -72,7 +69,6 @@ module AccountableResource
         @error_message = e.record.errors.full_messages.join(", ").presence || e.message
         raise ActiveRecord::Rollback
       end
-    end
 
     unless saved
       render :edit, status: :unprocessable_entity
@@ -96,12 +92,6 @@ module AccountableResource
   end
 
   private
-    # Hook for subclasses to serialize persistence. The default takes no lock;
-    # loans override it, leaving rendering and redirects outside the lock.
-    def with_account_update_lock
-      yield
-    end
-
     # Whether `update` saved the account, for controllers that save more after it.
     def account_updated?
       @account_updated.present?

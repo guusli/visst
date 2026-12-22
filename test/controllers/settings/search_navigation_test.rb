@@ -10,7 +10,6 @@ class Settings::SearchNavigationTest < ActionDispatch::IntegrationTest
     assert_select "input[type=search][data-settings-search-target=input][data-hotkey='/']"
     assert_includes search_labels, I18n.t("settings.settings_nav.security_label")
     assert_includes search_labels, I18n.t("settings.settings_nav.bank_sync_label")
-    assert_includes search_labels, I18n.t("settings.settings_nav.api_keys_label")
   end
 
   test "search results link to the page and name its section" do
@@ -31,8 +30,6 @@ class Settings::SearchNavigationTest < ActionDispatch::IntegrationTest
     assert_response :success
     assert_includes search_labels, I18n.t("settings.settings_nav.security_label")
     assert_not_includes search_labels, I18n.t("settings.settings_nav.bank_sync_label")
-    assert_not_includes search_labels, I18n.t("settings.settings_nav.api_keys_label")
-    assert_not_includes search_labels, I18n.t("settings.settings_nav.statement_vault_label")
   end
 
   test "pages whose settings can be searched are handed to the controller" do
@@ -60,8 +57,8 @@ class Settings::SearchNavigationTest < ActionDispatch::IntegrationTest
     get settings_profile_path
 
     pages = JSON.parse(css_select("[data-controller~=settings-search]").first["data-settings-search-pages-value"])
-    assert_not_includes pages.map { |page| page["path"] }, settings_api_keys_path
-    assert_not_includes pages.map { |page| page["path"] }, settings_ai_prompts_path
+    assert_not_includes pages.map { |page| page["path"] }, settings_providers_path
+    assert_not_includes pages.map { |page| page["path"] }, settings_hosting_path
   end
 
   private

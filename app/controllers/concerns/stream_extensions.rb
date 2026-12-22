@@ -1,7 +1,7 @@
 module StreamExtensions
   extend ActiveSupport::Concern
 
-  COMPACT_VIEW_CONTEXTS = %w[account global].freeze
+  ROW_VIEW_CONTEXTS = %w[account global].freeze
   FILTERED_REFERER_PATTERN = /q\[|search=|categories|merchants|tags|types|amount|status|start_date|end_date/.freeze
 
   def stream_redirect_to(path, notice: nil, alert: nil)
@@ -12,17 +12,17 @@ module StreamExtensions
     custom_stream_redirect(path, redirect_back: true, notice: notice, alert: alert)
   end
 
-  # Explicit row-render context for compact turbo-stream replaces.
+  # Explicit row-render context for turbo-stream row replaces.
   # `view_ctx` is allowlisted ("account"/"global"); `is_filtered` distinguishes
   # an explicitly supplied false (key present) from a missing value (key
   # absent → referer fallback). Drawers (#show hidden fields) and updates
   # resolve through here so the two paths cannot disagree.
-  def assign_compact_row_context
-    @view_ctx, @is_filtered = resolve_compact_row_context
+  def assign_row_context
+    @view_ctx, @is_filtered = resolve_row_context
   end
 
-  def resolve_compact_row_context
-    view_ctx = params[:view_ctx].presence_in(COMPACT_VIEW_CONTEXTS) ||
+  def resolve_row_context
+    view_ctx = params[:view_ctx].presence_in(ROW_VIEW_CONTEXTS) ||
       fallback_view_ctx_from_referer || "global"
 
     is_filtered = if params.key?(:is_filtered)
@@ -36,8 +36,7 @@ module StreamExtensions
 
   private
     # Legacy fallback for callers that do not (yet) send explicit params:
-    # direct PATCH links, bookmarks, and the quick-edit badge before it was
-    # updated. Params win whenever present.
+    # direct PATCH links and bookmarks. Params win whenever present.
     def fallback_view_ctx_from_referer
       referer = request.referer
       return nil if referer.blank?

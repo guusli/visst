@@ -79,12 +79,11 @@ class DestroyJobTest < ActiveJob::TestCase
     DestroyJob.perform_now(item)
   end
 
-  # QuestradeItem only requires a refresh token while not scheduled for
-  # deletion, so a reset that re-ran validations would raise RecordInvalid out
-  # of the rescue and leave the job retrying with the flag still set.
-  test "resets the flag without re-running validations that depend on it" do
-    item = questrade_items(:one)
-    item.update_columns(scheduled_for_deletion: true, refresh_token: nil)
+  # A reset that re-ran validations would raise RecordInvalid out of the rescue
+  # and leave the job retrying with the flag still set.
+  test "resets the flag without re-running validations" do
+    item = enable_banking_items(:one)
+    item.update_columns(scheduled_for_deletion: true, name: nil)
     item.stubs(:destroy).raises(StandardError, "destroy failed")
 
     assert_nothing_raised { DestroyJob.perform_now(item) }
@@ -103,7 +102,7 @@ class DestroyJobTest < ActiveJob::TestCase
 
     entry = DebugLogEntry.recent.first
     assert_nil entry.account
-    assert_equal "plaid", entry.provider_key
+    assert_equal "enable_banking", entry.provider_key
     assert_equal "EnableBankingItem", entry.metadata["record_type"]
     assert_equal item.id, entry.metadata["record_id"]
     assert_not item.reload.scheduled_for_deletion?
@@ -245,7 +244,7 @@ class DestroyJobTest < ActiveJob::TestCase
   test "an error after the account delete committed is recorded as itself" do
     account = accounts(:depository)
     account.mark_for_deletion!
-    account.stubs(:move_account_statements_to_inbox).raises(StandardError, "inbox move failed")
+    fail_after_destroy(account, StandardError.new("cleanup failed"))
 
     assert_difference -> { DebugLogEntry.where(source: "DestroyJob").count }, 1 do
       DestroyJob.perform_now(account)
@@ -286,7 +285,7 @@ class DestroyJobTest < ActiveJob::TestCase
   test "a deadlock after the account delete committed is recorded instead of retried" do
     account = accounts(:depository)
     account.mark_for_deletion!
-    account.stubs(:move_account_statements_to_inbox).raises(ActiveRecord::Deadlocked, "deadlock detected")
+    fail_after_destroy(account, ActiveRecord::Deadlocked.new("deadlock detected"))
 
     assert_no_enqueued_jobs(only: DestroyJob) do
       assert_difference -> { DebugLogEntry.where(source: "DestroyJob").count }, 1 do
@@ -310,4 +309,13 @@ class DestroyJobTest < ActiveJob::TestCase
     assert_not enqueued_mid_transaction, "DestroyJob enqueued before the transaction committed"
     assert_enqueued_with job: DestroyJob
   end
+
+  private
+    # Deletes the account and then raises, like a failing after-commit step.
+    def fail_after_destroy(account, error)
+      account.define_singleton_method(:destroy) do
+        super()
+        raise error
+      end
+    end
 end

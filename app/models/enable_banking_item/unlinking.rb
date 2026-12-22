@@ -6,7 +6,6 @@ module EnableBankingItem::Unlinking
 
   # Idempotently remove all connections between this Enable Banking item and local accounts.
   # - Detaches any AccountProvider links for each EnableBankingAccount
-  # - Detaches Holdings that point at the AccountProvider links
   # Returns a per-account result payload for observability
   def unlink_all!(dry_run: false)
     results = []
@@ -25,12 +24,6 @@ module EnableBankingItem::Unlinking
 
       begin
         ActiveRecord::Base.transaction do
-          # Detach holdings for any provider links found
-          if link_ids.any?
-            Holding.where(account_provider_id: link_ids).update_all(account_provider_id: nil)
-          end
-
-          # Destroy all provider links
           links.each do |ap|
             ap.destroy!
           end

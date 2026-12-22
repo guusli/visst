@@ -111,41 +111,6 @@ class MoneyFieldCalculatorTest < ApplicationSystemTestCase
     assert_equal "true", evaluate_script("window.localStorage.getItem('moneyField.calculatorOpen')")
   end
 
-  test "an opened calculator carries over to the other money fields on the page" do
-    @user = users(:family_admin)
-    @user.update!(show_sidebar: false, show_ai_sidebar: false)
-    Security.stubs(:provider).returns(nil)
-    Security.stubs(:providers).returns([])
-    visit account_path(accounts(:investment), tab: "holdings")
-    click_on "New activity"
-
-    price = find_field("model[price]")
-    price.click
-    within(price.ancestor("[data-controller='money-field']")) do
-      find("button[aria-label='Show calculator']").click
-      assert_selector "button[aria-label='Add']"
-    end
-
-    fee = find_field("model[fee]")
-    fee.click
-    within(fee.ancestor("[data-controller='money-field']")) do
-      assert_selector "button[aria-label='Add']"
-      assert_selector "button[aria-label='Hide calculator']"
-    end
-
-    # Each button controls its own field's row, even where fields are
-    # rendered alike (a row cloned from a template).
-    pairs = page.evaluate_script(<<~JS)
-      Array.from(document.querySelectorAll("[data-controller='money-field']")).map((field) => [
-        field.querySelector("[data-money-field-target='toggle']").getAttribute("aria-controls"),
-        field.querySelector("[data-money-field-target='operators']").id
-      ])
-    JS
-    assert_operator pairs.size, :>, 1
-    pairs.each { |controls, id| assert_equal id, controls }
-    assert_equal pairs.size, pairs.map(&:last).uniq.size
-  end
-
   test "the example and the result follow the field's currency" do
     amount = find("[data-money-field-target='amount']")
     amount.click
@@ -159,18 +124,6 @@ class MoneyFieldCalculatorTest < ApplicationSystemTestCase
     amount.fill_in with: ""
     choose_currency "JPY"
     assert_selector "[data-money-field-target='amount'][placeholder='e.g. 1250+430']"
-  end
-
-  test "a caller's own placeholder stays while the row is open" do
-    visit new_credit_card_path
-    field = find_field("account[accountable_attributes][minimum_payment]")
-    field.click
-    within(field.ancestor("[data-controller='money-field']")) do
-      find("button[aria-label='Show calculator']").click
-      assert_selector "button[aria-label='Add']"
-    end
-
-    assert_selector "input[name='account[accountable_attributes][minimum_payment]'][placeholder='100']"
   end
 
   test "the row comes back after a Turbo morph resets the field's markup" do

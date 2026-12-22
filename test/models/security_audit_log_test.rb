@@ -14,18 +14,6 @@ class SecurityAuditLogTest < ActiveSupport::TestCase
     assert_includes log.errors[:event_type], "is not included in the list"
   end
 
-  test "log_api_key_created! records the api key id, name, and scopes" do
-    api_key = ApiKey.create!(user: @user, name: "Test Key", display_key: "test_key_#{SecureRandom.hex(8)}", scopes: [ "read" ]) # pipelock:ignore
-
-    log = SecurityAuditLog.log_api_key_created!(user: @user, api_key: api_key, request: @request)
-
-    assert_equal "api_key_created", log.event_type
-    assert_equal api_key.id, log.metadata["api_key_id"]
-    assert_equal "Test Key", log.metadata["name"]
-    assert_equal @user.email, log.user_email
-    assert_equal "203.0.113.5", log.ip_address
-  end
-
   test "log_password_changed! does not include the password anywhere" do
     log = SecurityAuditLog.log_password_changed!(user: @user, request: @request)
 
@@ -91,7 +79,7 @@ class SecurityAuditLogTest < ActiveSupport::TestCase
       last_name: "User",
       family: families(:dylan_family)
     )
-    log = SecurityAuditLog.log_mfa_enabled!(user: disposable_user, request: @request)
+    log = SecurityAuditLog.log_password_changed!(user: disposable_user, request: @request)
 
     disposable_user.destroy!
 

@@ -56,7 +56,7 @@ class Account::CurrentBalanceManagerTest < ActiveSupport::TestCase
   end
 
   test "all manual non cash accounts append reconciliations for current balance updates" do
-    [ Property, Vehicle, OtherAsset, Loan, OtherLiability ].each do |account_type|
+    [ Loan ].each do |account_type|
       account = @family.accounts.create!(
         name: "Test",
         balance: 1000,
@@ -587,25 +587,6 @@ class Account::CurrentBalanceManagerTest < ActiveSupport::TestCase
       assert_equal "reconciliation", Valuation.find(stale_id).kind
       assert_equal 1, @linked_account.valuations.current_anchor.count
       assert_equal "EUR", @linked_account.valuations.current_anchor.first.entry.currency
-    end
-  end
-
-  test "does not move a stale anchor forward on an investment account" do
-    investment = accounts(:investment)
-    investment.account_providers.create!(provider: create_enable_banking_account(item: enable_banking_items(:one)))
-    assert investment.linked?
-
-    day_one = Date.current
-    assert Account::CurrentBalanceManager.new(investment).set_current_balance(1000).success?
-    stale_id = investment.valuations.current_anchor.first.id
-
-    travel_to day_one + 1.day do
-      investment.entries.create!(date: day_one, name: "Withdrawal", amount: 400, currency: "USD", entryable: Transaction.new)
-
-      assert Account::CurrentBalanceManager.new(investment).set_current_balance(600).success?
-
-      assert_equal "reconciliation", Valuation.find(stale_id).kind
-      assert_equal 1, investment.valuations.current_anchor.count
     end
   end
 

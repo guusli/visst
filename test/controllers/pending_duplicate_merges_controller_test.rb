@@ -109,19 +109,6 @@ class PendingDuplicateMergesControllerTest < ActionDispatch::IntegrationTest
     assert_not_includes candidates.map(&:id), another_pending.id
   end
 
-  test "pending_duplicate_candidates only shows same account and currency" do
-    pending_transaction = create_pending_transaction(amount: -50, account: @account, currency: "USD")
-    same_account_transaction = create_transaction(amount: -50, account: @account, currency: "USD")
-    different_account_transaction = create_transaction(amount: -50, account: accounts(:investment), currency: "USD")
-    different_currency_transaction = create_transaction(amount: -50, account: @account, currency: "EUR")
-
-    candidates = pending_transaction.entryable.pending_duplicate_candidates
-
-    assert_includes candidates.map(&:id), same_account_transaction.id
-    assert_not_includes candidates.map(&:id), different_account_transaction.id
-    assert_not_includes candidates.map(&:id), different_currency_transaction.id
-  end
-
   test "create rejects merge with pending transaction" do
     pending_transaction = create_pending_transaction(amount: -50, account: @account)
     another_pending = create_pending_transaction(amount: -50, account: @account)
@@ -149,22 +136,6 @@ class PendingDuplicateMergesControllerTest < ActionDispatch::IntegrationTest
       post transaction_pending_duplicate_merges_path(pending_transaction), params: {
         pending_duplicate_merges: {
           posted_entry_id: said_no.id
-        }
-      }
-    end
-
-    assert_redirected_to transactions_path
-    assert_equal "Invalid transaction selected for merge", flash[:alert]
-  end
-
-  test "create rejects merge with transaction from different account" do
-    pending_transaction = create_pending_transaction(amount: -50, account: @account)
-    different_account_transaction = create_transaction(amount: -50, account: accounts(:investment))
-
-    assert_no_difference "Entry.count" do
-      post transaction_pending_duplicate_merges_path(pending_transaction), params: {
-        pending_duplicate_merges: {
-          posted_entry_id: different_account_transaction.id
         }
       }
     end
@@ -213,7 +184,7 @@ class PendingDuplicateMergesControllerTest < ActionDispatch::IntegrationTest
       # Mark it as pending by adding extra metadata
       transaction.entryable.update!(
         extra: {
-          "simplefin" => {
+          "enable_banking" => {
             "pending" => true
           }
         }

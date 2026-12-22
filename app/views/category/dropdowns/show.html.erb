@@ -37,7 +37,7 @@
           <%# Shown by category-quick-create when the search matches no existing category name. %>
           <%# Creating goes through the same update form as picking a row, so the list row %>
           <%# refreshes and the "create a rule?" prompt still appears. %>
-          <%= form_with url: transaction_category_path(@transaction.entry, grouped: params[:grouped]),
+          <%= form_with url: transaction_category_path(@transaction.entry),
                         method: :patch,
                         data: { turbo_frame: "category_dropdown", category_quick_create_target: "assignForm" } do |f| %>
             <%= hidden_field_tag "entry[entryable_type]", "Transaction", id: nil %>
@@ -124,7 +124,7 @@
           <%= button_to transaction_path(@transaction.entry),
                       method: :patch,
                       data: { turbo_frame: dom_id(@transaction.entry) },
-                      params: { grouped: params[:grouped], entry: { entryable_type: "Transaction", entryable_attributes: { id: @transaction.id, category_id: nil } } },
+                      params: { entry: { entryable_type: "Transaction", entryable_attributes: { id: @transaction.id, category_id: nil } } },
                       class: "flex text-sm font-medium items-center gap-2 text-secondary w-full rounded-lg p-2 hover:bg-container-inset-hover" do %>
             <%= icon("minus") %>
 
@@ -142,23 +142,12 @@
           <% end %>
         <% end %>
 
-        <% if @transaction.splittable? %>
-          <%= link_to new_transaction_split_path(@transaction.entry),
-                  class: "flex text-sm font-medium items-center gap-2 text-secondary w-full rounded-lg p-2 hover:bg-container-inset-hover",
-                  data: { turbo_frame: "modal" } do %>
-            <%= icon("split") %>
-
-            <p><%= t("splits.show.button") %></p>
-          <% end %>
-        <% end %>
-
         <div class="flex text-sm font-medium items-center gap-2 text-secondary w-full rounded-lg p-2">
           <div class="flex items-center gap-2">
             <%= form_with url: transaction_path(@transaction.entry),
                         method: :patch,
                         data: { controller: "auto-submit-form" } do |f| %>
               <%= f.hidden_field "entry[excluded]", value: !@transaction.entry.excluded %>
-              <%= hidden_field_tag :grouped, "true" if params[:grouped] == "true" %>
               <%= f.check_box "entry[excluded]",
                           checked: @transaction.entry.excluded,
                           class: "checkbox checkbox--light",

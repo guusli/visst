@@ -46,19 +46,6 @@ class Settings::ProfilesControllerTest < ActionDispatch::IntegrationTest
     assert_not_includes response.body, invitations(:two).token
   end
 
-  test "intro user sees profile without settings navigation" do
-    sign_in @intro_user
-    get settings_profile_path
-
-    assert_response :success
-    assert_select "#mobile-settings-nav", count: 0
-    assert_select "h2", text: I18n.t("settings.profiles.show.household_title"), count: 0
-    assert_select "[data-action='app-layout#openMobileSidebar']", count: 0
-    assert_select "[data-action='app-layout#closeMobileSidebar']", count: 0
-    assert_select "[data-action='app-layout#toggleLeftSidebar']", count: 0
-    assert_select "[data-action='app-layout#toggleRightSidebar']", count: 0
-  end
-
   test "invitation delete dialog shows the email as stored" do
     invitation = invitations(:one)
     sign_in @admin

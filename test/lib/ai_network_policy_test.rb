@@ -51,12 +51,6 @@ class AiNetworkPolicyTest < ActiveSupport::TestCase
     assert_includes output, "test/test_helper.rb: VCR ignore_request"
   end
 
-  test "with_ai_live refuses to open the network outside a live or recording run" do
-    with_env_overrides("AI_LIVE" => nil, "RECORD_CASSETTES" => nil) do
-      assert_raises(ArgumentError) { with_ai_live { flunk "the network was opened" } }
-    end
-  end
-
   test "closing the network again is allowed" do
     output, status = run_policy(with_test_file("WebMock.disable_net_connect!(allow_localhost: true)\nWebMock.reset!"))
 

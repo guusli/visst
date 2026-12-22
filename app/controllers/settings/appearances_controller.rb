@@ -12,7 +12,6 @@ class Settings::AppearancesController < ApplicationController
   def update
     @user = Current.user
     @user.with_locked_preferences do |updated_prefs|
-      updated_prefs["show_split_grouped"] = params.dig(:user, :show_split_grouped) == "1" if params.dig(:user, :show_split_grouped)
       updated_prefs["dashboard_two_column"] = params.dig(:user, :dashboard_two_column) == "1" if params.dig(:user, :dashboard_two_column)
       updated_prefs["disable_modal_click_outside"] = params.dig(:user, :disable_modal_click_outside) == "1" if params.dig(:user, :disable_modal_click_outside)
       # "Always expand" account groups on the dashboard balance sheet. The form
@@ -28,18 +27,6 @@ class Settings::AppearancesController < ApplicationController
         valid_keys = Accountable::TYPES.map(&:underscore)
         selected = (account_groups.is_a?(Array) ? account_groups : [ account_groups ])
         updated_prefs["always_expanded_account_groups"] = selected.select { |k| valid_keys.include?(k) }
-      end
-
-      if params.dig(:user, :transactions_compact)
-        updated_prefs["transactions_compact"] = params.dig(:user, :transactions_compact) == "1"
-      end
-
-      if params.dig(:user, :transactions_group_by_date)
-        updated_prefs["transactions_group_by_date"] = params.dig(:user, :transactions_group_by_date) == "1"
-      end
-
-      if params.dig(:user, :transactions_show_notes)
-        updated_prefs["transactions_show_notes"] = params.dig(:user, :transactions_show_notes) == "1"
       end
 
       if params.dig(:user, :transactions_per_page)

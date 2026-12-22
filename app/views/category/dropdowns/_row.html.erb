@@ -10,7 +10,6 @@
       data: { filter_name: category.display_name } do %>
   <%= button_to transaction_category_path(
         @transaction.entry,
-        grouped: params[:grouped],
         entry: {
           entryable_type: "Transaction",
           entryable_attributes: { id: @transaction.id, category_id: category.id }

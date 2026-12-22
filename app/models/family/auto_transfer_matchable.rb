@@ -57,7 +57,6 @@ module Family::AutoTransferMatchable
     include_rejected: true,
     restrict_cross_currency_to_linked_accounts: false,
     require_common_writer: false,
-    exclude_same_connection_pairs: false,
     require_compatible_categories: false,
     displace_pending_cross_currency: false,
     on_or_after: nil
@@ -85,7 +84,6 @@ module Family::AutoTransferMatchable
         include_rejected:,
         restrict_cross_currency_to_linked_accounts:,
         require_common_writer:,
-        exclude_same_connection_pairs:,
         require_compatible_categories:,
         displace_pending_cross_currency:,
         lower_exchange_rate_bound: 1 - exchange_rate_tolerance,
@@ -170,10 +168,6 @@ module Family::AutoTransferMatchable
         # Only pair accounts that at least one member can write to on both sides, so
         # someone can always confirm or reject the match.
         require_common_writer: true,
-        # Pairs a provider already links from its own feed, such as two balances
-        # of one connection (Provider::Base.auto_match_exclusion_sql), are never
-        # guessed here; the manual dialog still offers them.
-        exclude_same_connection_pairs: true,
         # A cross-currency guess between two categorized transactions in different
         # categories (a fuel purchase against an income) is not one movement of
         # money. One uncategorized leg still matches, since providers often
@@ -212,13 +206,10 @@ module Family::AutoTransferMatchable
         transfer = find_or_create_transfer!(match)
         next unless transfer
 
-        created_transfers << transfer if transfer.previously_new_record?
         used_transaction_ids << match.inflow_transaction_id
         used_transaction_ids << match.outflow_transaction_id
       end
     end
-
-    sync_principal_only_loan_accounts(created_transfers)
   end
 
   private
@@ -271,17 +262,6 @@ module Family::AutoTransferMatchable
 
     def transfer_match_legs(candidate)
       [ candidate.inflow_transaction_id, candidate.outflow_transaction_id ]
-    end
-
-    # A principal-only loan replays a linked transfer as principal. The balance
-    # was materialized before this match existed, so re-sync from the transfer's
-    # entry dates.
-    def sync_principal_only_loan_accounts(transfers)
-      transfers.each do |transfer|
-        next unless transfer.principal_only_loan_transfer?
-
-        transfer.sync_account_later
-      end
     end
 
     # The hint's candidate pairs for `transactions`: the narrower hint window and
@@ -537,20 +517,6 @@ module Family::AutoTransferMatchable
       SQL
     end
 
-    # With :exclude_same_connection_pairs, drops pairs that any registered provider
-    # adapter excludes through Provider::Base.auto_match_exclusion_sql. Applied in
-    # both UNION branches, since two balances of one connection may share a
-    # currency or not. Only auto_match_transfers! sets it (see the comment there);
-    # the manual "match as transfer" dialog leaves it off.
-    def provider_exclusion_condition_sql
-      exclusions = Provider::Factory.registered_adapters.filter_map do |adapter|
-        adapter.auto_match_exclusion_sql("inflow_accounts", "outflow_accounts")
-      end
-      return "TRUE" if exclusions.empty?
-
-      "(:exclude_same_connection_pairs = FALSE OR NOT (#{exclusions.map { |sql| "(#{sql})" }.join(" OR ")}))"
-    end
-
     # Mirrors Account.writable_by for the `writers` row: owner or full_control share.
     def writer_can_write_sql(accounts_alias)
       <<~SQL.squish
@@ -620,8 +586,6 @@ module Family::AutoTransferMatchable
     # newlines) into single spaces -- a `--` SQL line comment anywhere in this heredoc would
     # swallow the remainder of the query. Put explanatory comments here in Ruby instead.
     def transfer_match_candidates_sql
-      provider_exclusion_condition = provider_exclusion_condition_sql
-
       <<~SQL.squish
         SELECT transfer_match_candidates.*
         FROM (
@@ -681,7 +645,6 @@ module Family::AutoTransferMatchable
             (:window_end IS NULL OR (inflow_candidates.date <= :window_end AND outflow_candidates.date <= :window_end)) AND
             (:on_or_after IS NULL OR inflow_candidates.date >= :on_or_after OR outflow_candidates.date >= :on_or_after) AND
             (:include_rejected = TRUE OR rejected_transfers.id IS NULL) AND
-            #{provider_exclusion_condition} AND
             #{common_writer_condition_sql}
           UNION ALL
           SELECT
@@ -782,7 +745,6 @@ module Family::AutoTransferMatchable
               outflow_txns.category_id IS NULL OR
               inflow_txns.category_id = outflow_txns.category_id
             ) AND
-            #{provider_exclusion_condition} AND
             #{common_writer_condition_sql}
         ) transfer_match_candidates
         ORDER BY

@@ -11,20 +11,6 @@ clean_syncs:
   queue: "scheduled"
   description: "Cleans up stale syncs"
 
-run_security_health_checks:
-  cron: "0 2 * * 1-5" # 2:00 AM EST / 3:00 AM EDT (NY time) Monday through Friday
-  class: "SecurityHealthCheckJob"
-  active_job: true
-  queue: "scheduled"
-  description: "Runs security health checks to detect issues with security data"
-
-deliver_ai_generations:
-  cron: "*/15 * * * *"
-  class: "Ai::GenerationDeliveryJob"
-  active_job: true
-  queue: "scheduled"
-  description: "Re-enqueues AI generation steps whose job was refused, lost or died before it committed"
-
 sync_scheduled_items:
   cron: "*/15 * * * *" # SyncSchedule::TICK
   class: "SyncScheduledItemsJob"

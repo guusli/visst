@@ -15,16 +15,12 @@ class UI::PeriodPicker < ApplicationComponent
   #
   # NOTE: `url` must be a path without a query string; pass query state via
   # `extra_params` so the picker can compose `?period=…` cleanly.
-  attr_reader :selected, :selected_key, :url, :frame, :extra_params, :custom_extra_params, :placement, :options
+  attr_reader :selected, :selected_key, :url, :frame, :extra_params, :custom_extra_params, :placement
 
-  # `options` narrows the menu to [key, label] pairs, for a chart that offers
-  # its own timescales under the shared period keys (the loan chart). Without
-  # it every Period is offered under its own short label.
-  #
   # `custom_extra_params` replaces `extra_params` on the custom row, for a page
   # whose presets drop state tied to the range they replace (the account page's
   # dragged activity dates) while re-applying that range keeps it.
-  def initialize(selected:, url:, frame: nil, extra_params: {}, custom_extra_params: nil, placement: "bottom-end", options: nil)
+  def initialize(selected:, url:, frame: nil, extra_params: {}, custom_extra_params: nil, placement: "bottom-end")
     @selected = selected
     @selected_key = selected.respond_to?(:key) ? selected.key : selected.to_s
     @url = url
@@ -32,19 +28,14 @@ class UI::PeriodPicker < ApplicationComponent
     @extra_params = (extra_params || {}).symbolize_keys
     @custom_extra_params = custom_extra_params&.symbolize_keys || @extra_params
     @placement = placement
-    @options = options
   end
 
   # [key, label] pairs, in menu order.
   def items
-    options || Period.key_options
+    Period.key_options
   end
 
   def selected_label
-    # A chart that supplies its own timescales labels them itself.
-    option_label = options&.to_h&.fetch(selected_key, nil)
-    return option_label if option_label
-
     # A custom range's own label is just "Custom", which says nothing about what
     # the chart is showing. Show the dates instead.
     return selected.label_range if custom_selected?
@@ -57,13 +48,6 @@ class UI::PeriodPicker < ApplicationComponent
   # date range (drag-selected on a chart) rather than one of PERIODS.
   def custom_selected?
     selected_key.blank? && selected.is_a?(Period)
-  end
-
-  # The trailing custom row belongs to the full Period menu. A chart that
-  # narrows the menu to its own timescales offers no custom range, so the row
-  # would be a choice that chart cannot show.
-  def custom_row?
-    options.nil? && custom_selected?
   end
 
   def selected?(key)

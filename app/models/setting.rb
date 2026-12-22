@@ -17,34 +17,10 @@ class Setting < RailsSettings::Base
   field :openai_model, type: :string, default: ENV["OPENAI_MODEL"]
   field :openai_json_mode, type: :string, default: ENV["LLM_JSON_MODE"]
   field :openai_request_timeout, type: :integer, default: integer_from_env("OPENAI_REQUEST_TIMEOUT")
-  field :anthropic_access_token, type: :string, default: ENV["ANTHROPIC_ACCESS_TOKEN"].presence || ENV["ANTHROPIC_API_KEY"].presence
-  field :anthropic_model, type: :string, default: ENV["ANTHROPIC_MODEL"]
-  field :anthropic_base_url, type: :string, default: ENV["ANTHROPIC_BASE_URL"]
-  field :llm_provider, type: :string, default: ENV.fetch("LLM_PROVIDER", "openai")
 
-  # Jev (TypeSafe), a decision model, not an LLM: TypeSafe's own endpoint or a
-  # TypeSafe-style server at …/v1/systemone (Ai::LegacyEnvConfig::Jev).
-  # Deliberately no OPENROUTER_API_KEY fallback: an operator holding that key
-  # for an unrelated purpose should not silently enable Jev.
-  field :jev_api_key, type: :string, default: ENV["JEV_API_KEY"]
-  field :jev_endpoint, type: :string, default: ENV["JEV_ENDPOINT"]
-  field :jev_model, type: :string, default: ENV["JEV_MODEL"]
-  # Which model categorizes every family's transactions: "llm" (the default) or "jev".
-  # CATEGORIZATION_PROVIDER overrides it (Ai::LegacyEnvConfig.categorization_provider).
-  field :categorization_provider, type: :string, default: nil
-
-  # LLM token budget (applies to every outbound LLM call). Defaults track
-  # Ollama's historical 2048-token baseline so local small-context models work
-  # out of the box. ENV overrides Setting at read time in Provider::Openai.
-  field :llm_context_window, type: :integer, default: integer_from_env("LLM_CONTEXT_WINDOW")
-  field :llm_max_response_tokens, type: :integer, default: integer_from_env("LLM_MAX_RESPONSE_TOKENS")
+  # How many transactions one AI request carries. Lower it for a small local model.
   field :llm_max_items_per_call, type: :integer, default: integer_from_env("LLM_MAX_ITEMS_PER_CALL")
 
-  # On, for one household on a local model with one worker process: the AI queues are taken in
-  # lane order (Ai::LaneFetch), and each local model host has a gate where waiting requests go
-  # first and interrupt background work (Ai::Sequencer.gate_for). Off, the default: prompt and
-  # background work take turns, and a local server queues requests itself.
-  field :ai_local_chat_first, type: :boolean, default: ENV["AI_LOCAL_CHAT_FIRST"] == "true"
   field :brand_fetch_client_id, type: :string, default: ENV["BRAND_FETCH_CLIENT_ID"]
   field :brand_fetch_high_res_logos, type: :boolean, default: ENV.fetch("BRAND_FETCH_HIGH_RES_LOGOS", "false") == "true"
 
@@ -105,21 +81,6 @@ class Setting < RailsSettings::Base
   end
 
   field :exchange_rate_provider, type: :string, default: -> { exchange_rate_provider_from_env || DEFAULT_EXCHANGE_RATE_PROVIDER }
-  DEFAULT_SECURITIES_PROVIDER = "twelve_data"
-
-  field :securities_provider, type: :string, default: -> { ENV["SECURITIES_PROVIDER"].presence || DEFAULT_SECURITIES_PROVIDER }
-
-  # Multi-provider: comma-separated list of enabled securities providers
-  field :securities_providers, type: :string, default: ENV.fetch("SECURITIES_PROVIDERS", "")
-
-  # New provider API keys (encrypted at rest — see EncryptedSettingFields below)
-  field :tiingo_api_key, type: :string, default: ENV["TIINGO_API_KEY"]
-  field :eodhd_api_key, type: :string, default: ENV["EODHD_API_KEY"]
-  field :alpha_vantage_api_key, type: :string, default: ENV["ALPHA_VANTAGE_API_KEY"]
-  field :tinkoff_invest_api_key, type: :string, default: ENV["TINKOFF_INVEST_API_KEY"]
-  # Mansa API (mansaapi.com) — African exchanges, including NGX (Nigeria),
-  # which none of the providers above cover. See Provider::Mansa.
-  field :mansa_api_key, type: :string, default: ENV["MANSA_API_KEY"]
 
   # Transparent encryption for API key fields.  The `field` macro defines the
   # raw getter/setter on the class.  By prepending this module we intercept
@@ -131,14 +92,7 @@ class Setting < RailsSettings::Base
   module EncryptedSettingFields
     ENCRYPTED_FIELDS = %i[
       twelve_data_api_key
-      tiingo_api_key
-      eodhd_api_key
-      alpha_vantage_api_key
-      tinkoff_invest_api_key
-      mansa_api_key
       openai_access_token
-      anthropic_access_token
-      jev_api_key
     ].freeze
 
     ENCRYPTED_FIELDS.each do |field_name|
@@ -217,25 +171,12 @@ class Setting < RailsSettings::Base
     prepend EncryptedSettingFields
   end
 
-  def self.enabled_securities_providers
-    plural = ENV["SECURITIES_PROVIDERS"].presence || securities_providers.presence
-    if plural.present?
-      plural.to_s.split(",").map(&:strip).reject(&:blank?)
-    else
-      # Backward compat: fall back to singular setting
-      [ ENV["SECURITIES_PROVIDER"].presence || securities_provider.presence ].compact
-    end
-  end
-
   field :syncs_include_pending, type: :boolean, default: true
   field :auto_sync_enabled, type: :boolean, default: ENV.fetch("AUTO_SYNC_ENABLED", "1") == "1"
   field :auto_sync_time, type: :string, default: ENV.fetch("AUTO_SYNC_TIME", "02:22")
   field :auto_sync_timezone, type: :string, default: ENV.fetch("AUTO_SYNC_TIMEZONE", "UTC")
 
-  # Daily market data (security price) import — mirrors auto_sync_* above.
-  # Default time intentionally unchanged from the previous hardcoded
-  # config/schedule.yml entry (22:00 UTC, ~1h after NYSE close) so existing
-  # installations see no behavior change unless they actively reconfigure it.
+  # Daily exchange rate import, on a schedule of its own like auto_sync_* above.
   field :market_data_sync_enabled, type: :boolean, default: ENV.fetch("MARKET_DATA_SYNC_ENABLED", "1") == "1"
 
   # The page cache (see PageCache). Each value comes from its environment
@@ -326,14 +267,6 @@ class Setting < RailsSettings::Base
   class << self
     alias_method :raw_onboarding_state, :onboarding_state
     alias_method :raw_onboarding_state=, :onboarding_state=
-    alias_method :raw_openai_model, :openai_model
-    alias_method :raw_openai_model=, :openai_model=
-    alias_method :raw_llm_provider, :llm_provider
-
-    # The env var wins over a stored choice, like the other AI settings.
-    def llm_provider
-      ENV["LLM_PROVIDER"].presence || raw_llm_provider
-    end
 
     def onboarding_state
       value = raw_onboarding_state
@@ -346,18 +279,6 @@ class Setting < RailsSettings::Base
       validate_onboarding_state!(state)
       self.require_invite_for_signup = state == "invite_only"
       self.raw_onboarding_state = state
-    end
-
-    def openai_model=(value)
-      old_value = raw_openai_model
-      self.raw_openai_model = value
-
-      if old_value != value && old_value.present?
-        Rails.logger.info("OpenAI model changed from #{old_value} to #{value}, clearing AI cache for all families")
-        Family.find_each do |family|
-          ClearAiCacheJob.perform_later(family)
-        end
-      end
     end
 
     # Support dynamic field access via bracket notation
