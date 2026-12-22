@@ -36,26 +36,6 @@ class ExchangeRate::ImporterTest < ActiveSupport::TestCase
     assert_equal 1.3, db_rates[0].rate
     assert_equal 1.4, db_rates[1].rate
     assert_equal 1.5, db_rates[2].rate
-    assert_not ExchangeRatePair.find_by!(from_currency: "USD", to_currency: "EUR").quoted_directly?
-  end
-
-  test "records that the provider answered a pair with neither side USD" do
-    ExchangeRate.delete_all
-    ExchangeRatePair.delete_all
-
-    @provider.expects(:fetch_exchange_rates)
-             .with(from: "KZT", to: "RUB", start_date: get_provider_fetch_start_date(Date.current), end_date: Date.current)
-             .returns(provider_success_response([ OpenStruct.new(from: "KZT", to: "RUB", date: Date.current, rate: 0.16) ]))
-
-    ExchangeRate::Importer.new(
-      exchange_rate_provider: @provider,
-      from: "KZT",
-      to: "RUB",
-      start_date: Date.current,
-      end_date: Date.current
-    ).import_provider_rates
-
-    assert ExchangeRatePair.find_by!(from_currency: "KZT", to_currency: "RUB").quoted_directly?
   end
 
   test "syncs diff when some rates already exist" do
@@ -419,62 +399,12 @@ class ExchangeRate::ImporterTest < ActiveSupport::TestCase
     assert_not ExchangeRate.exists?(from_currency: "XYZ", to_currency: "BTC")
   end
 
-  test "imports a cross from same-day USD legs and carries the cross over a gap" do
-    ExchangeRate.delete_all
-    window = { start_date: get_provider_fetch_start_date(1.day.ago.to_date), end_date: Date.current }
-
-    @provider.expects(:fetch_exchange_rates).with(from: "KZT", to: "RUB", **window)
-             .returns(provider_error_response(StandardError.new("no KZT/RUB")))
-    @provider.expects(:fetch_exchange_rates).with(from: "KZT", to: "USD", **window)
-             .returns(provider_success_response([
-               OpenStruct.new(from: "KZT", to: "USD", date: 1.day.ago.to_date, rate: 0.002),
-               OpenStruct.new(from: "KZT", to: "USD", date: Date.current, rate: 0.0022)
-             ]))
-    @provider.expects(:fetch_exchange_rates).with(from: "USD", to: "RUB", **window)
-             .returns(provider_success_response([ OpenStruct.new(from: "USD", to: "RUB", date: 1.day.ago.to_date, rate: 80) ]))
-
-    ExchangeRate::Importer.new(
-      exchange_rate_provider: @provider,
-      from: "KZT",
-      to: "RUB",
-      start_date: 1.day.ago.to_date,
-      end_date: Date.current
-    ).import_provider_rates
-
-    rates = ExchangeRate.where(from_currency: "KZT", to_currency: "RUB").order(:date).pluck(:rate).map(&:to_f)
-    assert_equal [ 0.16, 0.16 ], rates
-    assert_equal 2, ExchangeRate.where(from_currency: "RUB", to_currency: "KZT").count
-  end
-
-  test "derives a pair from its USD legs when the provider answers it with no rates" do
-    ExchangeRate.delete_all
-    window = { start_date: get_provider_fetch_start_date(Date.current), end_date: Date.current }
-
-    @provider.expects(:fetch_exchange_rates).with(from: "KZT", to: "RUB", **window).returns(provider_success_response([]))
-    @provider.expects(:fetch_exchange_rates).with(from: "KZT", to: "USD", **window)
-             .returns(provider_success_response([ OpenStruct.new(from: "KZT", to: "USD", date: Date.current, rate: 0.002) ]))
-    @provider.expects(:fetch_exchange_rates).with(from: "USD", to: "RUB", **window)
-             .returns(provider_success_response([ OpenStruct.new(from: "USD", to: "RUB", date: Date.current, rate: 80) ]))
-
-    ExchangeRate::Importer.new(
-      exchange_rate_provider: @provider,
-      from: "KZT",
-      to: "RUB",
-      start_date: Date.current,
-      end_date: Date.current
-    ).import_provider_rates
-
-    assert_equal 0.16, ExchangeRate.find_by!(from_currency: "KZT", to_currency: "RUB", date: Date.current).rate.to_f
-  end
-
-  test "reports the direct failure when a USD leg fails too" do
+  test "reports a pair the provider cannot fetch" do
     ExchangeRate.delete_all
     window = { start_date: get_provider_fetch_start_date(Date.current), end_date: Date.current }
 
     @provider.expects(:fetch_exchange_rates).with(from: "KZT", to: "RUB", **window)
              .returns(provider_error_response(StandardError.new("no KZT/RUB")))
-    @provider.expects(:fetch_exchange_rates).with(from: "KZT", to: "USD", **window)
-             .returns(provider_error_response(StandardError.new("no KZT/USD")))
     Sentry.expects(:capture_exception).with do |error, options|
       error.is_a?(ExchangeRate::Importer::MissingExchangeRateError) &&
         error.message.include?("Provider error: no KZT/RUB") &&
@@ -492,27 +422,10 @@ class ExchangeRate::ImporterTest < ActiveSupport::TestCase
     assert_equal 0, ExchangeRate.count
   end
 
-  test "does not derive a pair the provider has quoted before from its USD legs" do
-    ExchangeRate.delete_all
-    ExchangeRatePair.record_direct_quote(from: "KZT", to: "RUB")
-
-    @provider.expects(:fetch_exchange_rates).once.returns(provider_error_response(StandardError.new("timeout")))
-
-    ExchangeRate::Importer.new(
-      exchange_rate_provider: @provider,
-      from: "KZT",
-      to: "RUB",
-      start_date: Date.current,
-      end_date: Date.current
-    ).import_provider_rates
-
-    assert_equal 0, ExchangeRate.count
-  end
-
   test "handles rate limit error gracefully" do
     ExchangeRate.delete_all
 
-    rate_limit_error = Provider::TwelveData::RateLimitError.new("Rate limit exceeded")
+    rate_limit_error = Provider::Frankfurter::RateLimitError.new("Rate limit exceeded")
 
     @provider.expects(:fetch_exchange_rates).once.returns(
       provider_error_response(rate_limit_error)
@@ -623,11 +536,9 @@ class ExchangeRate::ImporterTest < ActiveSupport::TestCase
     assert_equal 10.days.ago.to_date, pair.first_provider_rate_on
   end
 
-  test "first_provider_rate_on is reset when Frankfurter replaces a keyless Twelve Data" do
+  test "first_provider_rate_on is reset when Frankfurter replaces an earlier provider" do
     ExchangeRate.delete_all
     ExchangeRatePair.delete_all
-    Setting.stubs(:exchange_rate_provider).returns("twelve_data")
-    Setting.stubs(:twelve_data_api_key).returns(nil)
 
     ExchangeRatePair.create!(
       from_currency: "USD", to_currency: "EUR",
@@ -642,42 +553,18 @@ class ExchangeRate::ImporterTest < ActiveSupport::TestCase
 
     @provider.expects(:fetch_exchange_rates).returns(provider_response)
 
-    with_env_overrides("EXCHANGE_RATE_PROVIDER" => nil, "TWELVE_DATA_API_KEY" => nil) do
-      ExchangeRate::Importer.new(
-        exchange_rate_provider: @provider,
-        from: "USD",
-        to: "EUR",
-        start_date: 30.days.ago.to_date,
-        end_date: Date.current,
-        clear_cache: true
-      ).import_provider_rates
-    end
+    ExchangeRate::Importer.new(
+      exchange_rate_provider: @provider,
+      from: "USD",
+      to: "EUR",
+      start_date: 30.days.ago.to_date,
+      end_date: Date.current,
+      clear_cache: true
+    ).import_provider_rates
 
     pair = ExchangeRatePair.find_by!(from_currency: "USD", to_currency: "EUR")
     assert_equal "frankfurter", pair.provider_name
     assert_equal 3.days.ago.to_date, pair.first_provider_rate_on
-  end
-
-  test "pair metadata keeps the name of the provider that fetched, even if settings change mid-import" do
-    ExchangeRate.delete_all
-    ExchangeRatePair.delete_all
-    Setting.stubs(:exchange_rate_provider).returns("twelve_data")
-    Setting.stubs(:twelve_data_api_key).returns(nil)
-
-    provider_response = provider_success_response([
-      OpenStruct.new(from: "USD", to: "EUR", date: 3.days.ago.to_date, rate: 1.3),
-      OpenStruct.new(from: "USD", to: "EUR", date: Date.current,        rate: 1.5)
-    ])
-
-    with_env_overrides("EXCHANGE_RATE_PROVIDER" => nil, "TWELVE_DATA_API_KEY" => nil) do
-      # A Twelve Data key is saved while the keyless Frankfurter fallback is fetching.
-      Provider::Frankfurter.any_instance.expects(:fetch_exchange_rates)
-        .with { ENV["TWELVE_DATA_API_KEY"] = "new-key" }.returns(provider_response)
-
-      ExchangeRate.import_provider_rates(from: "USD", to: "EUR", start_date: 30.days.ago.to_date, end_date: Date.current, clear_cache: true)
-    end
-
-    assert_equal "frankfurter", ExchangeRatePair.find_by!(from_currency: "USD", to_currency: "EUR").provider_name
   end
 
   test "first_provider_rate_on is NOT moved forward when provider shrinks coverage" do
@@ -771,32 +658,6 @@ class ExchangeRate::ImporterTest < ActiveSupport::TestCase
       from: "USD",
       to: "EUR",
       start_date: 30.days.ago.to_date,
-      end_date: Date.current
-    ).import_provider_rates
-  end
-
-  test "clamps provider fetch to max_history_days when provider exposes limit" do
-    ExchangeRate.delete_all
-    ExchangeRatePair.delete_all
-
-    @provider.stubs(:max_history_days).returns(10)
-
-    provider_response = provider_success_response([
-      OpenStruct.new(from: "USD", to: "EUR", date: Date.current, rate: 1.5)
-    ])
-
-    expected_start = Date.current - 10.days
-    @provider.expects(:fetch_exchange_rates)
-             .with(from: "USD", to: "EUR",
-                   start_date: expected_start,
-                   end_date: Date.current)
-             .returns(provider_response)
-
-    ExchangeRate::Importer.new(
-      exchange_rate_provider: @provider,
-      from: "USD",
-      to: "EUR",
-      start_date: 60.days.ago.to_date,
       end_date: Date.current
     ).import_provider_rates
   end

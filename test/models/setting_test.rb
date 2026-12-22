@@ -238,62 +238,20 @@ class SettingTest < ActiveSupport::TestCase
   end
 
   test "reencrypt_secrets_from leaves current and undecryptable values alone" do
+    old_key = "old-secret-key-base-" + "d" * 64
     Setting.openai_access_token = "sk-current"
-    other_ciphertext = old_setting_encryptor("unrelated-" + "c" * 64).encrypt_and_sign("sk-lost")
-    store_raw_setting("twelve_data_api_key", other_ciphertext)
-
-    results = Setting.reencrypt_secrets_from("old-secret-key-base-" + "d" * 64, dry_run: false)
-
-    assert_equal :current, results[:openai_access_token]
-    assert_equal :not_decryptable, results[:twelve_data_api_key]
+    assert_equal :current, Setting.reencrypt_secrets_from(old_key, dry_run: false)[:openai_access_token]
     assert_equal "sk-current", Setting.openai_access_token
-    assert_equal other_ciphertext, Setting.find_by(var: "twelve_data_api_key").value
 
-    Setting.where(var: "twelve_data_api_key").delete_all
-    assert_equal :not_stored, Setting.reencrypt_secrets_from("old-secret-key-base-" + "d" * 64, dry_run: false)[:twelve_data_api_key]
+    other_ciphertext = old_setting_encryptor("unrelated-" + "c" * 64).encrypt_and_sign("sk-lost")
+    store_raw_setting("openai_access_token", other_ciphertext)
+    assert_equal :not_decryptable, Setting.reencrypt_secrets_from(old_key, dry_run: false)[:openai_access_token]
+    assert_equal other_ciphertext, Setting.find_by(var: "openai_access_token").value
+
+    Setting.where(var: "openai_access_token").delete_all
+    assert_equal :not_stored, Setting.reencrypt_secrets_from(old_key, dry_run: false)[:openai_access_token]
   ensure
     Setting.openai_access_token = nil
-    Setting.twelve_data_api_key = nil
-  end
-
-  test "the exchange-rate default reads ENV at read time" do
-    Setting.where(var: "exchange_rate_provider").delete_all
-    Setting.clear_cache
-
-    with_env_overrides("EXCHANGE_RATE_PROVIDER" => "moex_public") do
-      assert_equal "moex_public", Setting.exchange_rate_provider
-    end
-
-    with_env_overrides("EXCHANGE_RATE_PROVIDER" => "") do
-      assert_equal "twelve_data", Setting.exchange_rate_provider
-    end
-
-    with_env_overrides("EXCHANGE_RATE_PROVIDER" => nil) do
-      assert_equal "twelve_data", Setting.exchange_rate_provider
-    end
-  end
-
-  test "the exchange-rate default ignores padding and case in ENV" do
-    Setting.where(var: "exchange_rate_provider").delete_all
-    Setting.clear_cache
-
-    with_env_overrides("EXCHANGE_RATE_PROVIDER" => " Frankfurter ") do
-      assert_equal "frankfurter", Setting.exchange_rate_provider
-    end
-
-    with_env_overrides("EXCHANGE_RATE_PROVIDER" => "  ") do
-      assert_equal "twelve_data", Setting.exchange_rate_provider
-    end
-  end
-
-  test "a saved exchange-rate provider wins over the ENV default" do
-    Setting.exchange_rate_provider = "frankfurter"
-
-    with_env_overrides("EXCHANGE_RATE_PROVIDER" => "moex_public") do
-      assert_equal "frankfurter", Setting.exchange_rate_provider
-    end
-  ensure
-    Setting.exchange_rate_provider = nil
   end
 
   test "reencrypt_secrets_from rejects a blank old key" do

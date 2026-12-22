@@ -112,14 +112,11 @@ runs [SyncJob](../../app/jobs/sync_job.rb).
 
 ## Provider interfaces and APIs
 
-Interchangeable provider concepts are registered at runtime through
-[Provider::Registry](../../app/models/provider/registry.rb) and
-[Setting](../../app/models/setting.rb), with environment overrides where supported.
-Interfaces live in `app/models/provider/*_concept.rb`, including
-[ExchangeRateConcept](../../app/models/provider/exchange_rate_concept.rb).
-One-off integrations can expose concrete methods without inventing a shared
-concept. Domain models should normally select providers through their `Provided`
-concerns rather than calling the registry throughout business logic.
+Exchange rates come from [Provider::Frankfurter](../../app/models/provider/frankfurter.rb),
+which includes [ExchangeRateConcept](../../app/models/provider/exchange_rate_concept.rb).
+Domain models reach it through their `Provided` concern
+([ExchangeRate::Provided](../../app/models/exchange_rate/provided.rb)) rather than
+calling the provider directly.
 
 Concept providers inherit from [Provider](../../app/models/provider.rb) and use
 `with_provider_response` to return `Provider::Response` (`success?`, `data`,

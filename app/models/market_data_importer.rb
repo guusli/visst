@@ -11,11 +11,6 @@ class MarketDataImporter
   end
 
   def import_exchange_rates
-    unless ExchangeRate.provider
-      Rails.logger.warn("No provider configured for MarketDataImporter.import_exchange_rates, skipping sync")
-      return
-    end
-
     required_exchange_rate_pairs.each do |pair|
       # pair is a Hash with keys :source, :target, and :start_date
       start_date = snapshot? ? default_start_date : pair[:start_date]

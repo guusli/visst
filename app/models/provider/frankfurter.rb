@@ -28,20 +28,6 @@ class Provider::Frankfurter < Provider
     @max_retries = max_retries
   end
 
-  def healthy?
-    with_provider_response do
-      body = get_json("/currencies")
-      raise Error, "Frankfurter currencies endpoint returned no data" if body.blank?
-      true
-    end
-  end
-
-  def usage
-    with_provider_response do
-      UsageData.new(used: nil, limit: nil, utilization: nil, plan: "Free (no key required)")
-    end
-  end
-
   # GET /rate/{base}/{quote}?date=... -> { date:, base:, quote:, rate: }.
   # Frankfurter carries forward weekends/holidays itself, so the returned
   # date may differ from the requested one but is never simply missing.
@@ -78,17 +64,6 @@ class Provider::Frankfurter < Provider
         exchange_rates(from, to, start_date, end_date)
       end
     end
-  end
-
-  # The API converts every pair between two currencies it covers itself, so a
-  # pair it lacks has an unsupported currency or no data for the dates, and so
-  # does a USD leg.
-  def usd_cross?
-    false
-  end
-
-  def max_history_days
-    nil # Backed by central bank reference rates going back decades, no bounded window.
   end
 
   private

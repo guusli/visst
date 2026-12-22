@@ -11,7 +11,6 @@ class Setting < RailsSettings::Base
   end
 
   # Third-party API keys
-  field :twelve_data_api_key, type: :string, default: ENV["TWELVE_DATA_API_KEY"]
   field :openai_access_token, type: :string, default: ENV["OPENAI_ACCESS_TOKEN"]
   field :openai_uri_base, type: :string, default: ENV["OPENAI_URI_BASE"]
   field :openai_model, type: :string, default: ENV["OPENAI_MODEL"]
@@ -71,17 +70,6 @@ class Setting < RailsSettings::Base
     "https://cdn.brandfetch.io/#{path}/icon/fallback/#{fallback}/w/#{w}/h/#{h}?c=#{brand_fetch_client_id}"
   end
 
-  # Provider selection
-  # A Proc default is read on every call, so a blank variable (VAR= in compose) means unset
-  DEFAULT_EXCHANGE_RATE_PROVIDER = "twelve_data"
-
-  # Registry names are lowercase, so " Frankfurter " in compose means frankfurter
-  def self.exchange_rate_provider_from_env
-    ENV["EXCHANGE_RATE_PROVIDER"].to_s.strip.downcase.presence
-  end
-
-  field :exchange_rate_provider, type: :string, default: -> { exchange_rate_provider_from_env || DEFAULT_EXCHANGE_RATE_PROVIDER }
-
   # Transparent encryption for API key fields.  The `field` macro defines the
   # raw getter/setter on the class.  By prepending this module we intercept
   # reads (decrypt) and writes (encrypt) while `super` delegates to the
@@ -91,7 +79,6 @@ class Setting < RailsSettings::Base
   # encryption was enabled) the raw value is returned as-is.
   module EncryptedSettingFields
     ENCRYPTED_FIELDS = %i[
-      twelve_data_api_key
       openai_access_token
     ].freeze
 

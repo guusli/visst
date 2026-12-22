@@ -10,57 +10,8 @@ class ExchangeRateTest < ActiveSupport::TestCase
     ExchangeRate.stubs(:provider).returns(@provider)
   end
 
-  test "falls back to Frankfurter when the configured provider has no API key" do
-    ExchangeRate.unstub(:provider)
-    Setting.stubs(:exchange_rate_provider).returns("twelve_data")
-    Setting.stubs(:twelve_data_api_key).returns(nil)
-
-    with_env_overrides("EXCHANGE_RATE_PROVIDER" => nil, "TWELVE_DATA_API_KEY" => nil) do
-      assert_instance_of Provider::Frankfurter, ExchangeRate.provider
-      assert_equal "frankfurter", ExchangeRate.provider_name
-    end
-  end
-
-  test "uses the configured provider when it has an API key" do
-    ExchangeRate.unstub(:provider)
-    Setting.stubs(:exchange_rate_provider).returns("twelve_data")
-
-    with_env_overrides("EXCHANGE_RATE_PROVIDER" => nil, "TWELVE_DATA_API_KEY" => "test-key") do
-      assert_instance_of Provider::TwelveData, ExchangeRate.provider
-      assert_equal "twelve_data", ExchangeRate.provider_name
-    end
-  end
-
-  test "a blank saved provider resolves to the default instead of raising" do
-    ExchangeRate.unstub(:provider)
-    Setting.exchange_rate_provider = ""
-
-    with_env_overrides("EXCHANGE_RATE_PROVIDER" => nil, "TWELVE_DATA_API_KEY" => "test-key") do
-      assert_equal "", Setting.exchange_rate_provider, "precondition: a blank row is stored"
-      assert_equal "twelve_data", ExchangeRate.configured_provider_name
-      assert_equal "twelve_data", ExchangeRate.provider_name
-      assert_instance_of Provider::TwelveData, ExchangeRate.provider
-    end
-  ensure
-    Setting.exchange_rate_provider = nil
-  end
-
-  test "a padded or capitalised ENV provider resolves to its registry name" do
-    ExchangeRate.unstub(:provider)
-    Setting.exchange_rate_provider = "twelve_data"
-
-    with_env_overrides("EXCHANGE_RATE_PROVIDER" => " Frankfurter ") do
-      assert_equal "frankfurter", ExchangeRate.configured_provider_name
-      assert_equal "frankfurter", ExchangeRate.provider_name
-      assert_not ExchangeRate.fallback_provider?
-      assert_instance_of Provider::Frankfurter, ExchangeRate.configured_provider
-    end
-  ensure
-    Setting.exchange_rate_provider = nil
-  end
-
-  test "keyless fallback on a signed-in request tries Frankfurter once, then skips it for a minute" do
-    keyless_fallback(signed_in: true) do
+  test "a lookup on a signed-in request tries Frankfurter once, then skips it for a minute" do
+    with_frankfurter(signed_in: true) do
       stub_request(:get, %r{/rate/SEK/JPY}).to_timeout
       10.times { assert_raises(Money::ConversionError) { Money.new(100, "SEK").exchange_to("JPY") } }
       5.times { |i| assert_equal({}, ExchangeRate.rates_for(%w[SEK], to: "JPY", date: Date.current - (i * 10).days)) }
@@ -72,8 +23,8 @@ class ExchangeRateTest < ActiveSupport::TestCase
     end
   end
 
-  test "keyless fallback keeps checking other pairs after an unsupported one" do
-    keyless_fallback(signed_in: true) do
+  test "a signed-in lookup keeps checking other pairs after an unsupported one" do
+    with_frankfurter(signed_in: true) do
       stub_request(:get, %r{/rate/XAG/JPY}).to_return(status: 404, body: { message: "not found" }.to_json)
       stub_request(:get, %r{/rate/SEK/JPY}).to_return(status: 200, body: { date: Date.current.to_s, base: "SEK", quote: "JPY", rate: 14.2 }.to_json)
 
@@ -82,8 +33,8 @@ class ExchangeRateTest < ActiveSupport::TestCase
     end
   end
 
-  test "keyless fallback keeps checking other pairs after an invalid rate for one" do
-    keyless_fallback(signed_in: true) do
+  test "a signed-in lookup keeps checking other pairs after an invalid rate for one" do
+    with_frankfurter(signed_in: true) do
       stub_request(:get, %r{/rate/SEK/JPY}).to_return(status: 200, body: { date: Date.current.to_s, base: "SEK", quote: "JPY", rate: 0 }.to_json)
       stub_request(:get, %r{/rate/DKK/JPY}).to_return(status: 200, body: { date: Date.current.to_s, base: "DKK", quote: "JPY", rate: nil }.to_json)
       stub_request(:get, %r{/rate/NOK/JPY}).to_return(status: 200, body: { date: Date.current.to_s, base: "NOK", quote: "JPY", rate: 13.9 }.to_json)
@@ -94,8 +45,8 @@ class ExchangeRateTest < ActiveSupport::TestCase
     end
   end
 
-  test "keyless fallback skips Frankfurter for a minute after a refused connection" do
-    keyless_fallback(signed_in: true) do
+  test "a signed-in lookup skips Frankfurter for a minute after a refused connection" do
+    with_frankfurter(signed_in: true) do
       stub_request(:get, %r{/rate/SEK/JPY}).to_raise(Faraday::ConnectionFailed.new("connection refused"))
       stub_request(:get, %r{/rate/NOK/JPY}).to_return(status: 200, body: { date: Date.current.to_s, base: "NOK", quote: "JPY", rate: 13.9 }.to_json)
 
@@ -105,8 +56,8 @@ class ExchangeRateTest < ActiveSupport::TestCase
     end
   end
 
-  test "keyless fallback outside a request, as in a sync job, keeps the retries" do
-    keyless_fallback(signed_in: false) do
+  test "a lookup outside a request, as in a sync job, keeps the retries" do
+    with_frankfurter(signed_in: false) do
       stub_request(:get, %r{/rate/SEK/JPY}).to_timeout
         .then.to_return(status: 200, body: { date: Date.current.to_s, base: "SEK", quote: "JPY", rate: 14.2 }.to_json)
 
@@ -114,16 +65,13 @@ class ExchangeRateTest < ActiveSupport::TestCase
     end
   end
 
-  test "keyless fallback records a direct quote under Frankfurter, so later lookups keep it" do
-    keyless_fallback(signed_in: false) do
-      ExchangeRatePair.where(from_currency: "SEK", to_currency: "NOK").delete_all
-      stub_request(:get, %r{/rate/SEK/NOK}).to_return(status: 200, body: { date: Date.current.to_s, base: "SEK", quote: "NOK", rate: 0.95 }.to_json)
+  test "always uses Frankfurter, whatever provider an older version saved" do
+    ExchangeRate.unstub(:provider)
+    Setting.create!(var: "exchange_rate_provider", value: "yahoo_finance")
 
-      ExchangeRate.find_or_fetch_rate(from: "SEK", to: "NOK", date: Date.current)
-      pair = ExchangeRatePair.for_pair(from: "SEK", to: "NOK")
-
-      assert_equal "frankfurter", pair.provider_name
-      assert pair.quoted_directly?
+    with_env_overrides("EXCHANGE_RATE_PROVIDER" => "twelve_data") do
+      assert_instance_of Provider::Frankfurter, ExchangeRate.provider
+      assert_equal "frankfurter", ExchangeRate.provider_name
     end
   end
 
@@ -176,17 +124,6 @@ class ExchangeRateTest < ActiveSupport::TestCase
       assert_equal 1.2, ExchangeRate.find_or_fetch_rate(from: "USD", to: "EUR", date: Date.current, cache: true).rate
     end
     assert_not ExchangeRatePair.exists?(from_currency: "USD", to_currency: "EUR")
-  end
-
-  test "records that the provider answered a pair with neither side USD" do
-    ExchangeRate.delete_all
-    ExchangeRatePair.delete_all
-    @provider.expects(:fetch_exchange_rate)
-             .returns(provider_success_response(OpenStruct.new(from: "KZT", to: "RUB", date: Date.current, rate: 0.16)))
-
-    ExchangeRate.find_or_fetch_rate(from: "KZT", to: "RUB", date: Date.current)
-
-    assert ExchangeRatePair.find_by!(from_currency: "KZT", to_currency: "RUB").quoted_directly?
   end
 
   # A rate stored here can be one a balance had to do without, so it is
@@ -270,80 +207,6 @@ class ExchangeRateTest < ActiveSupport::TestCase
     @provider.expects(:fetch_exchange_rate).returns(provider_response)
 
     assert_nil ExchangeRate.find_or_fetch_rate(from: "USD", to: "EUR", date: Date.current, cache: true)
-  end
-
-  test "caches the latest cross on its shared observation date" do
-    ExchangeRate.delete_all
-    date = Date.current
-    common_date = date - 1
-    window = { start_date: date - ExchangeRate::Provided::NEAREST_RATE_LOOKBACK_DAYS, end_date: date }
-
-    @provider.expects(:fetch_exchange_rate).returns(provider_error_response(StandardError.new("no KZT/RUB")))
-    @provider.expects(:fetch_exchange_rates).with(from: "KZT", to: "USD", **window)
-             .returns(provider_success_response([
-               OpenStruct.new(from: "KZT", to: "USD", date: common_date, rate: 0.002),
-               OpenStruct.new(from: "KZT", to: "USD", date: date, rate: 0.0022)
-             ]))
-    @provider.expects(:fetch_exchange_rates).with(from: "USD", to: "RUB", **window)
-             .returns(provider_success_response([ OpenStruct.new(from: "USD", to: "RUB", date: common_date, rate: 80) ]))
-
-    assert_equal 0.16, ExchangeRate.find_or_fetch_rate(from: "KZT", to: "RUB", date: date).rate.to_f
-    assert_equal [ [ common_date, BigDecimal("0.16") ] ], ExchangeRate.where(from_currency: "KZT", to_currency: "RUB").pluck(:date, :rate)
-  end
-
-  test "does not ask Yahoo for the USD legs when its single lookup failed on authentication" do
-    ExchangeRate.delete_all
-    yahoo = Provider::YahooFinance.new
-    ExchangeRate.stubs(:provider).returns(yahoo)
-    auth = Provider::YahooFinance::AuthenticationError.new("no crumb")
-    yahoo.expects(:fetch_exchange_rates).once.returns(provider_error_response(auth))
-
-    assert_nil ExchangeRate.find_or_fetch_rate(from: "KZT", to: "RUB", date: Date.current)
-  end
-
-  test "asks for the USD legs once for a pair the provider lacks in every form" do
-    ExchangeRate.delete_all
-    Rails.stubs(:cache).returns(ActiveSupport::Cache::MemoryStore.new)
-    @provider.expects(:fetch_exchange_rate).twice.returns(provider_error_response(StandardError.new("no KZT/RUB")))
-    @provider.expects(:fetch_exchange_rates).once.returns(provider_error_response(StandardError.new("no KZT/USD")))
-
-    2.times { assert_nil ExchangeRate.find_or_fetch_rate(from: "KZT", to: "RUB", date: Date.current) }
-  end
-
-  test "builds the provider once per lookup, so its throttle spaces the direct request and the legs" do
-    ExchangeRate.delete_all
-    ExchangeRate.unstub(:provider)
-    ExchangeRate.expects(:provider).once.returns(@provider)
-    @provider.expects(:fetch_exchange_rate).returns(provider_error_response(StandardError.new("no KZT/RUB")))
-    @provider.expects(:fetch_exchange_rates).once.returns(provider_error_response(StandardError.new("no KZT/USD")))
-
-    assert_nil ExchangeRate.find_or_fetch_rate(from: "KZT", to: "RUB", date: Date.current)
-  end
-
-  test "returns a derived rate without storing it when cache is false" do
-    ExchangeRate.delete_all
-    date = Date.current
-
-    @provider.expects(:fetch_exchange_rate).returns(provider_error_response(StandardError.new("no KZT/RUB")))
-    @provider.expects(:fetch_exchange_rates).with(from: "KZT", to: "USD", start_date: date - 5, end_date: date)
-             .returns(provider_success_response([ OpenStruct.new(from: "KZT", to: "USD", date: date, rate: 0.002) ]))
-    @provider.expects(:fetch_exchange_rates).with(from: "USD", to: "RUB", start_date: date - 5, end_date: date)
-             .returns(provider_success_response([ OpenStruct.new(from: "USD", to: "RUB", date: date, rate: 80) ]))
-
-    assert_no_difference "ExchangeRate.count" do
-      assert_equal 0.16, ExchangeRate.find_or_fetch_rate(from: "KZT", to: "RUB", date: date, cache: false).rate.to_f
-    end
-  end
-
-  test "does not derive and cache a pair the provider has quoted before when it fails" do
-    ExchangeRate.delete_all
-    ExchangeRatePair.record_direct_quote(from: "KZT", to: "RUB")
-
-    @provider.expects(:fetch_exchange_rate).returns(provider_error_response(StandardError.new("timeout")))
-    @provider.expects(:fetch_exchange_rates).never
-
-    assert_nil ExchangeRate.find_or_fetch_rate(from: "KZT", to: "RUB", date: Date.current)
-    assert_equal 0, ExchangeRate.count
   end
 
   test "reuses nearest cached rate within lookback window instead of calling provider" do
@@ -582,14 +445,12 @@ class ExchangeRateTest < ActiveSupport::TestCase
   end
 
   private
-    def keyless_fallback(signed_in:, &block)
+    def with_frankfurter(signed_in:)
       ExchangeRate.unstub(:provider)
       ExchangeRate.where(from_currency: %w[SEK XAG NOK DKK], to_currency: "JPY").delete_all
-      Setting.stubs(:exchange_rate_provider).returns("twelve_data")
-      Setting.stubs(:twelve_data_api_key).returns(nil)
       Rails.stubs(:cache).returns(ActiveSupport::Cache::MemoryStore.new)
       Current.session = sessions(:one) if signed_in
-      with_env_overrides("EXCHANGE_RATE_PROVIDER" => nil, "TWELVE_DATA_API_KEY" => nil, &block)
+      yield
     end
 
     # With sequential scans priced out, the planner uses an index whenever one

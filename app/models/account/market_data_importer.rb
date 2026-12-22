@@ -7,7 +7,6 @@ class Account::MarketDataImporter
 
   def import_exchange_rates
     return unless needs_exchange_rates?
-    return unless ExchangeRate.provider
 
     exchange_rate_pair_dates.each do |(source, target), start_date|
       ExchangeRate.import_provider_rates(

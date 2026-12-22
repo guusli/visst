@@ -12,10 +12,7 @@ class Account::MarketDataImporterTest < ActiveSupport::TestCase
     Entry.delete_all
 
     @provider = capable_provider("provider")
-    Provider::Registry.any_instance
-                      .stubs(:get_provider)
-                      .with(:twelve_data)
-                      .returns(@provider)
+    ExchangeRate.stubs(:provider).returns(@provider)
   end
 
   test "syncs required exchange rates for a foreign-currency account" do
@@ -86,11 +83,10 @@ class Account::MarketDataImporterTest < ActiveSupport::TestCase
     )
     account.entries.create!(date: 10.days.ago.to_date, amount: 10, currency: "GBP", name: "Card payment", entryable: Transaction.new)
 
-    # GBP/CAD comes back empty, so GBP/USD is fetched again as its first USD leg.
-    { %w[GBP CAD] => 1, %w[GBP USD] => 2, %w[CAD USD] => 1 }.each do |(from, to), calls|
+    [ %w[GBP CAD], %w[GBP USD], %w[CAD USD] ].each do |from, to|
       @provider.expects(:fetch_exchange_rates)
                .with(from: from, to: to, start_date: anything, end_date: anything)
-               .times(calls)
+               .once
                .returns(provider_success_response([]))
     end
 
@@ -122,7 +118,7 @@ class Account::MarketDataImporterTest < ActiveSupport::TestCase
                    start_date: expected_start_date,
                    end_date: end_date)
              .returns(provider_error_response(
-               Provider::TwelveData::Error.new("Rate limit exceeded", details: { code: 429, message: "Rate limit exceeded" })
+               Provider::Frankfurter::Error.new("Rate limit exceeded", details: { code: 429, message: "Rate limit exceeded" })
              ))
 
     before = ExchangeRate.count

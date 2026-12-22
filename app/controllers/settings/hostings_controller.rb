@@ -19,23 +19,6 @@ class Settings::HostingsController < ApplicationController
       [ t("breadcrumbs.home"), root_path ],
       [ t("breadcrumbs.self_hosting"), nil ]
     ]
-
-    exchange_rate_provider = ExchangeRate.configured_provider_name
-    @show_twelve_data_settings = exchange_rate_provider == "twelve_data"
-    @show_yahoo_finance_settings = exchange_rate_provider == "yahoo_finance"
-
-    # Only fetch provider data if we're showing the section
-    if @show_twelve_data_settings
-      twelve_data_provider = Provider::Registry.get_provider(:twelve_data)
-      @twelve_data_usage = twelve_data_provider&.usage
-    end
-
-    if @show_yahoo_finance_settings
-      @yahoo_finance_provider = Provider::Registry.get_provider(:yahoo_finance)
-      @yahoo_finance_health_status = @yahoo_finance_provider&.health_status || :unknown
-    end
-
-    @market_data_refreshable = market_data_provider_configured?
   end
 
   def update
@@ -59,12 +42,6 @@ class Settings::HostingsController < ApplicationController
 
     if hosting_params.key?(:brand_fetch_high_res_logos)
       Setting.brand_fetch_high_res_logos = hosting_params[:brand_fetch_high_res_logos] == "1"
-    end
-
-    update_encrypted_setting(:twelve_data_api_key)
-
-    if hosting_params.key?(:exchange_rate_provider)
-      Setting.exchange_rate_provider = hosting_params[:exchange_rate_provider]
     end
 
     if hosting_params.key?(:syncs_include_pending)
@@ -190,7 +167,7 @@ class Settings::HostingsController < ApplicationController
     # Strong parameters for the self-hosting settings form.
     def hosting_params
       return ActionController::Parameters.new unless params.key?(:setting)
-      params.require(:setting).permit(:onboarding_state, :require_email_confirmation, :invite_only_default_family_id, :brand_fetch_client_id, :brand_fetch_high_res_logos, :twelve_data_api_key, :openai_access_token, :openai_uri_base, :openai_model, :openai_json_mode, :llm_max_items_per_call, :openai_request_timeout, :exchange_rate_provider, :syncs_include_pending, :auto_sync_enabled, :auto_sync_time, :market_data_sync_enabled, :market_data_sync_time, :page_cache_days, :page_cache_max_mb, :page_cache_cooldown_minutes)
+      params.require(:setting).permit(:onboarding_state, :require_email_confirmation, :invite_only_default_family_id, :brand_fetch_client_id, :brand_fetch_high_res_logos, :openai_access_token, :openai_uri_base, :openai_model, :openai_json_mode, :llm_max_items_per_call, :openai_request_timeout, :syncs_include_pending, :auto_sync_enabled, :auto_sync_time, :market_data_sync_enabled, :market_data_sync_time, :page_cache_days, :page_cache_max_mb, :page_cache_cooldown_minutes)
     end
 
     def ensure_admin
@@ -241,10 +218,5 @@ class Settings::HostingsController < ApplicationController
 
     def current_user_timezone
       Current.family&.timezone.presence || "UTC"
-    end
-
-    # A cache clear can only reload rates when a provider is configured
-    def market_data_provider_configured?
-      ExchangeRate.configured_provider.present?
     end
 end

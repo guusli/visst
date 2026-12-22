@@ -10,34 +10,18 @@ class Settings::HostingsControllerTest < ActionDispatch::IntegrationTest
     # family-scoped assertions below keep using dylan_family.
     users(:family_admin).update!(role: :super_admin)
     sign_in users(:family_admin)
-
-    @provider = mock
-    Provider::Registry.stubs(:get_provider).with(:twelve_data).returns(@provider)
-
-    @provider.stubs(:health_status).returns(:healthy)
-    Provider::Registry.stubs(:get_provider).with(:yahoo_finance).returns(@provider)
-    @provider.stubs(:usage).returns(provider_success_response(
-      OpenStruct.new(
-        used: 10,
-        limit: 100,
-        utilization: 10,
-        plan: "free",
-      )
-    ))
   end
 
   teardown do
     # These tests persist global Setting.* values; reset them so state can't
     # leak into later (order-dependent) tests.
-    %i[twelve_data_api_key openai_access_token openai_request_timeout
+    %i[openai_access_token openai_request_timeout
        market_data_sync_enabled market_data_sync_time market_data_sync_timezone page_cache_days page_cache_max_mb page_cache_cooldown_minutes].each do |key|
       Setting.public_send("#{key}=", nil)
     end
   end
 
   test "cannot edit when self hosting is disabled" do
-    @provider.stubs(:usage).returns(@usage_response)
-
     Rails.configuration.stubs(:app_mode).returns("managed".inquiry)
     get settings_hosting_url
     assert_response :forbidden
@@ -80,10 +64,10 @@ class Settings::HostingsControllerTest < ActionDispatch::IntegrationTest
       Family.stubs(:limit).returns(stub(count: 1))
       sign_in users(:empty)
 
-      patch settings_hosting_url, params: { setting: { twelve_data_api_key: "own-key" } }
+      patch settings_hosting_url, params: { setting: { openai_access_token: "own-key" } }
 
       assert_redirected_to settings_hosting_url
-      assert_equal "own-key", Setting.twelve_data_api_key
+      assert_equal "own-key", Setting.openai_access_token
 
       get settings_hosting_url
       refute_includes response.body, I18n.t("settings.hostings.show.instance_settings_restricted")
@@ -91,160 +75,36 @@ class Settings::HostingsControllerTest < ActionDispatch::IntegrationTest
   end
 
   test "should get edit when self hosting is enabled" do
-    @provider.expects(:usage).returns(@usage_response)
-
     with_self_hosting do
       get settings_hosting_url
       assert_response :success
-    end
-  end
-
-  test "caps the Twelve Data usage bar at full width when usage exceeds the daily limit" do
-    @provider.stubs(:usage).returns(provider_success_response(
-      OpenStruct.new(used: 900, limit: 800, utilization: 112.5, plan: "free")
-    ))
-
-    with_self_hosting do
-      get settings_hosting_url
-
-      assert_response :success
-      bar = css_select("div.w-52.bg-surface-inset > div.bg-green-500").sole
-      assert_equal "width: 100%;", bar["style"]
-    end
-  end
-
-  test "keeps the Twelve Data usage bar at the utilization when usage is within the daily limit" do
-    with_self_hosting do
-      get settings_hosting_url
-
-      assert_response :success
-      bar = css_select("div.w-52.bg-surface-inset > div.bg-green-500").sole
-      assert_equal "width: 10%;", bar["style"]
-    end
-  end
-
-  test "keeps a sliver of the Twelve Data usage bar visible when nothing is used" do
-    @provider.stubs(:usage).returns(provider_success_response(
-      OpenStruct.new(used: 0, limit: 800, utilization: 0, plan: "free")
-    ))
-
-    with_self_hosting do
-      get settings_hosting_url
-
-      assert_response :success
-      bar = css_select("div.w-52.bg-surface-inset > div.bg-green-500").sole
-      assert_equal "width: 2%;", bar["style"]
-    end
-  end
-
-  test "the exchange-rate select shows the ENV provider over a saved setting" do
-    Setting.exchange_rate_provider = "twelve_data"
-
-    with_env_overrides("EXCHANGE_RATE_PROVIDER" => "yahoo_finance") do
-      with_self_hosting do
-        get settings_hosting_url
-
-        assert_response :success
-        assert_select "select#setting_exchange_rate_provider[disabled] option[selected]", count: 1
-        assert_select "select#setting_exchange_rate_provider option[selected][value=yahoo_finance]"
-      end
-    end
-  ensure
-    Setting.exchange_rate_provider = nil
-  end
-
-  test "the exchange-rate select shows a padded, capitalised ENV provider" do
-    with_env_overrides("EXCHANGE_RATE_PROVIDER" => " Yahoo_Finance ") do
-      with_self_hosting do
-        get settings_hosting_url
-
-        assert_response :success
-        assert_select "select#setting_exchange_rate_provider[disabled] option[selected][value=yahoo_finance]"
-      end
-    end
-  end
-
-  test "the exchange-rate select shows the saved setting when ENV is unset" do
-    Setting.exchange_rate_provider = "yahoo_finance"
-
-    with_env_overrides("EXCHANGE_RATE_PROVIDER" => nil) do
-      with_self_hosting do
-        get settings_hosting_url
-
-        assert_response :success
-        assert_select "select#setting_exchange_rate_provider:not([disabled]) option[selected][value=yahoo_finance]"
-      end
-    end
-  ensure
-    Setting.exchange_rate_provider = nil
-  end
-
-  test "shows Yahoo Finance rate limiting as a warning" do
-    @provider.stubs(:health_status).returns(:rate_limited)
-
-    with_env_overrides("EXCHANGE_RATE_PROVIDER" => "yahoo_finance") do
-      with_self_hosting do
-        get settings_hosting_url
-
-        assert_response :success
-        assert_select "div[class~=?]", "bg-warning/10"
-        assert_includes response.body, "Yahoo Finance is temporarily rate limiting requests."
-        assert_includes response.body, "Yahoo Finance rate limit reached."
-        assert_includes response.body, "No action is required."
-        assert_not_includes response.body, "firewall"
-      end
-    end
-  end
-
-  test "renders healthy unavailable and unknown Yahoo Finance states" do
-    @provider.stubs(:health_status).returns(:healthy, :unavailable, :unknown)
-
-    with_env_overrides("EXCHANGE_RATE_PROVIDER" => "yahoo_finance") do
-      with_self_hosting do
-        get settings_hosting_url
-        assert_includes response.body, "Yahoo Finance is active and working."
-        assert_select "div[class~=?]", "bg-success"
-
-        get settings_hosting_url
-        assert_includes response.body, "Yahoo Finance is currently unavailable."
-        assert_includes response.body, "Could not verify Yahoo Finance."
-        assert_includes response.body, "Check your internet connection and try again later."
-        assert_not_includes response.body, "firewall"
-        assert_select "div[class~=?]", "bg-destructive"
-
-        get settings_hosting_url
-        assert_includes response.body, "Yahoo Finance status is being checked."
-        assert_not_includes response.body, "Could not verify Yahoo Finance."
-        assert_not_includes response.body, "Yahoo Finance rate limit reached."
-        assert_select "div[class~=?]", "bg-surface-inset"
-      end
     end
   end
 
   test "can update settings when self hosting is enabled" do
     with_self_hosting do
-      patch settings_hosting_url, params: { setting: { twelve_data_api_key: "1234567890" } }
+      patch settings_hosting_url, params: { setting: { openai_access_token: "1234567890" } }
 
-      assert_equal "1234567890", Setting.twelve_data_api_key
+      assert_equal "1234567890", Setting.openai_access_token
     end
   end
 
   test "can clear an encrypted api key by submitting a blank value" do
     with_self_hosting do
-      patch settings_hosting_url, params: { setting: { twelve_data_api_key: "1234567890" } }
-      assert_equal "1234567890", Setting.twelve_data_api_key
+      patch settings_hosting_url, params: { setting: { openai_access_token: "1234567890" } }
+      assert_equal "1234567890", Setting.openai_access_token
 
-      patch settings_hosting_url, params: { setting: { twelve_data_api_key: "" } }
-      assert_nil Setting.twelve_data_api_key
+      patch settings_hosting_url, params: { setting: { openai_access_token: "" } }
+      assert_nil Setting.openai_access_token
     end
   end
 
   test "submitting the masked placeholder leaves an encrypted api key unchanged" do
     with_self_hosting do
-      patch settings_hosting_url, params: { setting: { twelve_data_api_key: "1234567890" } }
+      patch settings_hosting_url, params: { setting: { openai_access_token: "1234567890" } }
 
-      patch settings_hosting_url, params: { setting: { twelve_data_api_key: "********" } }
-      assert_equal "1234567890", Setting.twelve_data_api_key
+      patch settings_hosting_url, params: { setting: { openai_access_token: "********" } }
+      assert_equal "1234567890", Setting.openai_access_token
     end
   end
 

@@ -4,9 +4,8 @@ class ExchangeRate::Importer
 
   PROVISIONAL_LOOKBACK_DAYS = 5
 
-  def initialize(exchange_rate_provider:, from:, to:, start_date:, end_date:, clear_cache: false, provider_name: ExchangeRate.provider_name)
+  def initialize(exchange_rate_provider:, from:, to:, start_date:, end_date:, clear_cache: false)
     @exchange_rate_provider = exchange_rate_provider
-    @current_provider_name = provider_name
     @from = from
     @to = to
     @start_date = start_date
@@ -108,8 +107,7 @@ class ExchangeRate::Importer
 
     if earliest_valid_provider_date.present?
       ExchangeRatePair.record_first_provider_rate_on(
-        from: from, to: to, date: earliest_valid_provider_date,
-        provider_name: current_provider_name
+        from: from, to: to, date: earliest_valid_provider_date
       )
     end
   ensure
@@ -118,7 +116,7 @@ class ExchangeRate::Importer
   end
 
   private
-    attr_reader :exchange_rate_provider, :from, :to, :start_date, :end_date, :clear_cache, :current_provider_name
+    attr_reader :exchange_rate_provider, :from, :to, :start_date, :end_date, :clear_cache
 
     def upsert_rows(rows)
       batch_size = 200
@@ -158,7 +156,7 @@ class ExchangeRate::Importer
     def refresh_balances
       return if inserted_rates.empty?
 
-      ExchangeRate::BalanceRefresh.enqueue(inserted_rates, source: "ExchangeRate::Importer", provider: current_provider_name)
+      ExchangeRate::BalanceRefresh.enqueue(inserted_rates, source: "ExchangeRate::Importer", provider: ExchangeRate.provider_name)
     end
 
     def start_rate_value
@@ -204,7 +202,7 @@ class ExchangeRate::Importer
     end
 
     def exchange_rate_pair
-      @exchange_rate_pair ||= ExchangeRatePair.for_pair(from: from, to: to, provider_name: current_provider_name)
+      @exchange_rate_pair ||= ExchangeRatePair.for_pair(from: from, to: to)
     end
 
     def fill_start_date
@@ -212,21 +210,7 @@ class ExchangeRate::Importer
     end
 
     def provider_fetch_start_date
-      @provider_fetch_start_date ||= begin
-        base = effective_start_date - PROVISIONAL_LOOKBACK_DAYS.days
-        max_days = exchange_rate_provider.respond_to?(:max_history_days) ? exchange_rate_provider.max_history_days : nil
-
-        if max_days && (end_date - base).to_i > max_days
-          clamped = end_date - max_days.days
-          Rails.logger.info(
-            "#{exchange_rate_provider.class.name} max history is #{max_days} days; " \
-            "clamping #{from}->#{to} start_date from #{base} to #{clamped}"
-          )
-          clamped
-        else
-          base
-        end
-      end
+      @provider_fetch_start_date ||= effective_start_date - PROVISIONAL_LOOKBACK_DAYS.days
     end
 
     def effective_start_date
@@ -245,11 +229,8 @@ class ExchangeRate::Importer
         )
 
         if provider_response.success? && provider_response.data.present?
-          ExchangeRatePair.record_direct_quote(from: from, to: to, provider_name: current_provider_name)
           Rails.logger.debug("Fetched #{provider_response.data.size} rates from #{exchange_rate_provider.class.name} for #{from}/#{to} between #{provider_fetch_start_date} and #{end_date}")
           provider_response.data.index_by(&:date)
-        elsif (crossed = usd_cross_rates(provider_response.error)).any?
-          crossed.index_by(&:date)
         elsif provider_response.success?
           {} # No rates at all; import_provider_rates logs that.
         else
@@ -259,12 +240,6 @@ class ExchangeRate::Importer
           {}
         end
       end
-    end
-
-    # The provider has no such pair, but it may still quote both USD legs.
-    def usd_cross_rates(error)
-      ExchangeRate::UsdCross.new(exchange_rate_provider)
-        .rates(from: from, to: to, start_date: provider_fetch_start_date, end_date: end_date, error: error)
     end
 
     def backfill_inverse_rates_if_needed

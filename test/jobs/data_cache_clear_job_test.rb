@@ -6,7 +6,7 @@ class DataCacheClearJobTest < ActiveJob::TestCase
 
   setup do
     @provider = mock("provider")
-    Provider::Registry.any_instance.stubs(:get_provider).returns(@provider)
+    ExchangeRate.stubs(:provider).returns(@provider)
 
     @family = Family.create!(name: "Cache clear", currency: "USD")
     @account = @family.accounts.create!(

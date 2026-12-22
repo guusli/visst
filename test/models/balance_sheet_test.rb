@@ -28,7 +28,7 @@ class BalanceSheetTest < ActiveSupport::TestCase
 
   # Counted at 1, ¥1,000,000 added $1,000,000 to net worth (#3640).
   test "an account in a currency with no rate at all is left out of totals" do
-    ExchangeRate.stubs(:provider).returns(nil)
+    ExchangeRate.stubs(:find_or_fetch_rate).returns(nil)
     create_account(balance: 50000, accountable: Depository.new)
     create_account(balance: 1_000_000, currency: "JPY", accountable: Depository.new)
 
@@ -37,7 +37,7 @@ class BalanceSheetTest < ActiveSupport::TestCase
   end
 
   test "an account converts at the latest stored rate however old" do
-    ExchangeRate.stubs(:provider).returns(nil)
+    ExchangeRate.stubs(:find_or_fetch_rate).returns(nil)
     ExchangeRate.create!(from_currency: "JPY", to_currency: "USD", date: 60.days.ago.to_date, rate: 0.007)
     create_account(balance: 50000, accountable: Depository.new)
     create_account(balance: 1_000_000, currency: "JPY", accountable: Depository.new)

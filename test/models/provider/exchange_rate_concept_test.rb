@@ -79,19 +79,9 @@ class Provider::ExchangeRateConceptTest < ActiveSupport::TestCase
     end
   end
 
-  test "a provider may be asked for USD legs unless it says otherwise" do
-    assert StubProvider.new([ 1 ]).usd_cross?
-  end
+  test "Frankfurter validates its rates" do
+    ancestors = Provider::Frankfurter.ancestors
 
-  # A provider added to the registry is covered without extra work, as long as
-  # it includes the concept.
-  test "every registered exchange rate provider validates its rates" do
-    Provider::Registry.for_concept(:exchange_rates).provider_keys.each do |key|
-      provider_class = "Provider::#{key.to_s.camelize}".constantize
-
-      assert provider_class < Provider::ExchangeRateConcept, "#{provider_class} does not include Provider::ExchangeRateConcept"
-      assert provider_class.ancestors.index(Provider::ExchangeRateConcept::RateValidation) < provider_class.ancestors.index(provider_class),
-        "#{provider_class} bypasses Provider::ExchangeRateConcept::RateValidation"
-    end
+    assert ancestors.index(Provider::ExchangeRateConcept::RateValidation) < ancestors.index(Provider::Frankfurter)
   end
 end

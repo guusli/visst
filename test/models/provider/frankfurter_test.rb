@@ -54,10 +54,6 @@ class Provider::FrankfurterTest < ActiveSupport::TestCase
     assert_equal "INR", response.data.to
   end
 
-  test "usd_cross? is false, as Frankfurter converts any pair itself" do
-    assert_not @provider.usd_cross?
-  end
-
   # ================================
   #        fetch_exchange_rate (GET /rate/{base}/{quote})
   # ================================
@@ -198,39 +194,6 @@ class Provider::FrankfurterTest < ActiveSupport::TestCase
 
     assert_not response.success?
     assert_instance_of Provider::Frankfurter::Error, response.error
-  end
-
-  # ================================
-  #        healthy? / usage / max_history_days
-  # ================================
-
-  test "healthy? returns true when the currencies endpoint responds" do
-    @provider.stubs(:get_json).with("/currencies").returns([ { "iso_code" => "USD", "name" => "United States Dollar" } ])
-
-    response = @provider.healthy?
-
-    assert response.success?
-    assert response.data
-  end
-
-  test "healthy? fails when the currencies endpoint returns nothing" do
-    @provider.stubs(:get_json).with("/currencies").returns([])
-
-    response = @provider.healthy?
-
-    assert_not response.success?
-  end
-
-  test "usage reports a free, keyless plan" do
-    response = @provider.usage
-
-    assert response.success?
-    assert_equal "Free (no key required)", response.data.plan
-    assert_nil response.data.limit
-  end
-
-  test "max_history_days is nil (unbounded)" do
-    assert_nil @provider.max_history_days
   end
 
   private

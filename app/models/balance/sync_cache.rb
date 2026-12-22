@@ -97,20 +97,11 @@ class Balance::SyncCache
         message: message,
         account: account,
         family: account.family,
-        provider_key: exchange_rate_provider_key,
+        provider_key: ExchangeRate.provider_name,
         metadata: {
           account_currency: account.currency,
           missing_rate_pairs: missing_rate_pairs.map { |from, to| "#{from}->#{to}" }
         }.merge(counts)
       )
-    end
-
-    # Which FX backend was in use when the rate came up missing, so support can filter
-    # these entries by provider. `ExchangeRate.provider_name` raises on an unrecognized
-    # configuration — diagnostics must never fail the sync.
-    def exchange_rate_provider_key
-      ExchangeRate.provider_name
-    rescue StandardError
-      nil
     end
 end

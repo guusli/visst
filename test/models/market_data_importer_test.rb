@@ -11,10 +11,7 @@ class MarketDataImporterTest < ActiveSupport::TestCase
     ExchangeRate.delete_all
 
     @provider = capable_provider("provider")
-    Provider::Registry.any_instance
-                      .stubs(:get_provider)
-                      .with(:twelve_data)
-                      .returns(@provider)
+    ExchangeRate.stubs(:provider).returns(@provider)
   end
 
   test "syncs required exchange rates" do
@@ -81,11 +78,10 @@ class MarketDataImporterTest < ActiveSupport::TestCase
     account = family.accounts.create!(name: "Chequing", currency: "CAD", balance: 100, accountable: Depository.new)
     account.entries.create!(date: 10.days.ago.to_date, amount: 10, currency: "GBP", name: "Card payment", entryable: Transaction.new)
 
-    # GBP/CAD comes back empty, so GBP/USD is fetched again as its first USD leg.
-    { %w[GBP CAD] => 1, %w[GBP USD] => 2, %w[CAD USD] => 1 }.each do |(from, to), calls|
+    [ %w[GBP CAD], %w[GBP USD], %w[CAD USD] ].each do |from, to|
       @provider.expects(:fetch_exchange_rates)
                .with(from: from, to: to, start_date: anything, end_date: anything)
-               .times(calls)
+               .once
                .returns(provider_success_response([]))
     end
 
