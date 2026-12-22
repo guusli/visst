@@ -119,5 +119,6 @@ group :test do
   gem "vcr"
   gem "webmock"
   gem "climate_control"
+  gem "json_schemer"
   gem "simplecov", require: false
 end

@@ -1,0 +1,416 @@
+openapi: 3.1.0
+info:
+  title: Visst API
+  version: "1"
+  description: |
+    JSON API for a separate frontend. It is the contract a later backend has to
+    meet, so it describes the data and not how Rails produces it.
+
+    - Money is a decimal string with four decimals and a separate currency code.
+      A transaction amount is positive when money leaves the account and
+      negative when it comes in.
+    - Dashboard values are numbers rounded to two decimals, meant for charts.
+    - Dates are ISO 8601. "Today" follows the family's time zone.
+    - Reads never save anything about the request, such as the chosen period.
+servers:
+  - url: /api/v1
+security:
+  - session: []
+paths:
+  /me:
+    get:
+      operationId: getMe
+      summary: The signed-in user, their family and the token writes need
+      responses:
+        "200":
+          description: The signed-in user
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Me" }
+        "401": { $ref: "#/components/responses/Error" }
+  /accounts:
+    get:
+      operationId: listAccounts
+      summary: Active accounts the user owns or has been given access to, by name
+      responses:
+        "200":
+          description: Accounts
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [accounts]
+                properties:
+                  accounts:
+                    type: array
+                    items: { $ref: "#/components/schemas/Account" }
+        "401": { $ref: "#/components/responses/Error" }
+  /categories:
+    get:
+      operationId: listCategories
+      summary: The family's categories, each parent followed by its subcategories
+      responses:
+        "200":
+          description: Categories
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [categories]
+                properties:
+                  categories:
+                    type: array
+                    items: { $ref: "#/components/schemas/Category" }
+        "401": { $ref: "#/components/responses/Error" }
+  /dashboard:
+    get:
+      operationId: getDashboard
+      summary: Cash flow and outflows for a period
+      description: >-
+        Give either a period or both dates. Without any of them the user's
+        default period is used.
+      parameters:
+        - name: period
+          in: query
+          schema: { $ref: "#/components/schemas/PeriodKey" }
+        - { $ref: "#/components/parameters/StartDate" }
+        - { $ref: "#/components/parameters/EndDate" }
+      responses:
+        "200":
+          description: Dashboard data
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Dashboard" }
+        "401": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /transactions:
+    get:
+      operationId: listTransactions
+      summary: Transactions on active accounts, newest first
+      description: >-
+        Filters are combined with "and", values within one filter with "or".
+        Split transactions are listed as their parts.
+      parameters:
+        - { $ref: "#/components/parameters/StartDate" }
+        - { $ref: "#/components/parameters/EndDate" }
+        - name: search
+          in: query
+          description: Text in the name or notes
+          schema: { type: string }
+        - name: account_ids[]
+          in: query
+          schema:
+            type: array
+            items: { type: string, format: uuid }
+        - name: category_ids[]
+          in: query
+          description: >-
+            Category ids, or "uncategorized". A parent category includes its
+            subcategories.
+          schema:
+            type: array
+            items: { type: string }
+        - name: types[]
+          in: query
+          schema:
+            type: array
+            items: { type: string, enum: [income, expense, transfer] }
+        - name: status[]
+          in: query
+          schema:
+            type: array
+            items: { type: string, enum: [pending, confirmed] }
+        - name: page
+          in: query
+          description: A page past the last one returns the last page
+          schema: { type: integer, minimum: 1, default: 1 }
+        - name: per_page
+          in: query
+          schema: { type: integer, enum: [10, 20, 30, 50, 100], default: 50 }
+      responses:
+        "200":
+          description: One page of transactions
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [transactions, pagination]
+                properties:
+                  transactions:
+                    type: array
+                    items: { $ref: "#/components/schemas/Transaction" }
+                  pagination: { $ref: "#/components/schemas/Pagination" }
+        "401": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /transactions/{id}:
+    patch:
+      operationId: updateTransaction
+      summary: Change or clear a transaction's category
+      description: >-
+        The choice is locked, so bank sync and automatic categorization leave
+        it alone afterwards.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: X-CSRF-Token
+          in: header
+          required: true
+          description: csrf_token from /me
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [category_id]
+              properties:
+                category_id: { type: [string, "null"], format: uuid }
+      responses:
+        "200":
+          description: The changed transaction
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [transaction]
+                properties:
+                  transaction: { $ref: "#/components/schemas/Transaction" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+components:
+  securitySchemes:
+    session:
+      type: apiKey
+      in: cookie
+      name: session_token
+      description: Set by the normal sign-in page
+  parameters:
+    StartDate:
+      name: start_date
+      in: query
+      schema: { type: string, format: date }
+    EndDate:
+      name: end_date
+      in: query
+      schema: { type: string, format: date }
+  responses:
+    Error:
+      description: The request was refused
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+  schemas:
+    Error:
+      type: object
+      additionalProperties: false
+      required: [error]
+      properties:
+        error: { type: string, description: A message to show the user }
+    Money:
+      type: string
+      pattern: '^-?\d+\.\d{4}$'
+      examples: ["-1249.0000"]
+    PeriodKey:
+      type: string
+      enum:
+        - last_day
+        - current_week
+        - last_7_days
+        - current_month
+        - last_month
+        - last_30_days
+        - last_90_days
+        - current_year
+        - last_365_days
+        - last_5_years
+        - last_10_years
+        - all_time
+    Me:
+      type: object
+      additionalProperties: false
+      required: [id, name, email, role, default_period, family, csrf_token]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        email: { type: string }
+        role: { type: string, enum: [guest, member, admin, super_admin] }
+        default_period: { $ref: "#/components/schemas/PeriodKey" }
+        family:
+          type: object
+          additionalProperties: false
+          required: [id, name, currency]
+          properties:
+            id: { type: string, format: uuid }
+            name: { type: [string, "null"] }
+            currency: { type: string }
+        csrf_token:
+          type: string
+          description: Send as X-CSRF-Token with every write
+    Account:
+      type: object
+      additionalProperties: false
+      required: [id, name, type, subtype, classification, balance, currency, institution_name]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        type: { type: string, examples: [depository, credit_card, loan] }
+        subtype: { type: [string, "null"] }
+        classification: { type: string, enum: [asset, liability] }
+        balance: { $ref: "#/components/schemas/Money" }
+        currency: { type: string }
+        institution_name: { type: [string, "null"] }
+    Category:
+      type: object
+      additionalProperties: false
+      required: [id, name, color, icon, parent_id]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        color: { type: string }
+        icon: { type: string, description: Lucide icon name }
+        parent_id: { type: [string, "null"], format: uuid }
+    Transaction:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - date
+        - name
+        - amount
+        - currency
+        - pending
+        - excluded
+        - transfer
+        - account
+        - category
+        - merchant
+        - can_categorize
+      properties:
+        id: { type: string, format: uuid }
+        date: { type: string, format: date }
+        name: { type: string }
+        amount: { $ref: "#/components/schemas/Money" }
+        currency: { type: string }
+        pending: { type: boolean, description: Not yet settled at the bank }
+        excluded: { type: boolean, description: Left out of all totals }
+        transfer: { type: boolean, description: Moves money between accounts }
+        account:
+          type: object
+          additionalProperties: false
+          required: [id, name]
+          properties:
+            id: { type: string, format: uuid }
+            name: { type: string }
+        category:
+          description: >-
+            Null when uncategorized. The receiving side of a transfer shows the
+            sending side's category.
+          oneOf:
+            - $ref: "#/components/schemas/Category"
+            - type: "null"
+        merchant:
+          oneOf:
+            - type: object
+              additionalProperties: false
+              required: [id, name, logo_url]
+              properties:
+                id: { type: string, format: uuid }
+                name: { type: string }
+                logo_url: { type: [string, "null"] }
+            - type: "null"
+        can_categorize:
+          type: boolean
+          description: Whether this user may change the category
+    Pagination:
+      type: object
+      additionalProperties: false
+      required: [page, per_page, total_pages, total_count]
+      properties:
+        page: { type: integer, minimum: 1 }
+        per_page: { type: integer, minimum: 1 }
+        total_pages: { type: integer, minimum: 1 }
+        total_count: { type: integer, minimum: 0 }
+    Dashboard:
+      type: object
+      additionalProperties: false
+      required: [period, currency, currency_symbol, cashflow, outflows]
+      properties:
+        period:
+          type: object
+          additionalProperties: false
+          required: [key, start_date, end_date]
+          properties:
+            key:
+              description: Null for a custom range
+              oneOf:
+                - $ref: "#/components/schemas/PeriodKey"
+                - type: "null"
+            start_date: { type: string, format: date }
+            end_date: { type: string, format: date }
+        currency: { type: string }
+        currency_symbol: { type: string }
+        cashflow:
+          type: object
+          description: Sankey chart. Links point at nodes by position.
+          additionalProperties: false
+          required: [nodes, links]
+          properties:
+            nodes:
+              type: array
+              items:
+                type: object
+                additionalProperties: false
+                required: [id, name, category_id, value, percentage, color]
+                properties:
+                  id: { type: string }
+                  name: { type: string }
+                  category_id:
+                    description: >-
+                      Value for category_ids[], or null for nodes that are not
+                      a category
+                    type: [string, "null"]
+                  value: { type: number, minimum: 0 }
+                  percentage: { type: number, minimum: 0 }
+                  color: { type: string, description: CSS color or variable }
+            links:
+              type: array
+              items:
+                type: object
+                additionalProperties: false
+                required: [source, target, value, percentage, color]
+                properties:
+                  source: { type: integer, minimum: 0 }
+                  target: { type: integer, minimum: 0 }
+                  value: { type: number, minimum: 0 }
+                  percentage: { type: number, minimum: 0 }
+                  color: { type: string }
+        outflows:
+          type: object
+          additionalProperties: false
+          required: [total, categories]
+          properties:
+            total: { type: number, minimum: 0 }
+            categories:
+              type: array
+              description: Largest first
+              items:
+                type: object
+                additionalProperties: false
+                required: [category_id, name, amount, percentage, color, icon]
+                properties:
+                  category_id: { type: string, description: 'Value for category_ids[]' }
+                  name: { type: string }
+                  amount: { type: number, minimum: 0 }
+                  percentage: { type: number, minimum: 0 }
+                  color: { type: string }
+                  icon: { type: string }

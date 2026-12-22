@@ -121,6 +121,16 @@ Rails.application.routes.draw do
   resources :accountable_sparklines, only: :show, param: :accountable_type
   resources :currencies, only: %i[show]
 
+  # JSON API, described in docs/api/openapi.yml
+  namespace :api do
+    namespace :v1 do
+      resource :me, only: :show, controller: :me
+      resources :accounts, :categories, only: :index
+      resource :dashboard, only: :show, controller: :dashboard
+      resources :transactions, only: %i[index update]
+    end
+  end
+
   # Transactions
   namespace :transactions do
     resource :bulk_deletion, only: :create

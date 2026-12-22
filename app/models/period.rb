@@ -114,6 +114,15 @@ class Period
       new(key: key, start_date: start_date, end_date: end_date)
     end
 
+    # A preset, following the family's own month start where it has one.
+    def for_family(key, family)
+      case key
+      when "current_month" then current_month_for(family)
+      when "last_month" then last_month_for(family)
+      else from_key(key)
+      end
+    end
+
     def custom(start_date:, end_date:)
       new(start_date: start_date, end_date: end_date)
     end
