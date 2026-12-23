@@ -1,0 +1,1201 @@
+# Write-compare cases for the catalog writes: categories, tags and merchants.
+# See README.md next to this file. Fixtures (visst_spike), family 0b631e3a-…:
+#   categories Food & Drink 00af9db3-… (parent of Restaurants b9e1e220-…),
+#     Income 6f2a57a1-…, Test aa67c98c-…
+#   tags Trips aa67c98c-…, Emergency fund 37f7eeff-…, Test b6a70f99-…; Trips and
+#     Emergency fund are on transaction aa67c98c-… (entry 95bd23e2-…)
+#   merchants (own) Test aa67c98c-… (no color), Netflix 7994fbef-…, Amazon d84dff0d-…
+#     (on transaction aa67c98c-…)
+#   the member sees Checking 720db67d-… (full control) and Credit Card d39209a6-…
+#     (read only), not Connected Depository 11dfb81d-…
+# Without a color Rails picks one at random (COLORS.sample, and FamilyMerchant's
+# set_default_color for an invalid one), so those cases leave the color out.
+#
+# Left to Rails, so not compared here (Go hands them on before writing, and
+# wc.sh go has no Rails behind it): a query string, a body that is not a JSON
+# object, ids with a dot, a merchant with an uploaded logo, deleting a
+# merchant other rows still reference, a category with budgets, a website
+# Go does not parse as URI.parse does while Brandfetch is set up, and a
+# session Rails would delete.
+
+x-setup:
+  guest: &guest |
+    UPDATE users SET role = 'guest' WHERE id = 'd89a82f3-8140-56df-95b8-e286c0cf8e8e';
+  locked: &locked |
+    UPDATE families SET categories_locked = TRUE WHERE id = '0b631e3a-088a-52b3-a227-d61eba1c12fd';
+  other_family: &other_family |
+    INSERT INTO categories (id, name, color, lucide_icon, family_id, created_at, updated_at)
+    VALUES ('11111111-2222-4333-8444-0000000000c1', 'Elsewhere', '#e99537', 'shapes', 'e399eaed-c2b1-5fd8-848f-7700a53754dc', now(), now());
+    INSERT INTO tags (id, name, color, family_id, created_at, updated_at)
+    VALUES ('11111111-2222-4333-8444-0000000000a1', 'Elsewhere', '#e99537', 'e399eaed-c2b1-5fd8-848f-7700a53754dc', now(), now());
+    INSERT INTO merchants (id, name, type, color, family_id, created_at, updated_at)
+    VALUES ('11111111-2222-4333-8444-0000000000b1', 'Elsewhere', 'FamilyMerchant', '#e99537', 'e399eaed-c2b1-5fd8-848f-7700a53754dc', now(), now());
+  enrichments: &enrichments |
+    INSERT INTO data_enrichments (id, enrichable_type, enrichable_id, attribute_name, source, value, metadata, created_at, updated_at)
+    VALUES ('11111111-2222-4333-8444-0000000000e1', 'Transaction', 'aa67c98c-d81f-5a9c-b0bc-26caa0051aea', 'category_id', 'ai', '"00af9db3-bbd2-5eb6-a7da-8054d96d1b9c"', '{"confidence": 0.9}', now(), now()),
+           ('11111111-2222-4333-8444-0000000000e2', 'Transaction', 'aa67c98c-d81f-5a9c-b0bc-26caa0051aea', 'category_id', 'bayes', '"00af9db3-bbd2-5eb6-a7da-8054d96d1b9c"', NULL, now(), now()),
+           ('11111111-2222-4333-8444-0000000000e3', 'Transaction', 'aa67c98c-d81f-5a9c-b0bc-26caa0051aea', 'category_id', 'plaid', '"00af9db3-bbd2-5eb6-a7da-8054d96d1b9c"', NULL, now(), now()),
+           ('11111111-2222-4333-8444-0000000000e4', 'Transaction', 'aa67c98c-d81f-5a9c-b0bc-26caa0051aea', 'name', 'ai', '"Coffee"', NULL, now(), now());
+  income_child: &income_child |
+    INSERT INTO categories (id, name, color, lucide_icon, parent_id, family_id, created_at, updated_at)
+    VALUES ('11111111-2222-4333-8444-0000000000c2', 'Salary', '#fd7f6f', 'shapes', '6f2a57a1-2978-5c0c-b454-19cf8c13933c', '0b631e3a-088a-52b3-a227-d61eba1c12fd', now(), now());
+  # A bank merchant on Checking (member: full control) and Credit Card (member:
+  # read only), and one only on Connected Depository (not shared).
+  provider: &provider |
+    INSERT INTO merchants (id, name, type, source, website_url, created_at, updated_at)
+    VALUES ('11111111-2222-4333-8444-0000000000b2', 'Spotify', 'ProviderMerchant', 'plaid', 'spotify.com', now(), now()),
+           ('11111111-2222-4333-8444-0000000000b3', 'Hidden Bank Shop', 'ProviderMerchant', 'plaid', NULL, now(), now()),
+           ('11111111-2222-4333-8444-0000000000b4', 'Card Only Shop', 'ProviderMerchant', 'plaid', NULL, now(), now());
+    UPDATE transactions SET merchant_id = '11111111-2222-4333-8444-0000000000b2'
+    WHERE id IN ('861ad33b-5174-50aa-b7a3-762bdbfafb70', '156a6d2f-fed5-5696-b557-6c0fbc85d437');
+    UPDATE transactions SET merchant_id = '11111111-2222-4333-8444-0000000000b3' WHERE id = '96594fb5-fe30-479a-bfeb-738dc507aa9a';
+    UPDATE transactions SET merchant_id = '11111111-2222-4333-8444-0000000000b4' WHERE id = '5dfe284c-efc2-4dad-86b3-92d892275506';
+    UPDATE entries SET user_modified = TRUE WHERE entryable_id = '861ad33b-5174-50aa-b7a3-762bdbfafb70';
+  brandfetch: &brandfetch |
+    INSERT INTO settings (var, value, created_at, updated_at) VALUES ('brand_fetch_client_id', E'--- testclient\n', now(), now());
+
+cases:
+  # ---- categories: create
+  - name: "catalog: categories create, name stripped, icon suggested (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/categories
+    body: { name: "  Café Visits ", color: "#4da568" }
+
+  - name: "catalog: categories create without color (member)"
+    cookie: member
+    method: POST
+    path: /api/v1/categories
+    body: { name: "Gym" }
+    ignore_columns: [categories.color]
+    ignore_body: [color]
+
+  - name: "catalog: categories create subcategory with icon, color from parent (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/categories
+    body: { name: "Pizza nights", icon: "pizza", parent_id: "00af9db3-bbd2-5eb6-a7da-8054d96d1b9c" }
+
+  - name: "catalog: categories create, parent id in upper case (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/categories
+    body: { name: "Bars", color: "#123abc", parent_id: "00AF9DB3-BBD2-5EB6-A7DA-8054D96D1B9C", icon: "shapes" }
+
+  - name: "catalog: categories create, null parent and keyword icon (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/categories
+    body: { name: "Monthly Subscription", color: "#123abc", parent_id: null }
+
+  - name: "catalog: categories create under a subcategory is too deep"
+    cookie: admin
+    method: POST
+    path: /api/v1/categories
+    body: { name: "Sushi", color: "#4da568", parent_id: "b9e1e220-a3e4-539f-81ee-03ef49f1b64b" }
+
+  - name: "catalog: categories create, name taken"
+    cookie: admin
+    method: POST
+    path: /api/v1/categories
+    body: { name: "Income ", color: "#4da568" }
+
+  - name: "catalog: categories create, name and color blank"
+    cookie: admin
+    method: POST
+    path: /api/v1/categories
+    body: { name: "   ", color: "" }
+
+  - name: "catalog: categories create, reserved name"
+    cookie: admin
+    method: POST
+    path: /api/v1/categories
+    body: { name: "__uncategorized__", color: "#4da568" }
+
+  - name: "catalog: categories create, invalid color"
+    cookie: admin
+    method: POST
+    path: /api/v1/categories
+    body: { name: "Books", color: "red" }
+
+  - name: "catalog: categories create, name missing"
+    cookie: admin
+    method: POST
+    path: /api/v1/categories
+    body: { color: "#4da568" }
+
+  - name: "catalog: categories create, empty body"
+    cookie: admin
+    method: POST
+    path: /api/v1/categories
+
+  - name: "catalog: categories create, name not a string"
+    cookie: admin
+    method: POST
+    path: /api/v1/categories
+    body: { name: 5 }
+
+  - name: "catalog: categories create, color null"
+    cookie: admin
+    method: POST
+    path: /api/v1/categories
+    body: { name: "Books", color: null }
+
+  - name: "catalog: categories create, unknown icon"
+    cookie: admin
+    method: POST
+    path: /api/v1/categories
+    body: { name: "Books", color: "#4da568", icon: "not-an-icon" }
+
+  - name: "catalog: categories create, icon not a string"
+    cookie: admin
+    method: POST
+    path: /api/v1/categories
+    body: { name: "Books", color: "#4da568", icon: ["book"] }
+
+  - name: "catalog: categories create, malformed parent id"
+    cookie: admin
+    method: POST
+    path: /api/v1/categories
+    body: { name: "Books", color: "#4da568", parent_id: "nope" }
+
+  - name: "catalog: categories create, parent id not a string"
+    cookie: admin
+    method: POST
+    path: /api/v1/categories
+    body: { name: "Books", color: "#4da568", parent_id: 12 }
+
+  - name: "catalog: categories create, parent of another family"
+    cookie: admin
+    method: POST
+    path: /api/v1/categories
+    body: { name: "Books", color: "#4da568", parent_id: "11111111-2222-4333-8444-0000000000c1" }
+    setup_sql: *other_family
+
+  - name: "catalog: categories create while locked"
+    cookie: admin
+    method: POST
+    path: /api/v1/categories
+    body: { name: "Books", color: "#4da568" }
+    setup_sql: *locked
+
+  - name: "catalog: categories create as guest"
+    cookie: member
+    method: POST
+    path: /api/v1/categories
+    body: { name: "Books", color: "#4da568" }
+    setup_sql: *guest
+
+  - name: "catalog: categories create as guest while locked"
+    cookie: member
+    method: POST
+    path: /api/v1/categories
+    body: { name: "Books", color: "#4da568" }
+    setup_sql: |
+      UPDATE users SET role = 'guest' WHERE id = 'd89a82f3-8140-56df-95b8-e286c0cf8e8e';
+      UPDATE families SET categories_locked = TRUE WHERE id = '0b631e3a-088a-52b3-a227-d61eba1c12fd';
+
+  # ---- session and CSRF (on several endpoints)
+  - name: "catalog: categories create without CSRF token"
+    cookie: admin
+    method: POST
+    path: /api/v1/categories
+    body: { name: "Books", color: "#4da568" }
+    headers: { X-CSRF-Token: "" }
+
+  - name: "catalog: categories create with a wrong CSRF token"
+    cookie: admin
+    method: POST
+    path: /api/v1/categories
+    body: { name: "Books", color: "#4da568" }
+    headers: { X-CSRF-Token: "8CdpETTl-R7OPwSCictxOX8017VuJcrQFccYCAFpu7eyQdgGJS-SAxbjSwxNHn0-NqWsAfVy570J2C20A9uOJw" }
+
+  - name: "catalog: categories create with a token that is not Base64"
+    cookie: admin
+    method: POST
+    path: /api/v1/categories
+    body: { name: "Books", color: "#4da568" }
+    headers: { X-CSRF-Token: "not base64 !!" }
+
+  - name: "catalog: categories create with the token in the body instead"
+    cookie: admin
+    method: POST
+    path: /api/v1/categories
+    body: { name: "Books", color: "#4da568", authenticity_token: "8CdpETTl-R7OPwSCictxOX8017VuJcrQFccYCAFpu7eyQdgGJS-SAxbjSwxNHn0-NqWsAfVy570J2C20A9uOJw" }
+    headers: { X-CSRF-Token: "" }
+
+  - name: "catalog: categories create from another origin"
+    cookie: admin
+    method: POST
+    path: /api/v1/categories
+    body: { name: "Books", color: "#4da568" }
+    headers: { Origin: "http://evil.example" }
+
+  - name: "catalog: categories create with a null origin"
+    cookie: admin
+    method: POST
+    path: /api/v1/categories
+    body: { name: "Books", color: "#4da568" }
+    headers: { Origin: "null" }
+
+  - name: "catalog: categories create without a session"
+    cookie: admin
+    method: POST
+    path: /api/v1/categories
+    body: { name: "Books", color: "#4da568" }
+    drop_cookies: [session_token]
+
+  - name: "catalog: categories create with only a forged session token cookie"
+    cookie: admin
+    method: POST
+    path: /api/v1/categories
+    body: { name: "Books", color: "#4da568" }
+    headers: { Cookie: "session_token=forged" }
+
+  - name: "catalog: tags delete without CSRF token"
+    cookie: member
+    method: DELETE
+    path: /api/v1/tags/b6a70f99-d077-5de1-8522-725ced0fdfbb
+    headers: { X-CSRF-Token: "" }
+
+  - name: "catalog: tags update without a session"
+    cookie: member
+    method: PATCH
+    path: /api/v1/tags/b6a70f99-d077-5de1-8522-725ced0fdfbb
+    body: { name: "X" }
+    drop_cookies: [session_token]
+
+  - name: "catalog: merchants merge without CSRF token"
+    cookie: admin
+    method: POST
+    path: /api/v1/merchants/merge
+    body: { target_id: "7994fbef-1110-5334-b430-6385a5315894", source_ids: ["d84dff0d-943f-51f4-9f20-b8523c1287c7"] }
+    headers: { X-CSRF-Token: "" }
+
+  - name: "catalog: merchants delete without a session"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/merchants/d84dff0d-943f-51f4-9f20-b8523c1287c7
+    drop_cookies: [session_token]
+
+  - name: "catalog: categories defaults without CSRF token"
+    cookie: admin
+    method: POST
+    path: /api/v1/categories/defaults
+    headers: { X-CSRF-Token: "" }
+
+  - name: "catalog: categories merge without a session"
+    cookie: admin
+    method: POST
+    path: /api/v1/categories/merge
+    body: { target_id: "6f2a57a1-2978-5c0c-b454-19cf8c13933c", source_ids: ["aa67c98c-d81f-5a9c-b0bc-26caa0051aea"] }
+    drop_cookies: [session_token]
+
+  # ---- categories: update
+  - name: "catalog: categories rename (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/categories/6f2a57a1-2978-5c0c-b454-19cf8c13933c
+    body: { name: " Salary " }
+
+  - name: "catalog: categories rename (member)"
+    cookie: member
+    method: PATCH
+    path: /api/v1/categories/6f2a57a1-2978-5c0c-b454-19cf8c13933c
+    body: { name: "Salary", icon: "banknote" }
+
+  - name: "catalog: categories update, id in upper case"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/categories/6F2A57A1-2978-5C0C-B454-19CF8C13933C
+    body: { color: "#abcdef" }
+
+  - name: "catalog: categories update, same values change nothing"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/categories/6f2a57a1-2978-5c0c-b454-19cf8c13933c
+    body: { name: "Income", color: "#fd7f6f", icon: "shapes", parent_id: null }
+
+  - name: "catalog: categories update, empty body"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/categories/6f2a57a1-2978-5c0c-b454-19cf8c13933c
+
+  - name: "catalog: categories update parent color reaches subcategories"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/categories/00af9db3-bbd2-5eb6-a7da-8054d96d1b9c
+    body: { color: "#123456" }
+
+  - name: "catalog: categories update subcategory color keeps parent's"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/categories/b9e1e220-a3e4-539f-81ee-03ef49f1b64b
+    body: { color: "#000000" }
+
+  - name: "catalog: categories update subcategory with invalid color"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/categories/b9e1e220-a3e4-539f-81ee-03ef49f1b64b
+    body: { color: "#00000" }
+
+  - name: "catalog: categories update, move under a parent"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/categories/6f2a57a1-2978-5c0c-b454-19cf8c13933c
+    body: { parent_id: "aa67c98c-d81f-5a9c-b0bc-26caa0051aea" }
+
+  - name: "catalog: categories update, subcategory to top level"
+    cookie: member
+    method: PATCH
+    path: /api/v1/categories/b9e1e220-a3e4-539f-81ee-03ef49f1b64b
+    body: { parent_id: null, name: "Eating out" }
+
+  - name: "catalog: categories update, parent with subcategories under another"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/categories/00af9db3-bbd2-5eb6-a7da-8054d96d1b9c
+    body: { parent_id: "6f2a57a1-2978-5c0c-b454-19cf8c13933c" }
+
+  - name: "catalog: categories update, parent is itself"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/categories/6f2a57a1-2978-5c0c-b454-19cf8c13933c
+    body: { parent_id: "6f2a57a1-2978-5c0c-b454-19cf8c13933c" }
+
+  - name: "catalog: categories update, name taken"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/categories/6f2a57a1-2978-5c0c-b454-19cf8c13933c
+    body: { name: "Test" }
+
+  - name: "catalog: categories update, blank name and reserved errors"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/categories/6f2a57a1-2978-5c0c-b454-19cf8c13933c
+    body: { name: "", color: "x" }
+
+  - name: "catalog: categories update, reserved name"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/categories/6f2a57a1-2978-5c0c-b454-19cf8c13933c
+    body: { name: "__uncategorized__" }
+
+  - name: "catalog: categories update, name null"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/categories/6f2a57a1-2978-5c0c-b454-19cf8c13933c
+    body: { name: null }
+
+  - name: "catalog: categories update, color not a string"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/categories/6f2a57a1-2978-5c0c-b454-19cf8c13933c
+    body: { color: 123456 }
+
+  - name: "catalog: categories update not found, bad params"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/categories/11111111-2222-4333-8444-999999999999
+    body: { name: 5 }
+
+  - name: "catalog: categories update, malformed id"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/categories/not-a-uuid
+    body: { name: "X" }
+
+  - name: "catalog: categories update another family's"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/categories/11111111-2222-4333-8444-0000000000c1
+    body: { name: "X" }
+    setup_sql: *other_family
+
+  - name: "catalog: categories update as guest"
+    cookie: member
+    method: PATCH
+    path: /api/v1/categories/6f2a57a1-2978-5c0c-b454-19cf8c13933c
+    body: { name: "X" }
+    setup_sql: *guest
+
+  - name: "catalog: categories update while locked is allowed"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/categories/6f2a57a1-2978-5c0c-b454-19cf8c13933c
+    body: { name: "Earnings" }
+    setup_sql: *locked
+
+  # ---- categories: delete
+  - name: "catalog: categories delete, transactions and subcategories let go (admin)"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/categories/00af9db3-bbd2-5eb6-a7da-8054d96d1b9c
+    setup_sql: *enrichments
+
+  - name: "catalog: categories delete with replacement (member)"
+    cookie: member
+    method: DELETE
+    path: /api/v1/categories/00af9db3-bbd2-5eb6-a7da-8054d96d1b9c
+    body: { replacement_id: "6f2a57a1-2978-5c0c-b454-19cf8c13933c" }
+    setup_sql: *enrichments
+
+  - name: "catalog: categories delete with its subcategory as replacement"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/categories/00af9db3-bbd2-5eb6-a7da-8054d96d1b9c
+    body: { replacement_id: "b9e1e220-a3e4-539f-81ee-03ef49f1b64b" }
+
+  - name: "catalog: categories delete, blank replacement"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/categories/6f2a57a1-2978-5c0c-b454-19cf8c13933c
+    body: { replacement_id: "  " }
+
+  - name: "catalog: categories delete, replacement is itself"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/categories/00af9db3-bbd2-5eb6-a7da-8054d96d1b9c
+    body: { replacement_id: "00af9db3-bbd2-5eb6-a7da-8054d96d1b9c" }
+
+  - name: "catalog: categories delete, replacement unknown"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/categories/00af9db3-bbd2-5eb6-a7da-8054d96d1b9c
+    body: { replacement_id: "11111111-2222-4333-8444-999999999999" }
+
+  - name: "catalog: categories delete, replacement of another family"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/categories/00af9db3-bbd2-5eb6-a7da-8054d96d1b9c
+    body: { replacement_id: "11111111-2222-4333-8444-0000000000c1" }
+    setup_sql: *other_family
+
+  - name: "catalog: categories delete, replacement a number"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/categories/00af9db3-bbd2-5eb6-a7da-8054d96d1b9c
+    body: { replacement_id: 7 }
+
+  - name: "catalog: categories delete, replacement false is blank"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/categories/aa67c98c-d81f-5a9c-b0bc-26caa0051aea
+    body: { replacement_id: false }
+
+  - name: "catalog: categories delete not found"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/categories/11111111-2222-4333-8444-999999999999
+    body: { replacement_id: 7 }
+
+  - name: "catalog: categories delete, malformed id"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/categories/12345
+
+  - name: "catalog: categories delete as guest"
+    cookie: member
+    method: DELETE
+    path: /api/v1/categories/aa67c98c-d81f-5a9c-b0bc-26caa0051aea
+    setup_sql: *guest
+
+  # ---- categories: merge
+  - name: "catalog: categories merge, transactions and subcategories move (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/categories/merge
+    body: { target_id: "6f2a57a1-2978-5c0c-b454-19cf8c13933c", source_ids: ["00af9db3-bbd2-5eb6-a7da-8054d96d1b9c", "aa67c98c-d81f-5a9c-b0bc-26caa0051aea"] }
+    setup_sql: *enrichments
+
+  - name: "catalog: categories merge a subcategory into its parent (member)"
+    cookie: member
+    method: POST
+    path: /api/v1/categories/merge
+    body: { target_id: "00af9db3-bbd2-5eb6-a7da-8054d96d1b9c", source_ids: ["b9e1e220-a3e4-539f-81ee-03ef49f1b64b", null] }
+
+  - name: "catalog: categories merge, target listed in upper case among sources"
+    cookie: admin
+    method: POST
+    path: /api/v1/categories/merge
+    body: { target_id: "6f2a57a1-2978-5c0c-b454-19cf8c13933c", source_ids: ["6F2A57A1-2978-5C0C-B454-19CF8C13933C"] }
+
+  - name: "catalog: categories merge, same source twice in two spellings"
+    cookie: admin
+    method: POST
+    path: /api/v1/categories/merge
+    body: { target_id: "6f2a57a1-2978-5c0c-b454-19cf8c13933c", source_ids: ["aa67c98c-d81f-5a9c-b0bc-26caa0051aea", "AA67C98C-D81F-5A9C-B0BC-26CAA0051AEA"] }
+
+  - name: "catalog: categories merge, duplicate sources"
+    cookie: admin
+    method: POST
+    path: /api/v1/categories/merge
+    body: { target_id: "6f2a57a1-2978-5c0c-b454-19cf8c13933c", source_ids: ["aa67c98c-d81f-5a9c-b0bc-26caa0051aea", "aa67c98c-d81f-5a9c-b0bc-26caa0051aea"] }
+
+  - name: "catalog: categories merge a parent into its subcategory"
+    cookie: admin
+    method: POST
+    path: /api/v1/categories/merge
+    body: { target_id: "b9e1e220-a3e4-539f-81ee-03ef49f1b64b", source_ids: ["00af9db3-bbd2-5eb6-a7da-8054d96d1b9c"] }
+
+  - name: "catalog: categories merge one with subcategories into a subcategory"
+    cookie: admin
+    method: POST
+    path: /api/v1/categories/merge
+    body: { target_id: "b9e1e220-a3e4-539f-81ee-03ef49f1b64b", source_ids: ["6f2a57a1-2978-5c0c-b454-19cf8c13933c"] }
+    setup_sql: *income_child
+
+  - name: "catalog: categories merge into a subcategory"
+    cookie: admin
+    method: POST
+    path: /api/v1/categories/merge
+    body: { target_id: "b9e1e220-a3e4-539f-81ee-03ef49f1b64b", source_ids: ["6f2a57a1-2978-5c0c-b454-19cf8c13933c"] }
+
+  - name: "catalog: categories merge, target missing"
+    cookie: admin
+    method: POST
+    path: /api/v1/categories/merge
+    body: { source_ids: ["6f2a57a1-2978-5c0c-b454-19cf8c13933c"] }
+
+  - name: "catalog: categories merge, target not a string"
+    cookie: admin
+    method: POST
+    path: /api/v1/categories/merge
+    body: { target_id: ["6f2a57a1-2978-5c0c-b454-19cf8c13933c"], source_ids: [] }
+
+  - name: "catalog: categories merge, target of another family"
+    cookie: admin
+    method: POST
+    path: /api/v1/categories/merge
+    body: { target_id: "11111111-2222-4333-8444-0000000000c1", source_ids: ["6f2a57a1-2978-5c0c-b454-19cf8c13933c"] }
+    setup_sql: *other_family
+
+  - name: "catalog: categories merge, sources missing"
+    cookie: admin
+    method: POST
+    path: /api/v1/categories/merge
+    body: { target_id: "6f2a57a1-2978-5c0c-b454-19cf8c13933c" }
+
+  - name: "catalog: categories merge, sources include the target"
+    cookie: admin
+    method: POST
+    path: /api/v1/categories/merge
+    body: { target_id: "6f2a57a1-2978-5c0c-b454-19cf8c13933c", source_ids: ["6f2a57a1-2978-5c0c-b454-19cf8c13933c", "aa67c98c-d81f-5a9c-b0bc-26caa0051aea"] }
+
+  - name: "catalog: categories merge, unknown source"
+    cookie: admin
+    method: POST
+    path: /api/v1/categories/merge
+    body: { target_id: "6f2a57a1-2978-5c0c-b454-19cf8c13933c", source_ids: ["aa67c98c-d81f-5a9c-b0bc-26caa0051aea", "not-a-uuid"] }
+
+  - name: "catalog: categories merge, sources not a list"
+    cookie: admin
+    method: POST
+    path: /api/v1/categories/merge
+    body: { target_id: "6f2a57a1-2978-5c0c-b454-19cf8c13933c", source_ids: "aa67c98c-d81f-5a9c-b0bc-26caa0051aea" }
+
+  - name: "catalog: categories merge, a source not a string"
+    cookie: admin
+    method: POST
+    path: /api/v1/categories/merge
+    body: { target_id: "6f2a57a1-2978-5c0c-b454-19cf8c13933c", source_ids: ["aa67c98c-d81f-5a9c-b0bc-26caa0051aea", 4] }
+
+  - name: "catalog: categories merge as guest"
+    cookie: member
+    method: POST
+    path: /api/v1/categories/merge
+    body: { target_id: "6f2a57a1-2978-5c0c-b454-19cf8c13933c", source_ids: ["aa67c98c-d81f-5a9c-b0bc-26caa0051aea"] }
+    setup_sql: *guest
+
+  # ---- categories: defaults
+  - name: "catalog: categories defaults (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/categories/defaults
+
+  - name: "catalog: categories defaults, a family without categories (member)"
+    cookie: member
+    method: POST
+    path: /api/v1/categories/defaults
+    body: {}
+    setup_sql: |
+      UPDATE transactions SET category_id = NULL;
+      DELETE FROM categories WHERE family_id = '0b631e3a-088a-52b3-a227-d61eba1c12fd';
+
+  - name: "catalog: categories defaults while locked"
+    cookie: admin
+    method: POST
+    path: /api/v1/categories/defaults
+    setup_sql: *locked
+
+  - name: "catalog: categories defaults as guest"
+    cookie: member
+    method: POST
+    path: /api/v1/categories/defaults
+    setup_sql: *guest
+
+  # ---- tags
+  - name: "catalog: tags create, name stripped (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/tags
+    body: { name: " Holiday\t", color: "#ABCDEF" }
+
+  - name: "catalog: tags create without color (member)"
+    cookie: member
+    method: POST
+    path: /api/v1/tags
+    body: { name: "Holiday" }
+    ignore_columns: [tags.color]
+    ignore_body: [color]
+
+  - name: "catalog: tags create, name taken"
+    cookie: admin
+    method: POST
+    path: /api/v1/tags
+    body: { name: "Trips", color: "#4da568" }
+
+  - name: "catalog: tags create, blank name and invalid color"
+    cookie: admin
+    method: POST
+    path: /api/v1/tags
+    body: { name: " ", color: "blue" }
+
+  - name: "catalog: tags create, reserved name"
+    cookie: admin
+    method: POST
+    path: /api/v1/tags
+    body: { name: "__untagged__", color: "#4da568" }
+
+  - name: "catalog: tags create, name missing"
+    cookie: admin
+    method: POST
+    path: /api/v1/tags
+    body: { color: "#4da568" }
+
+  - name: "catalog: tags create, color not a string"
+    cookie: admin
+    method: POST
+    path: /api/v1/tags
+    body: { name: "Holiday", color: true }
+
+  - name: "catalog: tags create as guest"
+    cookie: member
+    method: POST
+    path: /api/v1/tags
+    body: { name: "Holiday", color: "#4da568" }
+    setup_sql: *guest
+
+  - name: "catalog: tags update (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/tags/b6a70f99-d077-5de1-8522-725ced0fdfbb
+    body: { name: "Work", color: "#805dee" }
+
+  - name: "catalog: tags update color (member)"
+    cookie: member
+    method: PATCH
+    path: /api/v1/tags/b6a70f99-d077-5de1-8522-725ced0fdfbb
+    body: { color: "#805dee" }
+
+  - name: "catalog: tags update, nothing changes"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/tags/b6a70f99-d077-5de1-8522-725ced0fdfbb
+    body: { name: "Test" }
+
+  - name: "catalog: tags update, name taken"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/tags/b6a70f99-d077-5de1-8522-725ced0fdfbb
+    body: { name: "Trips" }
+
+  - name: "catalog: tags update, invalid color"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/tags/b6a70f99-d077-5de1-8522-725ced0fdfbb
+    body: { color: "#zzzzzz" }
+
+  - name: "catalog: tags update, name not a string"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/tags/b6a70f99-d077-5de1-8522-725ced0fdfbb
+    body: { name: { a: 1 } }
+
+  - name: "catalog: tags update not found"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/tags/11111111-2222-4333-8444-999999999999
+    body: { name: "X" }
+
+  - name: "catalog: tags update another family's"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/tags/11111111-2222-4333-8444-0000000000a1
+    body: { name: "X" }
+    setup_sql: *other_family
+
+  - name: "catalog: tags update, malformed id"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/tags/xyz
+    body: { name: "X" }
+
+  - name: "catalog: tags update as guest"
+    cookie: member
+    method: PATCH
+    path: /api/v1/tags/b6a70f99-d077-5de1-8522-725ced0fdfbb
+    body: { name: "X" }
+    setup_sql: *guest
+
+  - name: "catalog: tags delete with replacement, taggings move unless already there (admin)"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/tags/aa67c98c-d81f-5a9c-b0bc-26caa0051aea
+    body: { replacement_id: "37f7eeff-831b-5c41-984a-254965f58c0f" }
+    setup_sql: |
+      INSERT INTO taggings (id, tag_id, taggable_type, taggable_id, created_at, updated_at)
+      VALUES ('11111111-2222-4333-8444-0000000000f1', 'aa67c98c-d81f-5a9c-b0bc-26caa0051aea', 'Transaction', '861ad33b-5174-50aa-b7a3-762bdbfafb70', now(), now());
+
+  - name: "catalog: tags delete with its taggings (member)"
+    cookie: member
+    method: DELETE
+    path: /api/v1/tags/aa67c98c-d81f-5a9c-b0bc-26caa0051aea
+
+  - name: "catalog: tags delete, replacement is itself"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/tags/aa67c98c-d81f-5a9c-b0bc-26caa0051aea
+    body: { replacement_id: "aa67c98c-d81f-5a9c-b0bc-26caa0051aea" }
+
+  - name: "catalog: tags delete, replacement unknown"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/tags/aa67c98c-d81f-5a9c-b0bc-26caa0051aea
+    body: { replacement_id: "nope" }
+
+  - name: "catalog: tags delete, replacement of another family"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/tags/aa67c98c-d81f-5a9c-b0bc-26caa0051aea
+    body: { replacement_id: "11111111-2222-4333-8444-0000000000a1" }
+    setup_sql: *other_family
+
+  - name: "catalog: tags delete not found"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/tags/11111111-2222-4333-8444-999999999999
+
+  - name: "catalog: tags delete as guest"
+    cookie: member
+    method: DELETE
+    path: /api/v1/tags/b6a70f99-d077-5de1-8522-725ced0fdfbb
+    setup_sql: *guest
+
+  # ---- merchants: create
+  - name: "catalog: merchants create (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/merchants
+    body: { name: " Spotify ", color: "#4da568", website_url: " spotify.com " }
+
+  - name: "catalog: merchants create without color (member)"
+    cookie: member
+    method: POST
+    path: /api/v1/merchants
+    body: { name: "Spotify" }
+    ignore_columns: [merchants.color]
+    ignore_body: [color]
+
+  - name: "catalog: merchants create with an invalid color gets a random one"
+    cookie: admin
+    method: POST
+    path: /api/v1/merchants
+    body: { name: "Spotify", color: "green", website_url: null }
+    ignore_columns: [merchants.color]
+    ignore_body: [color]
+
+  - name: "catalog: merchants create, Brandfetch logo from the website"
+    cookie: admin
+    method: POST
+    path: /api/v1/merchants
+    body: { name: "Spotify", color: "#4da568", website_url: "https://www.spotify.com/se/premium?x=1" }
+    setup_sql: *brandfetch
+
+  - name: "catalog: merchants create, Brandfetch and a bare domain"
+    cookie: admin
+    method: POST
+    path: /api/v1/merchants
+    body: { name: "Spotify", color: "#4da568", website_url: "Spotify.COM" }
+    setup_sql: *brandfetch
+
+  - name: "catalog: merchants create, Brandfetch and a blank website"
+    cookie: admin
+    method: POST
+    path: /api/v1/merchants
+    body: { name: "Spotify", color: "#4da568", website_url: "  " }
+    setup_sql: *brandfetch
+
+  - name: "catalog: merchants create, name taken"
+    cookie: admin
+    method: POST
+    path: /api/v1/merchants
+    body: { name: "Netflix", color: "#4da568" }
+
+  - name: "catalog: merchants create, name of a bank merchant is free"
+    cookie: admin
+    method: POST
+    path: /api/v1/merchants
+    body: { name: "Spotify", color: "#4da568" }
+    setup_sql: *provider
+
+  - name: "catalog: merchants create, blank name"
+    cookie: admin
+    method: POST
+    path: /api/v1/merchants
+    body: { name: "", color: "#4da568" }
+
+  - name: "catalog: merchants create, reserved name"
+    cookie: admin
+    method: POST
+    path: /api/v1/merchants
+    body: { name: "__no_merchant__", color: "#4da568" }
+
+  - name: "catalog: merchants create, name missing"
+    cookie: admin
+    method: POST
+    path: /api/v1/merchants
+    body: { website_url: "spotify.com" }
+
+  - name: "catalog: merchants create, website not a string"
+    cookie: admin
+    method: POST
+    path: /api/v1/merchants
+    body: { name: "Spotify", website_url: 3 }
+
+  - name: "catalog: merchants create as guest"
+    cookie: member
+    method: POST
+    path: /api/v1/merchants
+    body: { name: "Spotify", color: "#4da568" }
+    setup_sql: *guest
+
+  # ---- merchants: update own
+  - name: "catalog: merchants update own (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/merchants/7994fbef-1110-5334-b430-6385a5315894
+    body: { name: "Netflix Premium", color: "#805dee", website_url: "netflix.com" }
+
+  - name: "catalog: merchants update own (member)"
+    cookie: member
+    method: PATCH
+    path: /api/v1/merchants/7994fbef-1110-5334-b430-6385a5315894
+    body: { name: "Netflix Premium" }
+
+  - name: "catalog: merchants update own, nothing changes"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/merchants/7994fbef-1110-5334-b430-6385a5315894
+    body: { name: "Netflix", color: "#fd7f6f" }
+
+  - name: "catalog: merchants update own without color gets one"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/merchants/aa67c98c-d81f-5a9c-b0bc-26caa0051aea
+    body: { name: "Tested" }
+    ignore_columns: [merchants.color]
+    ignore_body: [color]
+
+  - name: "catalog: merchants update own, Brandfetch logo for the website"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/merchants/7994fbef-1110-5334-b430-6385a5315894
+    body: { website_url: "http://www.netflix.com:8080/path#top" }
+    setup_sql: *brandfetch
+
+  - name: "catalog: merchants update own, Brandfetch fills a missing logo"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/merchants/7994fbef-1110-5334-b430-6385a5315894
+    body: {}
+    setup_sql: |
+      INSERT INTO settings (var, value, created_at, updated_at) VALUES ('brand_fetch_client_id', E'--- testclient\n', now(), now());
+      UPDATE merchants SET website_url = 'netflix.com' WHERE id = '7994fbef-1110-5334-b430-6385a5315894';
+
+  - name: "catalog: merchants update own, clearing the website clears the logo"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/merchants/7994fbef-1110-5334-b430-6385a5315894
+    body: { website_url: "" }
+    setup_sql: |
+      UPDATE merchants SET website_url = 'netflix.com', logo_url = 'https://cdn.brandfetch.io/netflix.com/icon/fallback/lettermark/w/40/h/40?c=old'
+      WHERE id = '7994fbef-1110-5334-b430-6385a5315894';
+
+  - name: "catalog: merchants update own, a stored Brandfetch logo is shown with the current id"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/merchants/7994fbef-1110-5334-b430-6385a5315894
+    body: { name: "Netflix 2" }
+    setup_sql: |
+      INSERT INTO settings (var, value, created_at, updated_at) VALUES ('brand_fetch_client_id', E'--- testclient\n', now(), now());
+      UPDATE merchants SET website_url = 'netflix.com', logo_url = 'https://cdn.brandfetch.io/netflix.com/icon/fallback/lettermark/w/40/h/40?c=old'
+      WHERE id = '7994fbef-1110-5334-b430-6385a5315894';
+
+  - name: "catalog: merchants update own, name taken"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/merchants/7994fbef-1110-5334-b430-6385a5315894
+    body: { name: "Amazon" }
+
+  - name: "catalog: merchants update own, blank name"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/merchants/7994fbef-1110-5334-b430-6385a5315894
+    body: { name: "  " }
+
+  - name: "catalog: merchants update, bad params come before not found"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/merchants/11111111-2222-4333-8444-999999999999
+    body: { color: 1 }
+
+  - name: "catalog: merchants update not found"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/merchants/11111111-2222-4333-8444-999999999999
+    body: { name: "X" }
+
+  - name: "catalog: merchants update, malformed id"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/merchants/abc
+    body: { name: "X" }
+
+  - name: "catalog: merchants update another family's"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/merchants/11111111-2222-4333-8444-0000000000b1
+    body: { name: "X" }
+    setup_sql: *other_family
+
+  - name: "catalog: merchants update as guest"
+    cookie: member
+    method: PATCH
+    path: /api/v1/merchants/7994fbef-1110-5334-b430-6385a5315894
+    body: { name: "X" }
+    setup_sql: *guest
+
+  # ---- merchants: update a bank merchant (becomes the family's own)
+  - name: "catalog: merchants update bank merchant makes an own copy (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/merchants/11111111-2222-4333-8444-0000000000b2
+    body: { name: "Spotify AB", color: "#4da568" }
+    setup_sql: *provider
+
+  - name: "catalog: merchants update bank merchant, random color, website kept (member)"
+    cookie: member
+    method: PATCH
+    path: /api/v1/merchants/11111111-2222-4333-8444-0000000000b2
+    body: { name: "Spotify AB" }
+    setup_sql: *provider
+    ignore_columns: [merchants.color]
+    ignore_body: [color]
+
+  - name: "catalog: merchants update bank merchant, website cleared, Brandfetch"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/merchants/11111111-2222-4333-8444-0000000000b2
+    body: { color: "#4da568", website_url: "" }
+    setup_sql: |
+      INSERT INTO settings (var, value, created_at, updated_at) VALUES ('brand_fetch_client_id', E'--- testclient\n', now(), now());
+      INSERT INTO merchants (id, name, type, source, website_url, created_at, updated_at)
+      VALUES ('11111111-2222-4333-8444-0000000000b2', 'Spotify', 'ProviderMerchant', 'plaid', 'spotify.com', now(), now());
+      UPDATE transactions SET merchant_id = '11111111-2222-4333-8444-0000000000b2' WHERE id = '861ad33b-5174-50aa-b7a3-762bdbfafb70';
+
+  - name: "catalog: merchants update bank merchant with Brandfetch keeps the website"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/merchants/11111111-2222-4333-8444-0000000000b2
+    body: { color: "#4da568" }
+    setup_sql: |
+      INSERT INTO settings (var, value, created_at, updated_at) VALUES ('brand_fetch_client_id', E'--- testclient\n', now(), now());
+      INSERT INTO merchants (id, name, type, source, website_url, created_at, updated_at)
+      VALUES ('11111111-2222-4333-8444-0000000000b2', 'Spotify', 'ProviderMerchant', 'plaid', 'spotify.com', now(), now());
+      UPDATE transactions SET merchant_id = '11111111-2222-4333-8444-0000000000b2' WHERE id = '861ad33b-5174-50aa-b7a3-762bdbfafb70';
+
+  - name: "catalog: merchants update bank merchant, nothing changes"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/merchants/11111111-2222-4333-8444-0000000000b2
+    body: { name: "Spotify", color: "", website_url: "spotify.com" }
+    setup_sql: *provider
+
+  - name: "catalog: merchants update bank merchant into an existing own one"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/merchants/11111111-2222-4333-8444-0000000000b2
+    body: { name: "Netflix", color: "#6ad28a", website_url: "netflix.com" }
+    setup_sql: *provider
+
+  - name: "catalog: merchants update bank merchant into an existing own one, name only"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/merchants/11111111-2222-4333-8444-0000000000b2
+    body: { name: "Netflix" }
+    setup_sql: *provider
+
+  - name: "catalog: merchants update bank merchant, reserved name"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/merchants/11111111-2222-4333-8444-0000000000b2
+    body: { name: "__no_merchant__" }
+    setup_sql: *provider
+
+  - name: "catalog: merchants update bank merchant on a read-only account (member)"
+    cookie: member
+    method: PATCH
+    path: /api/v1/merchants/11111111-2222-4333-8444-0000000000b4
+    body: { name: "Card Shop", color: "#4da568" }
+    setup_sql: |
+      INSERT INTO merchants (id, name, type, source, created_at, updated_at)
+      VALUES ('11111111-2222-4333-8444-0000000000b4', 'Card Only Shop', 'ProviderMerchant', 'plaid', now(), now());
+      UPDATE transactions SET merchant_id = '11111111-2222-4333-8444-0000000000b4' WHERE id = '156a6d2f-fed5-5696-b557-6c0fbc85d437';
+
+  - name: "catalog: merchants update bank merchant on an account not shared (member)"
+    cookie: member
+    method: PATCH
+    path: /api/v1/merchants/11111111-2222-4333-8444-0000000000b3
+    body: { name: "Mine now", color: "#4da568" }
+    setup_sql: *provider
+
+  - name: "catalog: merchants update bank merchant on an account not shared (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/merchants/11111111-2222-4333-8444-0000000000b3
+    body: { name: "Mine now", color: "#4da568" }
+    setup_sql: *provider
+
+  # ---- merchants: delete
+  - name: "catalog: merchants delete own (admin)"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/merchants/d84dff0d-943f-51f4-9f20-b8523c1287c7
+
+  - name: "catalog: merchants delete own (member)"
+    cookie: member
+    method: DELETE
+    path: /api/v1/merchants/7994fbef-1110-5334-b430-6385a5315894
+
+  - name: "catalog: merchants delete bank merchant unlinks it (admin)"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/merchants/11111111-2222-4333-8444-0000000000b2
+    setup_sql: *provider
+
+  - name: "catalog: merchants delete bank merchant unlinked before (member)"
+    cookie: member
+    method: DELETE
+    path: /api/v1/merchants/11111111-2222-4333-8444-0000000000b2
+    setup_sql: |
+      INSERT INTO merchants (id, name, type, source, website_url, created_at, updated_at)
+      VALUES ('11111111-2222-4333-8444-0000000000b2', 'Spotify', 'ProviderMerchant', 'plaid', 'spotify.com', now(), now());
+      UPDATE transactions SET merchant_id = '11111111-2222-4333-8444-0000000000b2' WHERE id = '861ad33b-5174-50aa-b7a3-762bdbfafb70';
+      INSERT INTO family_merchant_associations (id, family_id, merchant_id, unlinked_at, created_at, updated_at)
+      VALUES ('11111111-2222-4333-8444-0000000000d1', '0b631e3a-088a-52b3-a227-d61eba1c12fd', '11111111-2222-4333-8444-0000000000b2', '2026-01-01', '2026-01-01', '2026-01-01');
+
+  - name: "catalog: merchants delete bank merchant on an account not shared (member)"
+    cookie: member
+    method: DELETE
+    path: /api/v1/merchants/11111111-2222-4333-8444-0000000000b3
+    setup_sql: *provider
+
+  - name: "catalog: merchants delete not found"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/merchants/11111111-2222-4333-8444-999999999999
+
+  - name: "catalog: merchants delete another family's"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/merchants/11111111-2222-4333-8444-0000000000b1
+    setup_sql: *other_family
+
+  - name: "catalog: merchants delete as guest"
+    cookie: member
+    method: DELETE
+    path: /api/v1/merchants/d84dff0d-943f-51f4-9f20-b8523c1287c7
+    setup_sql: *guest
+
+  # ---- merchants: merge
+  - name: "catalog: merchants merge own and bank merchants (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/merchants/merge
+    body: { target_id: "7994fbef-1110-5334-b430-6385a5315894", source_ids: ["d84dff0d-943f-51f4-9f20-b8523c1287c7", "11111111-2222-4333-8444-0000000000b2"] }
+    setup_sql: *provider
+
+  - name: "catalog: merchants merge into a bank merchant (member)"
+    cookie: member
+    method: POST
+    path: /api/v1/merchants/merge
+    body: { target_id: "11111111-2222-4333-8444-0000000000b2", source_ids: ["d84dff0d-943f-51f4-9f20-b8523c1287c7", "11111111-2222-4333-8444-0000000000b4"] }
+    setup_sql: *provider
+
+  - name: "catalog: merchants merge a bank merchant the member can't see"
+    cookie: member
+    method: POST
+    path: /api/v1/merchants/merge
+    body: { target_id: "7994fbef-1110-5334-b430-6385a5315894", source_ids: ["11111111-2222-4333-8444-0000000000b3"] }
+    setup_sql: *provider
+
+  - name: "catalog: merchants merge, target listed in upper case among sources"
+    cookie: admin
+    method: POST
+    path: /api/v1/merchants/merge
+    body: { target_id: "7994fbef-1110-5334-b430-6385a5315894", source_ids: ["7994FBEF-1110-5334-B430-6385A5315894"] }
+
+  - name: "catalog: merchants merge, target unknown"
+    cookie: admin
+    method: POST
+    path: /api/v1/merchants/merge
+    body: { target_id: "11111111-2222-4333-8444-999999999999", source_ids: ["d84dff0d-943f-51f4-9f20-b8523c1287c7"] }
+
+  - name: "catalog: merchants merge, target null"
+    cookie: admin
+    method: POST
+    path: /api/v1/merchants/merge
+    body: { target_id: null, source_ids: ["d84dff0d-943f-51f4-9f20-b8523c1287c7"] }
+
+  - name: "catalog: merchants merge, empty sources"
+    cookie: admin
+    method: POST
+    path: /api/v1/merchants/merge
+    body: { target_id: "7994fbef-1110-5334-b430-6385a5315894", source_ids: [] }
+
+  - name: "catalog: merchants merge, sources include the target"
+    cookie: admin
+    method: POST
+    path: /api/v1/merchants/merge
+    body: { target_id: "7994fbef-1110-5334-b430-6385a5315894", source_ids: ["7994fbef-1110-5334-b430-6385a5315894"] }
+
+  - name: "catalog: merchants merge, source of another family"
+    cookie: admin
+    method: POST
+    path: /api/v1/merchants/merge
+    body: { target_id: "7994fbef-1110-5334-b430-6385a5315894", source_ids: ["11111111-2222-4333-8444-0000000000b1"] }
+    setup_sql: *other_family
+
+  - name: "catalog: merchants merge, sources an object"
+    cookie: admin
+    method: POST
+    path: /api/v1/merchants/merge
+    body: { target_id: "7994fbef-1110-5334-b430-6385a5315894", source_ids: { a: "d84dff0d-943f-51f4-9f20-b8523c1287c7" } }
+
+  - name: "catalog: merchants merge as guest"
+    cookie: member
+    method: POST
+    path: /api/v1/merchants/merge
+    body: { target_id: "7994fbef-1110-5334-b430-6385a5315894", source_ids: ["d84dff0d-943f-51f4-9f20-b8523c1287c7"] }
+    setup_sql: *guest

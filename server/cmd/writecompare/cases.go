@@ -21,6 +21,9 @@ type Case struct {
 	// Body is sent as JSON; a string is sent as it is.
 	Body    any               `yaml:"body"`
 	Headers map[string]string `yaml:"headers"`
+	// DropCookies are cookies left out of the write request (not the
+	// sign-in), such as session_token for a request without a session.
+	DropCookies []string `yaml:"drop_cookies"`
 	// SetupSQL runs on both copies after the reset, before the request.
 	SetupSQL string `yaml:"setup_sql"`
 	// IgnoreColumns ("table.column") are left out of the database comparison.

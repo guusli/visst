@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -129,7 +130,7 @@ func (s *side) send(ctx context.Context, c Case, body, token string, jar cookieJ
 	for name, value := range c.Headers {
 		headers[name] = value
 	}
-	return s.do(ctx, c.Method, c.Path, body, jar, headers)
+	return s.do(ctx, c.Method, c.Path, body, jar.without(c.DropCookies), headers)
 }
 
 func (s *side) do(ctx context.Context, method, path, body string, jar cookieJar, headers map[string]string) (response, error) {
@@ -191,6 +192,16 @@ func (j cookieJar) header() string {
 		parts[i] = c.Name + "=" + c.Value
 	}
 	return strings.Join(parts, "; ")
+}
+
+func (j cookieJar) without(names []string) cookieJar {
+	kept := cookieJar{}
+	for _, c := range j {
+		if !slices.Contains(names, c.Name) {
+			kept = append(kept, c)
+		}
+	}
+	return kept
 }
 
 // update applies the response's Set-Cookie headers, as a browser would.
