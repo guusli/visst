@@ -31,6 +31,7 @@ changes mean equal tables.
 | `wc.sh` | creates the copies, starts and stops the containers, runs the tool. `./wc.sh` with no argument lists the commands. |
 | `snapshot.sql` | installed in each copy by `wc.sh create-dbs`: the snapshot (schema `writecompare`) and the functions that reset to it and list changes. |
 | `cases.yml` | the starter cases. |
+| `cases-transaction.yml` | transaction writes: update, delete, bulk update, bulk delete, unlock. |
 | `../cmd/writecompare` | the comparison. |
 | `../internal/railsjobs` | enqueues Active Job jobs into Sidekiq as Rails does, for Go write handlers. |
 
@@ -114,6 +115,7 @@ cases:
     path: /api/v1/tags
     body: { name: Groceries, color: "#4da568" }   # sent as JSON; a string is sent as it is
     headers: { Accept-Language: sv }      # optional extra headers
+    drop_cookies: [session_token]         # optional: cookies left out of the write (after signing in)
     setup_sql: |                          # optional, runs on both copies after the reset
       UPDATE families SET name = 'X' WHERE id = '0b631e3a-088a-52b3-a227-d61eba1c12fd';
     ignore_columns: [tags.color]          # optional: table.column left out of the row comparison

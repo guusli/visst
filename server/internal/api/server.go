@@ -69,6 +69,13 @@ func (s *Server) Handler(rails http.Handler) http.Handler {
 	mux.Handle("GET /api/v1/accounts/{account_id}/balance_updates", s.authenticated(s.listBalanceUpdates))
 	mux.Handle("GET /api/v1/accounts/{account_id}/sharing", s.authenticated(s.getAccountSharing))
 	mux.Handle("GET /api/v1/bank_connections", s.authenticated(s.listBankConnections))
+	// transaction writes
+	mux.Handle("PATCH /api/v1/transactions/{id}", s.transactionWriteRoute(s.updateTransaction))
+	mux.Handle("PUT /api/v1/transactions/{id}", s.transactionWriteRoute(s.updateTransaction))
+	mux.Handle("DELETE /api/v1/transactions/{id}", s.transactionWriteRoute(s.destroyTransaction))
+	mux.Handle("POST /api/v1/transactions/bulk_update", s.transactionWriteRoute(s.bulkUpdateTransactions))
+	mux.Handle("POST /api/v1/transactions/bulk_delete", s.transactionWriteRoute(s.bulkDestroyTransactions))
+	mux.Handle("POST /api/v1/transactions/{id}/unlock", s.transactionWriteRoute(s.unlockTransaction))
 	return mux
 }
 
