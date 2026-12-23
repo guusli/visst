@@ -5,10 +5,15 @@
 /* Colors the API sends or inline styles use, which Tailwind would leave out. */
 @source inline("text-success text-destructive text-gray-500");
 
-/* Tiles keep these in both themes, always with text-ink on them. */
+/* Greyer than the Rails pages' blacks. The tile colors stay the same in both
+   themes, always with text-ink on them. */
 @theme {
-  --color-ink: #0b0b0b;
-  --color-lime: #d7f87e;
+  --color-black: #2b2d33;
+  --color-gray-900: #3a3c44;
+  --color-gray-800: #474a53;
+  --color-gray-700: #565963;
+  --color-ink: #33353c;
+  --color-lime: #e0f0b4;
   --color-lilac: #d8d0f3;
   --color-butter: #fdeea6;
   --color-rose: #f9d5dc;
