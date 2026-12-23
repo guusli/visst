@@ -33,6 +33,34 @@ class Api::V1::BaseController < ActionController::Base
       render json: { error: message }, status: status
     end
 
+    def require_member
+      render_error :forbidden, t("shared.require_non_guest") if Current.user.guest?
+    end
+
+    # What categories, tags and merchants have in common.
+    def name_and_color
+      changes = {}
+      changes[:name] = text_param(:name).strip if params.key?(:name) || action_name == "create"
+      changes[:color] = text_param(:color) if params.key?(:color)
+      changes
+    end
+
+    # Where the transactions of something that is deleted go, if anywhere.
+    def replacement(scope)
+      return if params[:replacement_id].blank?
+
+      scope.where.not(id: params[:id]).find_by(id: params[:replacement_id].to_s) || raise(InvalidParam, :replacement_id)
+    end
+
+    def requested_merge(scope)
+      target = scope.find_by(id: text_param(:target_id)) || raise(InvalidParam, :target_id)
+      ids = list_param(:source_ids)
+      sources = scope.where(id: ids).to_a
+      raise InvalidParam, :source_ids if ids.empty? || ids.include?(target.id) || sources.size != ids.size
+
+      [ target, sources ]
+    end
+
     def date_param(name)
       Date.iso8601(params[name]) if params[name].present?
     rescue Date::Error, TypeError
@@ -116,7 +144,11 @@ class Api::V1::BaseController < ActionController::Base
       merchant && {
         id: merchant.id,
         name: merchant.name,
-        logo_url: Setting.transform_brand_fetch_url(merchant.logo_url.presence)
+        logo_url: Setting.transform_brand_fetch_url(merchant.logo_url.presence),
+        own: merchant.is_a?(FamilyMerchant),
+        color: merchant.color,
+        website_url: merchant.website_url.presence,
+        uploaded_logo: merchant.logo.attached?
       }
     end
 end

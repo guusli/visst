@@ -24,5 +24,6 @@ en:
         not_possible: These can't be merged. Only a pending transaction can be merged into a booked one on the same account.
         failed: The two couldn't be merged. Together they may have too many attachments.
         no_suggestion: There's no suggested duplicate to dismiss.
+      not_own_merchant: Only your own merchants can have an uploaded logo. Rename this one first to make it your own.
       invalid_param: "Invalid value for %{param}."
       not_editable: "These fields can't be changed on this transaction: %{fields}."

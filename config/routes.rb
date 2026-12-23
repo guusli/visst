@@ -125,13 +125,25 @@ Rails.application.routes.draw do
   get "next", to: "frontend#show"
   get "next/transactions", to: "frontend#show"
   get "next/categorize", to: "frontend#show"
+  get "next/categories", to: "frontend#show"
+  get "next/tags", to: "frontend#show"
+  get "next/merchants", to: "frontend#show"
   get "next/accounts(/:id)", to: "frontend#show"
 
   # JSON API, described in docs/api/openapi.yml
   namespace :api do
     namespace :v1 do
       resource :me, only: :show, controller: :me
-      resources :categories, :merchants, :tags, only: :index
+      resources :categories, only: %i[index create update destroy] do
+        post :merge, on: :collection
+        post :defaults, on: :collection
+      end
+      resources :tags, only: %i[index create update destroy]
+      resources :merchants, only: %i[index create update destroy] do
+        post :merge, on: :collection
+        put :logo, on: :member, action: :update_logo
+        delete :logo, on: :member, action: :destroy_logo
+      end
       resources :accounts, only: %i[index show update destroy] do
         get :balances, on: :member
         resource :sharing, only: %i[show update], controller: :account_sharings

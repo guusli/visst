@@ -759,7 +759,181 @@ class Api::V1Test < ActionDispatch::IntegrationTest
     assert_enqueued_with(job: AutoCategorizeJob) { assert_equal 1, start.call(202)["count"] }
   end
 
+  test "a category is added, changed and deleted" do
+    category = api_label(:post, "categories", name: " Coffee ", expect: 201)
+    assert_equal [ "Coffee", "coffee" ], category.values_at("name", "icon")
+    assert_includes Category::COLORS, category["color"]
+
+    id = category["id"]
+    parent = categories(:income)
+    changed = api_label(:patch, "categories", id:, name: "Espresso", icon: "cake", parent_id: parent.id)
+    assert_equal [ "Espresso", "cake", parent.id, parent.color ], changed.values_at("name", "icon", "parent_id", "color")
+    assert_nil api_label(:patch, "categories", id:, parent_id: nil)["parent_id"]
+
+    @entry.transaction.update!(category_id: id)
+    api_label(:delete, "categories", id:, replacement_id: parent.id, expect: 204)
+    assert_equal parent, @entry.transaction.reload.category
+
+    api_label(:delete, "categories", id: parent.id, expect: 204)
+    assert_nil @entry.transaction.reload.category
+    api_label(:delete, "categories", id: parent.id, expect: 404)
+  end
+
+  test "categories that make no sense are refused" do
+    food, restaurants, income = categories(:food_and_drink), categories(:subcategory), categories(:income)
+    foreign = families(:empty).categories.create!(name: "Theirs", color: "#000000", lucide_icon: "tag")
+
+    [ {}, { name: "" }, { name: income.name }, { name: "A", color: "red" }, { name: "A", icon: "nope" },
+      { name: "A", parent_id: foreign.id }, { name: "A", parent_id: restaurants.id } ].each do |body|
+      api_label(:post, "categories", expect: 422, **body)
+    end
+    [ { parent_id: food.id }, { parent_id: income.id }, { name: nil } ].each do |body|
+      api_label(:patch, "categories", id: food.id, expect: 422, **body)
+    end
+    [ food.id, foreign.id ].each { |id| api_label(:delete, "categories", id: food.id, replacement_id: id, expect: 422) }
+    api_label(:patch, "categories", id: foreign.id, name: "Mine", expect: 404)
+    assert Category.exists?(food.id)
+  end
+
+  test "categories are merged into one" do
+    food, income = categories(:food_and_drink), categories(:income)
+    @entry.transaction.update!(category: food)
+
+    api_merge("categories", categories(:subcategory), [ food ], expect: 422)
+    api_merge("categories", income, [ income ], expect: 422)
+    api_merge("categories", income, [], expect: 422)
+
+    assert_equal 1, api_merge("categories", income, [ food ])["count"]
+    assert_equal income, @entry.transaction.reload.category
+    assert_equal income, categories(:subcategory).reload.parent
+    assert_not Category.exists?(food.id)
+  end
+
+  test "the usual categories are added, but not while adding is locked" do
+    @admin.family.update!(categories_locked: true)
+    post "/api/v1/categories/defaults"
+    assert_contract("post", "/categories/defaults", 422)
+    api_label(:post, "categories", name: "Coffee", expect: 422)
+    assert api_get("/categories")["locked"]
+    api_label(:patch, "categories", id: categories(:income).id, name: "Pay")
+
+    @admin.family.update!(categories_locked: false)
+    post "/api/v1/categories/defaults"
+    assert_includes assert_contract("post", "/categories/defaults", 200)["categories"].pluck("name"), "Groceries"
+  end
+
+  test "a tag is added, changed and deleted" do
+    id = api_label(:post, "tags", name: "Holiday", color: "#123456", expect: 201)["id"]
+    assert_equal [ "Summer", "#123456" ], api_label(:patch, "tags", id:, name: "Summer").values_at("name", "color")
+    api_label(:post, "tags", name: "Summer", expect: 422)
+    api_label(:patch, "tags", id:, color: "red", expect: 422)
+
+    @entry.transaction.update!(tag_ids: [ id ])
+    api_label(:delete, "tags", id:, replacement_id: id, expect: 422)
+    api_label(:delete, "tags", id:, replacement_id: tags(:one).id, expect: 204)
+    assert_equal [ tags(:one) ], @entry.transaction.reload.tags.to_a
+  end
+
+  test "an own merchant is added, changed and deleted" do
+    merchant = api_label(:post, "merchants", name: "Corner shop", website_url: "corner.example", expect: 201)
+    id = merchant["id"]
+    assert_equal [ true, "corner.example" ], merchant.values_at("own", "website_url")
+    assert_nil api_label(:patch, "merchants", id:, website_url: nil)["website_url"]
+    api_label(:patch, "merchants", id:, name: merchants(:amazon).name, expect: 422)
+
+    @entry.transaction.update!(merchant_id: id)
+    api_label(:delete, "merchants", id:, expect: 204)
+    assert_nil @entry.transaction.reload.merchant
+  end
+
+  test "changing a bank's merchant makes an own copy" do
+    shop = create_provider_merchant
+    theirs = create_transaction(account: families(:empty).accounts.create!(name: "Theirs", balance: 0, currency: "USD", accountable: Depository.new))
+    theirs.transaction.update!(merchant: shop)
+
+    assert_equal shop.id, api_label(:patch, "merchants", id: shop.id, name: shop.name, website_url: nil)["id"]
+
+    copy = api_label(:patch, "merchants", id: shop.id, name: "Shop")
+    assert copy["own"]
+    assert_equal copy["id"], @entry.transaction.reload.merchant_id
+    assert_equal shop, theirs.transaction.reload.merchant
+    assert_equal "SHOP 123", shop.reload.name
+  end
+
+  test "a removed bank merchant can still be picked but not changed" do
+    shop = create_provider_merchant
+    api_label(:delete, "merchants", id: shop.id, expect: 204)
+
+    assert_nil @entry.transaction.reload.merchant
+    list = api_get("/merchants")
+    assert_equal [ shop.id ], list["removed_ids"]
+    assert_includes list["merchants"].pluck("id"), shop.id
+    api_label(:patch, "merchants", id: shop.id, name: "Shop", expect: 404)
+  end
+
+  test "merchants are merged into one" do
+    shop, amazon = create_provider_merchant, merchants(:amazon)
+    foreign = families(:empty).merchants.create!(name: "Theirs")
+
+    api_merge("merchants", amazon, [ shop, foreign ], expect: 422)
+    assert_equal 2, api_merge("merchants", amazon, [ shop, merchants(:netflix) ])["count"]
+    assert_equal amazon, @entry.transaction.reload.merchant
+    assert Merchant.exists?(shop.id)
+    assert_not Merchant.exists?(merchants(:netflix).id)
+  end
+
+  test "an own merchant's logo is uploaded and removed" do
+    amazon = merchants(:amazon)
+    assert api_logo(amazon, "profile_image.png")["uploaded_logo"]
+    api_logo(amazon, "test.txt", expect: 422)
+    api_logo(create_provider_merchant, "profile_image.png", expect: 422)
+    put "/api/v1/merchants/#{amazon.id}/logo", params: { logo: "text" }
+    assert_contract("put", "/merchants/{id}/logo", 422)
+    assert amazon.reload.logo.attached?
+
+    assert_not api_request(:delete, "/merchants/{id}/logo", amazon.id, 200, nil)["uploaded_logo"]
+    assert_not amazon.reload.logo.attached?
+  end
+
+  test "guests can't change categories, tags or merchants" do
+    users(:family_member).update!(role: :guest)
+    sign_in users(:family_member)
+
+    { "categories" => categories(:income), "tags" => tags(:one), "merchants" => merchants(:amazon) }.each do |kind, record|
+      api_get "/#{kind}"
+      api_label(:post, kind, name: "New", expect: 403)
+      api_label(:patch, kind, id: record.id, name: "New", expect: 403)
+      api_label(:delete, kind, id: record.id, expect: 403)
+      assert record.class.exists?(record.id)
+    end
+    api_merge("categories", categories(:income), [ categories(:food_and_drink) ], expect: 403)
+    api_merge("merchants", merchants(:amazon), [ merchants(:netflix) ], expect: 403)
+    api_logo(merchants(:amazon), "profile_image.png", expect: 403)
+    api_request(:delete, "/merchants/{id}/logo", merchants(:amazon).id, 403, nil)
+    post "/api/v1/categories/defaults"
+    assert_contract("post", "/categories/defaults", 403)
+  end
+
   private
+    def api_label(verb, kind, id: nil, expect: 200, **body)
+      api_request(verb, id ? "/#{kind}/{id}" : "/#{kind}", id, expect, body)
+    end
+
+    def api_merge(kind, target, sources, expect: 200)
+      post "/api/v1/#{kind}/merge", params: { target_id: target.id, source_ids: sources.map(&:id) }, as: :json
+      assert_contract("post", "/#{kind}/merge", expect)
+    end
+
+    def api_logo(merchant, filename, expect: 200)
+      put "/api/v1/merchants/#{merchant.id}/logo", params: { logo: fixture_file_upload(filename) }
+      assert_contract("put", "/merchants/{id}/logo", expect)
+    end
+
+    # On the entry the tests use, the way bank sync puts it there.
+    def create_provider_merchant
+      ProviderMerchant.create!(name: "SHOP 123", source: "enable_banking").tap { |merchant| @entry.transaction.update!(merchant:) }
+    end
+
     def categorize_everything
       @admin.family.transactions.update_all(category_id: categories(:food_and_drink).id)
     end

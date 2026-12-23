@@ -4,6 +4,8 @@ import type { components, operations, paths } from "./api-schema";
 
 export type Transaction = components["schemas"]["Transaction"];
 export type Category = components["schemas"]["Category"];
+export type Tag = components["schemas"]["Tag"];
+export type Merchant = components["schemas"]["Merchant"];
 export type Dashboard = components["schemas"]["Dashboard"];
 export type PeriodKey = components["schemas"]["PeriodKey"];
 export type DashboardQuery = NonNullable<operations["getDashboard"]["parameters"]["query"]>;
@@ -100,8 +102,9 @@ export const useSharing = (account_id: string) =>
     queryFn: () => unwrap(client.GET("/accounts/{account_id}/sharing", { params: { path: { account_id } } })),
   });
 
-export const useCategories = () =>
-  useQuery({ queryKey: ["categories"], queryFn: async () => (await unwrap(client.GET("/categories"))).categories });
+const categoriesQuery = { queryKey: ["categories"], queryFn: () => unwrap(client.GET("/categories")) };
+export const useCategories = () => useQuery({ ...categoriesQuery, select: ({ categories }) => categories });
+export const useCategoriesLocked = () => useQuery({ ...categoriesQuery, select: ({ locked }) => locked }).data ?? false;
 
 export const useDashboard = (query: DashboardQuery) =>
   useQuery({
@@ -132,8 +135,9 @@ export function useAutoCategorize() {
   });
 }
 
-export const useMerchants = () =>
-  useQuery({ queryKey: ["merchants"], queryFn: async () => (await unwrap(client.GET("/merchants"))).merchants });
+const merchantsQuery = { queryKey: ["merchants"], queryFn: () => unwrap(client.GET("/merchants")) };
+export const useMerchants = () => useQuery({ ...merchantsQuery, select: ({ merchants }) => merchants });
+export const useRemovedMerchantIds = () => useQuery({ ...merchantsQuery, select: ({ removed_ids }) => removed_ids }).data ?? [];
 
 export const useTags = () => useQuery({ queryKey: ["tags"], queryFn: async () => (await unwrap(client.GET("/tags"))).tags });
 
@@ -338,5 +342,73 @@ export function useDeleteBalanceUpdate() {
       if (!response.ok) await unwrap(Promise.resolve({ error, response }));
     },
     onSuccess: refreshLists,
+  });
+}
+
+export type Label = "categories" | "tags" | "merchants";
+export type LabelFields = { name: string; color?: string; icon?: string; parent_id?: string | null; website_url?: string | null };
+
+// Categories, tags and merchants show up in nearly everything.
+const refreshAll = () => queryClient.invalidateQueries({ predicate: ({ queryKey }) => queryKey[0] !== "me" });
+
+// Without an id it adds a new one. `logo` is a new file, or null to remove the uploaded one.
+export function useSaveLabel(kind: Label) {
+  return useMutation({
+    mutationFn: async ({ id, fields, logo }: { id?: string; fields: LabelFields; logo?: File | null }) => {
+      const header = await csrfHeader();
+      const saved = id
+        ? await unwrap(client.PATCH(`/${kind}/{id}`, { params: { path: { id }, header }, body: fields }))
+        : await unwrap(client.POST(`/${kind}`, { params: { header }, body: fields }));
+      if (logo === undefined) return;
+
+      const params = { path: { id: saved.id }, header };
+      const form = new FormData();
+      if (logo) form.append("logo", logo);
+      try {
+        await (logo
+          ? unwrap(client.PUT("/merchants/{id}/logo", { params, body: { logo: "" }, bodySerializer: () => form }))
+          : unwrap(client.DELETE("/merchants/{id}/logo", { params })));
+      } catch (error) {
+        throw new LogoError(error instanceof Error ? error.message : String(error), saved.id);
+      }
+    },
+    onSettled: refreshAll,
+  });
+}
+
+// The rest was saved, under this id, so trying again must not add it twice.
+export class LogoError extends Error {
+  constructor(
+    message: string,
+    readonly id: string,
+  ) {
+    super(`Everything but the logo was saved. ${message}`);
+  }
+}
+
+export function useDeleteLabel(kind: Label) {
+  return useMutation({
+    mutationFn: async ({ id, replacement_id }: { id: string; replacement_id?: string }) => {
+      const { error, response } = await client.DELETE(`/${kind}/{id}`, {
+        params: { path: { id }, query: { replacement_id }, header: await csrfHeader() },
+      });
+      if (!response.ok) await unwrap(Promise.resolve({ error, response }));
+    },
+    onSuccess: refreshAll,
+  });
+}
+
+export function useMergeLabels(kind: "categories" | "merchants") {
+  return useMutation({
+    mutationFn: async (body: { target_id: string; source_ids: string[] }) =>
+      unwrap(client.POST(`/${kind}/merge`, { params: { header: await csrfHeader() }, body })),
+    onSuccess: refreshAll,
+  });
+}
+
+export function useAddDefaultCategories() {
+  return useMutation({
+    mutationFn: async () => unwrap(client.POST("/categories/defaults", { params: { header: await csrfHeader() } })),
+    onSuccess: refreshAll,
   });
 }

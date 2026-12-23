@@ -2,11 +2,12 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { StrictMode, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { Link, Redirect, Route, Router, Switch, useRoute } from "wouter";
-import { queryClient, useMe } from "./api";
+import { type Label, queryClient, useMe } from "./api";
 import { AccountPage } from "./account";
 import { AccountsPage } from "./accounts";
 import { CategorizePage } from "./categorize";
 import { DashboardPage } from "./dashboard";
+import { LabelsPage } from "./labels";
 import { TransactionsPage } from "./transactions";
 import "./style.css";
 
@@ -60,6 +61,11 @@ function App() {
           <Route path="/" component={DashboardPage} />
           <Route path="/transactions" component={TransactionsPage} />
           <Route path="/categorize" component={CategorizePage} />
+          {(["categories", "tags", "merchants"] satisfies Label[]).map((kind) => (
+            <Route key={kind} path={`/${kind}`}>
+              <LabelsPage kind={kind} />
+            </Route>
+          ))}
           <Route path="/accounts" component={AccountsPage} />
           <Route path="/accounts/:id">{({ id }) => <AccountPage key={id} id={id} />}</Route>
           <Route>

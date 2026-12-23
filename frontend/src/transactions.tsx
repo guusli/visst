@@ -30,8 +30,11 @@ export function TransactionsPage() {
   return (
     <div className="space-y-4">
       <title>Transactions | visst</title>
-      <div className="flex items-center justify-between gap-4">
-        <h1 className="font-medium text-xl lg:text-3xl">Transactions</h1>
+      <div className="flex flex-wrap items-center gap-2">
+        <h1 className="mr-auto w-full font-medium text-xl sm:w-auto lg:text-3xl">Transactions</h1>
+        <Link href="/categories" className="control flex items-center">
+          Edit categories
+        </Link>
         <Link href="/categorize" className="control flex items-center">
           Categorize
         </Link>

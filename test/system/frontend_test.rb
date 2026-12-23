@@ -338,6 +338,79 @@ class FrontendTest < ApplicationSystemTestCase
     assert_equal [ categories(:income) ] * 2, [ @rent, @groceries ].map { |entry| entry.reload.transaction.category }
   end
 
+  test "a category is added, changed and deleted" do
+    sign_in @user
+    visit "/next/transactions"
+    click_link "Edit categories"
+    click_button "New category"
+    within("dialog") do
+      fill_in "Name", with: "Coffee"
+      select @food.name, from: "Part of"
+      click_button "Save"
+    end
+    assert_no_selector "dialog"
+    category = @user.family.categories.find_by!(name: "Coffee")
+    assert_equal [ @food, "coffee" ], [ category.parent, category.lucide_icon ]
+
+    click_button @food.name
+    within("dialog") do
+      assert_no_field "Part of"
+      fill_in "Name", with: "Eating"
+      find("input[aria-label='#4da568']").click
+      find("input[aria-label='pizza']", visible: :all).find(:xpath, "..").click
+      click_button "Save"
+    end
+    assert_button "Eating"
+    assert_equal [ "Eating", "#4da568", "pizza" ], [ @food.reload.name, @food.color, @food.lucide_icon ]
+
+    click_button "Eating"
+    accept_confirm do
+      within("dialog") do
+        select categories(:income).name, from: "When deleting, give its transactions"
+        click_button "Delete category"
+      end
+    end
+    assert_no_button "Eating"
+    assert_equal categories(:income), @groceries.transaction.reload.category
+  end
+
+  test "tags are added and a refused one says why" do
+    sign_in @user
+    visit "/next/tags"
+    click_button "New tag"
+    within("dialog") do
+      fill_in "Name", with: tags(:one).name
+      click_button "Save"
+      assert_selector "[role=alert]", text: "taken"
+      fill_in "Name", with: "Holiday"
+      click_button "Save"
+    end
+    assert_button "Holiday"
+  end
+
+  test "merchants get a logo and are merged" do
+    shop = ProviderMerchant.create!(name: "SHOP 123", source: "enable_banking")
+    @groceries.transaction.update!(merchant: shop)
+    sign_in @user
+    visit "/next/merchants"
+    click_button merchants(:amazon).name
+    within("dialog") do
+      attach_file "Logo", file_fixture("profile_image.png")
+      click_button "Save"
+    end
+    assert_selector "button img"
+    assert merchants(:amazon).reload.logo.attached?
+
+    click_button "Merge"
+    within("dialog") do
+      select merchants(:amazon).name, from: "Keep"
+      check shop.name
+    end
+    accept_confirm { within("dialog") { find("button[type=submit]").click } }
+    assert_no_text shop.name
+    assert_equal merchants(:amazon), @groceries.transaction.reload.merchant
+  end
+
   test "a visitor without a session is sent to sign in" do
     visit "/next/transactions"
 
