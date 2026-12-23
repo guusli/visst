@@ -32,6 +32,7 @@ changes mean equal tables.
 | `snapshot.sql` | installed in each copy by `wc.sh create-dbs`: the snapshot (schema `writecompare`) and the functions that reset to it and list changes. |
 | `cases.yml` | the starter cases. |
 | `cases-transaction.yml` | transaction writes: update, delete, bulk update, bulk delete, unlock. |
+| `cases-catalog.yml` | categories, tags and merchants writes. |
 | `../cmd/writecompare` | the comparison. |
 | `../internal/railsjobs` | enqueues Active Job jobs into Sidekiq as Rails does, for Go write handlers. |
 

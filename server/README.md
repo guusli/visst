@@ -41,6 +41,10 @@ before using one, and compare it with Rails first.
 | `POST /api/v1/transactions/bulk_delete` | As delete, per entry; one sync per account in Rails' order. |
 | `POST /api/v1/transactions/{id}/unlock` | |
 | All transaction writes | CSRF as Rails checks it (Origin, masked, unmasked and per-form tokens), `_sure_session` re-set when Rails would, 401 with the `session_token` deletion cookie. The expired-session cleanup Rails does on 401 is not ported, and the deletion cookie is not compared by the cases. |
+| `POST /api/v1/categories`, `PATCH`/`DELETE /api/v1/categories/{id}` | Writes check CSRF (Origin, `authenticity_token` and `X-CSRF-Token`, per-form tokens included) as Rails' `verify_authenticity_token` does and send `_sure_session` again whenever Rails would (`internal/api/csrf_write.go`). Deleting moves the transactions to `replacement_id` or to none, touches their entries and ends automatic category claims; subcategories move to the top level. Rails answers a category with budgets. |
+| `POST /api/v1/categories/merge`, `POST /api/v1/categories/defaults` | Default categories get their English names: the API always runs in the default locale. |
+| `POST /api/v1/tags`, `PATCH`/`DELETE /api/v1/tags/{id}` | |
+| `POST /api/v1/merchants`, `PATCH`/`DELETE /api/v1/merchants/{id}`, `POST /api/v1/merchants/merge` | Changing a bank merchant makes an own copy, deleting one unlinks it, as in Rails. Rails answers for a merchant with an uploaded logo, for deleting one that other rows still reference, and for a website Go does not read as Ruby's `URI.parse` does while Brandfetch is set up. |
 
 ## Layout
 
@@ -92,6 +96,8 @@ writecompare/wc.sh compare -cookie admin=/path/to/cookie -cookie member=/path/to
 ```
 
 ## Not ported, or different on purpose
+
+- Every write goes to Rails when it has a query string, a body that is not a JSON object, an id with a dot, or a session cookie for a session Rails would delete.
 
 - Rails deletes an expired session when it sees one. Go only refuses it.
 - Rails caches the dashboard totals. Go computes them on every request.

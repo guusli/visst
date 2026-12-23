@@ -76,6 +76,19 @@ func (s *Server) Handler(rails http.Handler) http.Handler {
 	mux.Handle("POST /api/v1/transactions/bulk_update", s.transactionWriteRoute(s.bulkUpdateTransactions))
 	mux.Handle("POST /api/v1/transactions/bulk_delete", s.transactionWriteRoute(s.bulkDestroyTransactions))
 	mux.Handle("POST /api/v1/transactions/{id}/unlock", s.transactionWriteRoute(s.unlockTransaction))
+	// catalog writes
+	mux.Handle("POST /api/v1/categories", s.writeRoute(s.createCategory))
+	mux.Handle("PATCH /api/v1/categories/{id}", s.recordWriteRoute(s.updateCategory))
+	mux.Handle("DELETE /api/v1/categories/{id}", s.recordWriteRoute(s.destroyCategory))
+	mux.Handle("POST /api/v1/categories/merge", s.writeRoute(s.mergeCategories))
+	mux.Handle("POST /api/v1/categories/defaults", s.writeRoute(s.createDefaultCategories))
+	mux.Handle("POST /api/v1/tags", s.writeRoute(s.createTag))
+	mux.Handle("PATCH /api/v1/tags/{id}", s.recordWriteRoute(s.updateTag))
+	mux.Handle("DELETE /api/v1/tags/{id}", s.recordWriteRoute(s.destroyTag))
+	mux.Handle("POST /api/v1/merchants", s.writeRoute(s.createMerchant))
+	mux.Handle("PATCH /api/v1/merchants/{id}", s.recordWriteRoute(s.updateMerchant))
+	mux.Handle("DELETE /api/v1/merchants/{id}", s.recordWriteRoute(s.destroyMerchant))
+	mux.Handle("POST /api/v1/merchants/merge", s.writeRoute(s.mergeMerchants))
 	return mux
 }
 
