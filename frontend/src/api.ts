@@ -16,6 +16,8 @@ export type AccountDetails = components["schemas"]["AccountDetails"];
 export type AccountChanges = operations["updateAccount"]["requestBody"]["content"]["application/json"];
 export type BalanceUpdate = components["schemas"]["BalanceUpdate"];
 export type SharePermission = components["schemas"]["SharePermission"];
+export type Split = components["schemas"]["Split"];
+export type SplitPart = operations["splitTransaction"]["requestBody"]["content"]["application/json"]["parts"][number];
 type TransactionPage = operations["listTransactions"]["responses"]["200"]["content"]["application/json"];
 
 const client = createClient<paths>({ baseUrl: "/api/v1" });
@@ -161,6 +163,23 @@ export function useDeleteTransaction() {
       if (!response.ok) await unwrap(Promise.resolve({ error, response }));
     },
     onSuccess: refreshLists,
+  });
+}
+
+// Splits the transaction into the parts, or puts it back together without any.
+export function useSplit(id: string) {
+  return useMutation({
+    mutationFn: async (parts: SplitPart[] | null) => {
+      const params = { path: { id }, header: await csrfHeader() };
+      return parts
+        ? unwrap(client.PUT("/transactions/{id}/split", { params, body: { parts } }))
+        : unwrap(client.DELETE("/transactions/{id}/split", { params }));
+    },
+    onSuccess: (original) => {
+      queryClient.removeQueries({ queryKey: ["transaction"] });
+      queryClient.setQueryData(["transaction", original.transaction.id], original);
+      refreshLists();
+    },
   });
 }
 

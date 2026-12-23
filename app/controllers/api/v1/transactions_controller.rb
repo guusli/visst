@@ -52,6 +52,15 @@ class Api::V1::TransactionsController < Api::V1::BaseController
     head :no_content
   end
 
+  # Splits the transaction, or replaces the parts it has. The id may be a part's.
+  def split
+    change_split { |split| split.save!(requested_parts) }
+  end
+
+  def unsplit
+    change_split(&:remove!)
+  end
+
   def bulk_update
     changes = requested_changes(%i[name date notes category_id merchant_id])
     changes[:tag_ids] = requested_tag_ids(:tag_ids) if params.key?(:tag_ids)
@@ -105,6 +114,42 @@ class Api::V1::TransactionsController < Api::V1::BaseController
       @user_edit ||= Transaction::UserEdit.new(entry, Current.user)
     end
 
+    def change_split
+      split = Transaction::Split.new(entry)
+      return render_error(:forbidden, t("accounts.not_authorized")) unless AccountPolicy.new(Current.user, entry.account).update?
+
+      yield split
+      @entry = Current.accessible_entries.transactions.find(split.entry.id)
+      render json: details_json
+    rescue Transaction::Split::Refused => e
+      render_error :unprocessable_entity, t("api.errors.split.#{e.message}")
+    end
+
+    def requested_parts
+      parts = params[:parts]
+      valid = parts.is_a?(Array) && parts.size.between?(Transaction::Split::MIN_PARTS, Transaction::Split::MAX_PARTS) &&
+        parts.all?(ActionController::Parameters)
+      raise InvalidParam, :parts unless valid
+
+      parts.map do |part|
+        amount = amount_param(:amount, part)
+        raise InvalidParam, :amount if amount.zero?
+
+        {
+          id: part[:id].presence&.to_s,
+          name: text_param(:name, part).strip.presence || raise(InvalidParam, :name),
+          amount: amount,
+          category_id: category_id_param(part)
+        }
+      end
+    end
+
+    def category_id_param(values)
+      return if values[:category_id].nil?
+
+      Current.family.categories.find_by(id: values[:category_id].to_s)&.id || raise(InvalidParam, :category_id)
+    end
+
     def bulk_edit
       ids = list_param(:transaction_ids)
       raise InvalidParam, :transaction_ids unless ids.size.between?(1, User::TRANSACTIONS_PER_PAGE_OPTIONS.max)
@@ -121,7 +166,7 @@ class Api::V1::TransactionsController < Api::V1::BaseController
       value = params[field]
 
       case field
-      when :category_id then value && (Current.family.categories.find_by(id: value.to_s)&.id || raise(InvalidParam, field))
+      when :category_id then category_id_param(params)
       when :merchant_id then value && (Current.family.available_merchants_for(Current.user).find_by(id: value.to_s)&.id || raise(InvalidParam, field))
       when :date then date_param(field) || raise(InvalidParam, field)
       when :excluded, :one_time then boolean_param(field)
@@ -139,6 +184,7 @@ class Api::V1::TransactionsController < Api::V1::BaseController
 
     def details_json
       transaction = entry.transaction
+      split = Transaction::Split.new(entry)
 
       {
         transaction: transaction_json(transaction),
@@ -147,8 +193,20 @@ class Api::V1::TransactionsController < Api::V1::BaseController
           one_time: transaction.one_time?,
           tags: transaction.tags.sort_by(&:name).map { |tag| tag_json(tag) },
           editable_fields: user_edit.editable_fields,
-          can_delete: user_edit.deletable?
+          can_delete: user_edit.deletable?,
+          can_split: AccountPolicy.new(Current.user, entry.account).update? && split.possible?,
+          split: split.exists? ? split_json(split) : nil
         }
+      }
+    end
+
+    def split_json(split)
+      {
+        original: { id: split.entry.id, name: split.entry.name, amount: money(split.entry.amount) },
+        parts: split.parts.includes(entryable: :category).map do |part|
+          category = part.transaction.category
+          { id: part.id, name: part.name, amount: money(part.amount), category: category && category_json(category) }
+        end
       }
     end
 
@@ -165,6 +223,7 @@ class Api::V1::TransactionsController < Api::V1::BaseController
         pending: transaction.pending?,
         excluded: entry.excluded,
         transfer: transaction.transfer?,
+        split_part: entry.split_child?,
         account: entry.account.slice(:id, :name),
         category: category && category_json(category),
         merchant: merchant_json(transaction.merchant),

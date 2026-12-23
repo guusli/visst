@@ -18,6 +18,9 @@ class Entry < ApplicationRecord
 
   belongs_to :account
   belongs_to :transfer, optional: true
+  # Set by Transaction::Split, the only one that may delete a single part.
+  attr_accessor :unsplitting
+
   belongs_to :parent_entry, class_name: "Entry", optional: true
 
   has_many :child_entries, class_name: "Entry", foreign_key: :parent_entry_id, dependent: :destroy
@@ -596,9 +599,7 @@ class Entry < ApplicationRecord
     child_entries.exists?
   end
 
-  # Splits are no longer created. A database from before still holds them: the
-  # parent stays excluded and its parts are what counts, so the scopes and
-  # validations around them keep totals right.
+  # See Transaction::Split.
   def split_child?
     parent_entry_id.present?
   end
@@ -888,7 +889,7 @@ class Entry < ApplicationRecord
     end
 
     def prevent_individual_child_deletion
-      return if destroyed_by_association
+      return if destroyed_by_association || unsplitting
 
       throw :abort
     end

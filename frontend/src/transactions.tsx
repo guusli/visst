@@ -202,6 +202,7 @@ export function Transactions({ accountId }: { accountId?: string }) {
           id={openId}
           saveError={update.error}
           onSave={(changes) => update.mutate({ id: openId, changes })}
+          onOpen={setOpenId}
           onClose={() => setOpenId(null)}
         />
       )}
@@ -244,7 +245,7 @@ function TransactionRow({
   onSelect: (selected: boolean) => void;
   onOpen: () => void;
 }) {
-  const { name, account, merchant, pending, excluded, currency } = transaction;
+  const { name, account, merchant, pending, excluded, split_part, currency } = transaction;
   const amount = -Number(transaction.amount);
 
   return (
@@ -280,6 +281,7 @@ function TransactionRow({
             <p className="truncate text-secondary text-xs">
               {account.name}
               {pending && " · Pending"}
+              {split_part && " · Split"}
               {excluded && " · Excluded"}
             </p>
           </div>

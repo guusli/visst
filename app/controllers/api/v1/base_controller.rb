@@ -51,9 +51,9 @@ class Api::V1::BaseController < ActionController::Base
       values.uniq
     end
 
-    def amount_param(name)
-      raise InvalidParam, name unless params[name].to_s.match?(/\A-?\d{1,15}(\.\d{1,4})?\z/)
-      params[name].to_d
+    def amount_param(name, values = params)
+      raise InvalidParam, name unless values[name].to_s.match?(/\A-?\d{1,15}(\.\d{1,4})?\z/)
+      values[name].to_d
     end
 
     def boolean_param(name)
@@ -61,9 +61,9 @@ class Api::V1::BaseController < ActionController::Base
       params[name]
     end
 
-    def text_param(name)
-      raise InvalidParam, name unless params[name].is_a?(String)
-      params[name]
+    def text_param(name, values = params)
+      raise InvalidParam, name unless values[name].is_a?(String)
+      values[name]
     end
 
     def positive_integer_param(name, default:)

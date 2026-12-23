@@ -1,3 +1,4 @@
+import { useState } from "react";
 import {
   type TransactionChanges,
   type TransactionDetails,
@@ -8,6 +9,7 @@ import {
   useTransaction,
 } from "./api";
 import { amountInput, formatDate, formatMoney } from "./format";
+import { SplitForm, SplitParts } from "./split";
 import { Drawer, ErrorMessage, Field, Message, MultiSelect, SavedInput, SavedNotes, Toggle, categoryLabel } from "./ui";
 
 type Save = (changes: TransactionChanges) => void;
@@ -16,21 +18,40 @@ export function TransactionDrawer({
   id,
   saveError,
   onSave,
+  onOpen,
   onClose,
-}: { id: string; saveError: Error | null; onSave: Save; onClose: () => void }) {
+}: { id: string; saveError: Error | null; onSave: Save; onOpen: (id: string) => void; onClose: () => void }) {
+  const [splitting, setSplitting] = useState(false);
   const { data, error, refetch } = useTransaction(id);
 
   return (
-    <Drawer title="Transaction" onClose={onClose}>
+    <Drawer title={splitting ? "Split transaction" : "Transaction"} onClose={onClose}>
       {saveError && <ErrorMessage error={saveError} />}
       {error && !data && <ErrorMessage error={error} onRetry={refetch} />}
       {!data && !error && <Message>Loading…</Message>}
-      {data && <Details {...data} onSave={onSave} onClose={onClose} />}
+      {data && splitting && (
+        <SplitForm
+          {...data}
+          onCancel={() => setSplitting(false)}
+          onSaved={(originalId) => {
+            setSplitting(false);
+            onOpen(originalId);
+          }}
+        />
+      )}
+      {data && !splitting && <Details {...data} onSave={onSave} onSplit={() => setSplitting(true)} onOpen={onOpen} onClose={onClose} />}
     </Drawer>
   );
 }
 
-function Details({ transaction, details, onSave, onClose }: TransactionDetails & { onSave: Save; onClose: () => void }) {
+function Details({
+  transaction,
+  details,
+  onSave,
+  onSplit,
+  onOpen,
+  onClose,
+}: TransactionDetails & { onSave: Save; onSplit: () => void; onOpen: (id: string) => void; onClose: () => void }) {
   const categories = useCategories();
   const merchants = useMerchants();
   const tags = useTags();
@@ -54,6 +75,12 @@ function Details({ transaction, details, onSave, onClose }: TransactionDetails &
       </div>
 
       {remove.error && <ErrorMessage error={remove.error} />}
+      {details.split && <SplitParts id={id} currency={currency} split={details.split} canSplit={details.can_split} onEdit={onSplit} onOpen={onOpen} />}
+      {!details.split && details.can_split && (
+        <button type="button" className="control w-full" onClick={onSplit}>
+          Split into parts
+        </button>
+      )}
 
       <Field label="Name">
         <SavedInput required value={name} disabled={locked("name")} onSave={(value) => onSave({ name: value })} />
@@ -167,7 +194,7 @@ function Details({ transaction, details, onSave, onClose }: TransactionDetails &
             type="button"
             className="control shrink-0 text-destructive disabled:opacity-50"
             disabled={remove.isPending}
-            onClick={() => window.confirm(`Delete "${name}"? This can't be undone.`) && remove.mutate(id, { onSuccess: onClose })}
+            onClick={() => window.confirm(`Delete "${name}"${details.split ? " and all its parts" : ""}? This can't be undone.`) && remove.mutate(id, { onSuccess: onClose })}
           >
             Delete
           </button>

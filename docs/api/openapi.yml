@@ -526,6 +526,73 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
+  /transactions/{id}/split:
+    parameters:
+      - name: id
+        in: path
+        description: The original transaction or any of its parts
+        required: true
+        schema: { type: string, format: uuid }
+    put:
+      operationId: splitTransaction
+      summary: Split a transaction into parts, or change its parts
+      description: >-
+        The parts replace the original in lists and totals, and must add up to
+        its amount. A part sent with its id keeps its notes, tags and
+        attachments; a part left out is removed. New parts get the original's
+        merchant and tags.
+      parameters:
+        - { $ref: "#/components/parameters/CsrfToken" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [parts]
+              properties:
+                parts:
+                  type: array
+                  minItems: 2
+                  maxItems: 50
+                  items:
+                    type: object
+                    additionalProperties: false
+                    required: [name, amount, category_id]
+                    properties:
+                      id: { type: string, format: uuid }
+                      name: { type: string, minLength: 1 }
+                      amount:
+                        type: string
+                        pattern: '^-?\d{1,15}(\.\d{1,4})?$'
+                        description: Positive when money leaves the account. Not zero.
+                      category_id: { type: [string, "null"], format: uuid }
+      responses:
+        "200":
+          description: The original transaction with its details
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TransactionDetails" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+    delete:
+      operationId: unsplitTransaction
+      summary: Remove the parts and bring back the original
+      parameters:
+        - { $ref: "#/components/parameters/CsrfToken" }
+      responses:
+        "200":
+          description: The original transaction with its details
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TransactionDetails" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
   /transactions/bulk_update:
     post:
       operationId: bulkUpdateTransactions
@@ -742,7 +809,7 @@ components:
         details:
           type: object
           additionalProperties: false
-          required: [notes, one_time, tags, editable_fields, can_delete]
+          required: [notes, one_time, tags, editable_fields, can_delete, can_split, split]
           properties:
             notes: { type: string }
             one_time: { type: boolean, description: Left out of income and spending }
@@ -758,6 +825,39 @@ components:
                 type: string
                 enum: [name, date, amount, notes, excluded, category_id, merchant_id, tag_ids, one_time]
             can_delete: { type: boolean }
+            can_split: { type: boolean, description: Whether this user may split it or change its split }
+            split:
+              description: Null when it isn't split. The same for the original and each part.
+              oneOf:
+                - $ref: "#/components/schemas/Split"
+                - type: "null"
+    Split:
+      type: object
+      additionalProperties: false
+      required: [original, parts]
+      properties:
+        original:
+          type: object
+          additionalProperties: false
+          required: [id, name, amount]
+          properties:
+            id: { type: string, format: uuid }
+            name: { type: string }
+            amount: { $ref: "#/components/schemas/Money" }
+        parts:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [id, name, amount, category]
+            properties:
+              id: { type: string, format: uuid }
+              name: { type: string }
+              amount: { $ref: "#/components/schemas/Money" }
+              category:
+                oneOf:
+                  - $ref: "#/components/schemas/Category"
+                  - type: "null"
     Transaction:
       type: object
       additionalProperties: false
@@ -770,6 +870,7 @@ components:
         - pending
         - excluded
         - transfer
+        - split_part
         - account
         - category
         - merchant
@@ -783,6 +884,7 @@ components:
         pending: { type: boolean, description: Not yet settled at the bank }
         excluded: { type: boolean, description: Left out of all totals }
         transfer: { type: boolean, description: Moves money between accounts }
+        split_part: { type: boolean, description: One part of a split transaction }
         account:
           type: object
           additionalProperties: false

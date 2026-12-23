@@ -143,6 +143,10 @@ Rails.application.routes.draw do
           post :bulk_update
           post :bulk_delete
         end
+        member do
+          put :split
+          delete :split, action: :unsplit
+        end
       end
     end
   end

@@ -11,5 +11,11 @@ en:
       not_deleted: The account couldn't be deleted. Try again.
       not_shareable: An account can only be shared with other active members of the family.
       opening_balance: The opening balance can be changed, but not deleted.
+      split:
+        not_possible: This transaction can't be split. It may be pending, excluded or a transfer.
+        wrong_total: The parts must add up to the whole amount.
+        changed_meanwhile: The split was changed in the meantime. Reload and try again.
+        not_split: This transaction isn't split.
+        part_is_transfer: One of the parts is a transfer. Unlink the transfer first.
       invalid_param: "Invalid value for %{param}."
       not_editable: "These fields can't be changed on this transaction: %{fields}."

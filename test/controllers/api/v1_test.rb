@@ -19,8 +19,11 @@ class Api::V1Test < ActionDispatch::IntegrationTest
 
     documented = SPEC["paths"].flat_map { |path, operations| (operations.keys - [ "parameters" ]).map { |verb| [ verb.upcase, path ] } }
     routed = Rails.application.routes.routes.filter_map do |route|
+      # Rails adds a PUT next to the PATCH of every update.
+      next if route.verb == "PUT" && route.defaults[:action] == "update"
+
       path = route.path.spec.to_s.delete_suffix("(.:format)")
-      [ route.verb, path.delete_prefix("/api/v1").gsub(/:(\w+)/, '{\1}') ] if path.start_with?("/api/v1/") && route.verb != "PUT"
+      [ route.verb, path.delete_prefix("/api/v1").gsub(/:(\w+)/, '{\1}') ] if path.start_with?("/api/v1/")
     end
 
     assert_equal documented.sort, routed.sort
@@ -284,6 +287,63 @@ class Api::V1Test < ActionDispatch::IntegrationTest
     assert_equal 0, api_bulk("bulk_delete", [ entries(:valuation) ])["count"]
   end
 
+  test "a transaction can be split, changed and put back together" do
+    food = categories(:food_and_drink)
+    @entry.update!(amount: 100)
+    @entry.transaction.update!(merchant: merchants(:amazon), tags: [ tags(:one) ])
+    assert_enqueued_with(job: SyncJob) { api_split(@entry, [ "Food", "70", food ], [ "Soap", "30", nil ]) }
+    body = api_details(@entry)
+
+    assert_equal [ @entry.id, "100.0000" ], body["details"]["split"]["original"].values_at("id", "amount")
+    assert_equal [ [ "Food", "70.0000", food.id ], [ "Soap", "30.0000", nil ] ],
+                 body["details"]["split"]["parts"].map { |part| [ part["name"], part["amount"], part.dig("category", "id") ] }
+    rows = api_get("/transactions")["transactions"]
+    assert_not_includes rows.pluck("id"), @entry.id
+    assert_equal %w[Food Soap], rows.select { |row| row["split_part"] }.pluck("name").sort
+
+    kept, removed = body["details"]["split"]["parts"].pluck("id")
+    part = Entry.find(kept)
+    assert_equal [ merchants(:amazon), [ tags(:one) ] ], [ part.transaction.merchant, part.transaction.tags.to_a ]
+    part.update!(notes: "Keep me")
+
+    body = api_split(part, [ "Food", "60", food, kept ], [ "Toys", "40", nil ])
+    assert_equal @entry.id, body["transaction"]["id"]
+    assert_equal %w[Food Toys], body["details"]["split"]["parts"].pluck("name")
+    assert_equal [ 60, "Keep me" ], [ part.reload.amount, part.notes ]
+    assert_not Entry.exists?(removed)
+
+    body = api_unsplit(part)
+    assert_nil body["details"]["split"]
+    assert_not body["transaction"]["excluded"]
+    assert_empty @entry.child_entries.reload
+  end
+
+  test "a split that doesn't add up or can't be made changes nothing" do
+    @entry.update!(amount: 100)
+    api_split(@entry, [ "A", "70", nil ], [ "B", "20", nil ], expect: 422)
+    api_split(@entry, [ "A", "100", nil ], expect: 422)
+    api_split(@entry, [ "A", "100", nil ], [ "B", "0", nil ], expect: 422)
+    api_split(@entry, [ " ", "70", nil ], [ "B", "30", nil ], expect: 422)
+    api_split(@entry, [ "A", "70", nil, @entry.id ], [ "B", "30", nil ], expect: 422)
+    foreign = families(:empty).categories.create!(name: "Theirs", color: "#000000", lucide_icon: "shapes")
+    api_split(@entry, [ "A", "70", foreign ], [ "B", "30", nil ], expect: 422)
+    api_unsplit(@entry, expect: 422)
+
+    @entry.update!(excluded: true)
+    assert_not api_details(@entry)["details"]["can_split"]
+    api_split(@entry, [ "A", "70", nil ], [ "B", "30", nil ], expect: 422)
+    assert_empty @entry.child_entries
+  end
+
+  test "splitting needs the right to change the transaction" do
+    sign_in users(:family_member)
+    entry = create_transaction(account: accounts(:credit_card), amount: 100)
+
+    assert_not api_details(entry)["details"]["can_split"]
+    api_split(entry, [ "A", "70", nil ], [ "B", "30", nil ], expect: 403)
+    api_unsplit(entry, expect: 403)
+  end
+
   test "accounts can include those turned off" do
     accounts(:savings).disable!
 
@@ -435,6 +495,18 @@ class Api::V1Test < ActionDispatch::IntegrationTest
       inflow = create_transaction(account: accounts(:loan), amount: -500, kind: "funds_movement")
       Transfer.create!(outflow_transaction: outflow.transaction, inflow_transaction: inflow.transaction, status: "confirmed")
       [ outflow, inflow ]
+    end
+
+    # Each part is [ name, amount, category, id ].
+    def api_split(entry, *parts, expect: 200)
+      body = parts.map { |name, amount, category, id| { id: id, name: name, amount: amount, category_id: category&.id }.reject { |key, value| key == :id && value.nil? } }
+      put "/api/v1/transactions/#{entry.id}/split", params: { parts: body }, as: :json
+      assert_contract("put", "/transactions/{id}/split", expect)
+    end
+
+    def api_unsplit(entry, expect: 200)
+      delete "/api/v1/transactions/#{entry.id}/split"
+      assert_contract("delete", "/transactions/{id}/split", expect)
     end
 
     def link(account)

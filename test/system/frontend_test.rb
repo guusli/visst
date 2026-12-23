@@ -50,6 +50,46 @@ class FrontendTest < ApplicationSystemTestCase
     assert_text "Salary"
   end
 
+  test "a transaction can be split, changed and put back together" do
+    sign_in @user
+    visit "/next/transactions"
+    click_button "Rent"
+
+    within("dialog") do
+      click_button "Split into parts"
+      find("input[aria-label='Name of part 1']").set("Flat")
+      find("input[aria-label='Amount of part 1']").set("250.5")
+      assert_button "Save split", disabled: true
+      find("input[aria-label='Name of part 2']").set("Parking")
+      find("select[aria-label='Category of part 2']").select(@food.name)
+      click_button "Adjust the last part"
+      assert_text "Adds up"
+      click_button "Save split"
+      assert_text "Split into"
+
+      click_button "Parking"
+      assert_text "Part of Rent"
+      click_button "Change split"
+      find("input[aria-label='Amount of part 1']").set("200")
+      find("input[aria-label='Amount of part 2']").set("60")
+      click_button "Add part"
+      find("input[aria-label='Name of part 3']").set("Water")
+      click_button "Save split"
+      assert_text "Water"
+    end
+    assert_equal [ [ "Flat", 200 ], [ "Parking", 60 ], [ "Water", 40 ] ], Transaction::Split.new(@rent).parts.pluck(:name, :amount)
+    find("dialog").send_keys(:escape)
+    assert_text "Parking"
+    assert_no_button "Rent"
+
+    click_button "Water"
+    accept_confirm { within("dialog") { click_button "Remove split" } }
+    within("dialog") { assert_button "Split into parts" }
+    find("dialog").send_keys(:escape)
+    assert_button "Rent"
+    assert_no_text "Parking"
+  end
+
   test "an account's page shows its own transactions, and edits are saved" do
     account = accounts(:savings)
     sign_in @user
