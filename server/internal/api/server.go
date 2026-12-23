@@ -44,12 +44,18 @@ func (s *Server) Handler(rails http.Handler) http.Handler {
 	mux.Handle("GET /api/v1/accounts", s.authenticated(s.listAccounts))
 	mux.Handle("GET /api/v1/dashboard", s.authenticated(s.getDashboard))
 	mux.Handle("GET /api/v1/transactions", s.authenticated(s.listTransactions))
+	// transaction reads
+	mux.Handle("GET /api/v1/transactions/uncategorized", s.authenticated(s.getUncategorizedGroup))
+	mux.Handle("GET /api/v1/transactions/{id}", s.entryRoute(s.getTransaction))
+	mux.Handle("GET /api/v1/transactions/{id}/duplicate_candidates", s.entryRoute(s.listDuplicateCandidates))
+	mux.Handle("GET /api/v1/transactions/{id}/transfer_candidates", s.entryRoute(s.listTransferCandidates))
 	return mux
 }
 
 const (
 	msgUnauthenticated = "Sign in to continue."
 	msgInvalidParam    = "Invalid value for %s."
+	msgNotFound        = "Not found."
 )
 
 func writeJSON(w http.ResponseWriter, status int, body any) {

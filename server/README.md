@@ -21,6 +21,10 @@ before using one, and compare it with Rails first.
 | `GET /api/v1/accounts` | |
 | `GET /api/v1/dashboard` | Every period preset, custom ranges, the family's month start and time zone. |
 | `GET /api/v1/transactions` | Filters, paging (past the last page gives the last page, as Pagy does) and transfer hints. |
+| `GET /api/v1/transactions/{id}` | The details, with split, transfer, tags, attachments (metadata only) and possible duplicate. An id with a format suffix (`.json`) goes to Rails. |
+| `GET /api/v1/transactions/{id}/duplicate_candidates` | |
+| `GET /api/v1/transactions/{id}/transfer_candidates` | The dialog's matching SQL is `internal/api/transfer_match_candidates.sql`. |
+| `GET /api/v1/transactions/uncategorized` | A `skip` too big for a 64-bit integer goes to Rails, which fails on it. |
 
 ## Layout
 
