@@ -407,7 +407,8 @@ class FrontendTest < ApplicationSystemTestCase
     shop = ProviderMerchant.create!(name: "SHOP 123", source: "enable_banking")
     @groceries.transaction.update!(merchant: shop)
     sign_in @user
-    visit "/next/merchants"
+    visit "/next/settings"
+    click_link "Merchants"
     click_button merchants(:amazon).name
     within("dialog") do
       attach_file "Logo", file_fixture("profile_image.png")

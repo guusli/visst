@@ -1,5 +1,4 @@
 import { useState } from "react";
-import { Link } from "wouter";
 import {
   type Category,
   type Label,
@@ -15,13 +14,13 @@ import {
 } from "./api";
 import { LabelDrawer, MergeDrawer } from "./label-drawer";
 import { shownColor } from "./palette";
-import { Card, CategoryIcon, ErrorMessage, Message, pill } from "./ui";
+import { Card, CategoryIcon, ErrorMessage, Message } from "./ui";
 
 export type LabelItem = Category | Tag | Merchant;
 export const SINGULAR = { categories: "category", tags: "tag", merchants: "merchant" } as const;
 
-// What transactions are sorted with: one page each, with the same list and form.
-export function LabelsPage({ kind }: { kind: Label }) {
+// What transactions are sorted with: one tab each, with the same list and form.
+export function LabelSettings({ kind }: { kind: Label }) {
   const queries = { categories: useCategories(), tags: useTags(), merchants: useMerchants() };
   const { data, error, refetch } = queries[kind];
   const removedIds = useRemovedMerchantIds();
@@ -44,20 +43,7 @@ export function LabelsPage({ kind }: { kind: Label }) {
 
   return (
     <div className="space-y-4">
-      <title>{`${kind.charAt(0).toUpperCase()}${kind.slice(1)} | visst`}</title>
-      <h1 className="sr-only">{kind}</h1>
-      <div className="flex flex-wrap items-center gap-2">
-        <nav aria-label="Lists" className="mr-auto flex w-full gap-1 sm:w-auto">
-          <Link href="/categories" className={pill}>
-            Categories
-          </Link>
-          <Link href="/tags" className={pill}>
-            Tags
-          </Link>
-          <Link href="/merchants" className={pill}>
-            Merchants
-          </Link>
-        </nav>
+      <div className="flex flex-wrap items-center gap-2 empty:hidden">
         {canEdit && kind !== "tags" && items.length > 1 && (
           <button type="button" className="control" onClick={() => setOpen("merge")}>
             Merge

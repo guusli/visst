@@ -43,15 +43,11 @@ export function CategoryIcon({ icon, color, large }: { icon: string; color: stri
   );
 }
 
-const TILE_COLORS = ["bg-accent", "bg-lilac", "bg-mint", "bg-rose", "bg-sky"];
-
-// The first letter of a name, on a color that stays the same for that name.
 export function LetterTile({ name }: { name: string }) {
-  const hash = [...name].reduce((total, letter) => (total * 31 + letter.charCodeAt(0)) % 9973, 0);
   return (
     <span
       aria-hidden="true"
-      className={`flex size-11 shrink-0 items-center justify-center rounded-2xl font-semibold text-ink ${TILE_COLORS[hash % TILE_COLORS.length]}`}
+      className="flex size-11 shrink-0 items-center justify-center rounded-2xl bg-selected font-semibold"
     >
       {name.slice(0, 1).toUpperCase()}
     </span>

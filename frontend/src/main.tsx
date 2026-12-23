@@ -3,12 +3,11 @@ import { ArrowDownUp, House, Settings, Wallet } from "lucide-react";
 import { StrictMode, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { Link, Redirect, Route, Router, Switch, useRoute } from "wouter";
-import { type Label, queryClient, useMe, useSync } from "./api";
+import { queryClient, useMe, useSync } from "./api";
 import { AccountPage } from "./account";
 import { AccountsPage } from "./accounts";
 import { CategorizePage } from "./categorize";
 import { DashboardPage } from "./dashboard";
-import { LabelsPage } from "./labels";
 import { SettingsPage } from "./settings";
 import { TransactionsPage } from "./transactions";
 import "./style.css";
@@ -52,7 +51,7 @@ function NavLink({ href, label, Icon }: (typeof PAGES)[number]) {
       href={href}
       aria-current={active ? "page" : undefined}
       className={`flex h-12 items-center gap-2 rounded-full font-medium text-sm focus-ring sm:h-10 sm:px-4 ${
-        active ? "bg-accent px-5 text-ink" : "w-12 justify-center text-secondary hover:bg-surface-hover sm:w-auto"
+        active ? "bg-selected px-5" : "w-12 justify-center text-secondary hover:bg-surface-hover sm:w-auto"
       }`}
     >
       <Icon className="size-5 shrink-0 sm:size-4" aria-hidden />
@@ -87,9 +86,9 @@ function App() {
           <Route path="/" component={DashboardPage} />
           <Route path="/transactions" component={TransactionsPage} />
           <Route path="/categorize" component={CategorizePage} />
-          {(["categories", "tags", "merchants"] satisfies Label[]).map((kind) => (
+          {["categories", "tags", "merchants"].map((kind) => (
             <Route key={kind} path={`/${kind}`}>
-              <LabelsPage kind={kind} />
+              <Redirect to={`/settings/${kind}`} replace />
             </Route>
           ))}
           <Route path="/settings/:section?">{({ section }) => <SettingsPage section={section} />}</Route>

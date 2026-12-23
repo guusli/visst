@@ -54,8 +54,8 @@ function Totals({ dashboard: { cashflow, outflows, currency } }: { dashboard: Da
           <BigMoney amount={Math.abs(left)} currency={currency} />
         </p>
       </section>
-      <Total label="Spent" amount={outflows.total} share={outflows.total / most} currency={currency} className="bg-accent" />
-      <Total label="Earned" amount={income} share={income / most} currency={currency} className="bg-lilac" />
+      <Total label="Spent" amount={outflows.total} share={outflows.total / most} currency={currency} />
+      <Total label="Earned" amount={income} share={income / most} currency={currency} />
     </div>
   );
 }
@@ -65,11 +65,10 @@ function Total({
   amount,
   share,
   currency,
-  className,
-}: { label: string; amount: number; share: number; currency: string; className: string }) {
+}: { label: string; amount: number; share: number; currency: string }) {
   return (
-    <section className={`min-w-0 space-y-4 rounded-3xl p-5 text-ink ${className}`}>
-      <svg viewBox="0 0 48 48" className="-rotate-90 size-12" fill="none" stroke="currentColor" strokeWidth={5} strokeLinecap="round" aria-hidden="true">
+    <section className="min-w-0 space-y-4 rounded-3xl bg-container p-5">
+      <svg viewBox="0 0 48 48" className="-rotate-90 size-12 text-secondary" fill="none" stroke="currentColor" strokeWidth={5} strokeLinecap="round" aria-hidden="true">
         <circle cx={24} cy={24} r={20} opacity={0.12} />
         {share > 0 && <circle cx={24} cy={24} r={20} pathLength={100} strokeDasharray={`${share * 100} 100`} />}
       </svg>
@@ -77,7 +76,7 @@ function Total({
         <p className="truncate text-xl sm:text-2xl">
           <BigMoney amount={amount} currency={currency} />
         </p>
-        <h2 className="text-sm opacity-70">{label}</h2>
+        <h2 className="text-secondary text-sm">{label}</h2>
       </div>
     </section>
   );
@@ -129,7 +128,7 @@ function Outflows({ dashboard: { outflows, currency, period } }: { dashboard: Da
           <li key={category.category_id}>
             <Link
               href={transactionsPath(category.category_id, period)}
-              className={`flex items-center gap-3 rounded-3xl p-2 pr-4 text-sm transition-colors focus-ring ${active === category ? "bg-accent text-ink" : "bg-container-inset"}`}
+              className={`flex items-center gap-3 rounded-3xl p-2 pr-4 text-sm transition-colors focus-ring ${active === category ? "bg-selected" : "bg-container-inset"}`}
               onPointerEnter={() => setActiveId(category.category_id)}
               onPointerLeave={() => setActiveId(undefined)}
               onFocus={() => setActiveId(category.category_id)}

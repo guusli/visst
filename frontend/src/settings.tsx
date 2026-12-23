@@ -12,11 +12,18 @@ import {
   useSavePicture,
   useSignOut,
 } from "./api";
+import { LabelSettings } from "./labels";
 import { BankSettings } from "./settings-banks";
 import { HouseholdSettings } from "./settings-household";
 import { ServerSettingsPage } from "./settings-server";
 import { formatDate } from "./format";
 import { Card, ErrorMessage, Field, Message, PERIODS, SavedInput, Toggle, pill } from "./ui";
+
+const LABEL_PAGES = {
+  categories: () => <LabelSettings kind="categories" />,
+  tags: () => <LabelSettings kind="tags" />,
+  merchants: () => <LabelSettings kind="merchants" />,
+};
 
 export function SettingsPage({ section }: { section?: string }) {
   const me = useMe();
@@ -27,6 +34,7 @@ export function SettingsPage({ section }: { section?: string }) {
   const pages: Record<string, () => ReactNode> = {
     profile: ProfileSettings,
     household: HouseholdSettings,
+    ...LABEL_PAGES,
     ...(isAdmin && { banks: BankSettings }),
     ...(me.data.manages_server && { server: ServerSettingsPage }),
   };
@@ -43,6 +51,15 @@ export function SettingsPage({ section }: { section?: string }) {
         </Link>
         <Link href="/settings/household" className={pill}>
           Household
+        </Link>
+        <Link href="/settings/categories" className={pill}>
+          Categories
+        </Link>
+        <Link href="/settings/tags" className={pill}>
+          Tags
+        </Link>
+        <Link href="/settings/merchants" className={pill}>
+          Merchants
         </Link>
         {isAdmin && (
           <Link href="/settings/banks" className={pill}>

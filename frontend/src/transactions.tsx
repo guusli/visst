@@ -32,7 +32,7 @@ export function TransactionsPage() {
       <title>Transactions | visst</title>
       <div className="flex flex-wrap items-center gap-2">
         <h1 className="mr-auto w-full font-semibold text-3xl tracking-tight sm:w-auto lg:text-4xl">Transactions</h1>
-        <Link href="/categories" className="control flex items-center">
+        <Link href="/settings/categories" className="control flex items-center">
           Edit categories
         </Link>
         <Link href="/categorize" className="control flex items-center">
@@ -296,7 +296,7 @@ function TransactionRow({
           <CategoryPicker transaction={transaction} categories={categories} />
         </div>
         <span className="privacy-sensitive shrink-0 text-right font-medium text-sm tabular-nums sm:w-32">
-          <span className={amount > 0 ? "rounded-full bg-mint px-2.5 py-1 text-ink" : ""}>
+          <span className={amount > 0 ? "rounded-full bg-selected px-2.5 py-1" : ""}>
             {amount > 0 && "+"}
             {formatMoney(amount, currency)}
           </span>

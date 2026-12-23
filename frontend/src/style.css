@@ -5,22 +5,23 @@
 /* Colors the API sends or inline styles use, which Tailwind would leave out. */
 @source inline("text-success text-destructive text-gray-500");
 
-/* Tiles keep these in both themes, always with text-ink on them. */
+/* Everything is grey, so that only categories have a color. */
 @theme {
+  /* The icons on category colors, in both themes. */
   --color-ink: #0b0b0b;
-  --color-accent: #ff9b85;
-  --color-lilac: #d8d0f3;
-  --color-mint: #c3f0d5;
-  --color-rose: #f9d5dc;
-  --color-sky: #d6e8f8;
+  --color-selected: #dfe3ea;
 }
 
 /* Main buttons and the selected tab. */
 :root {
-  --utility-bg-inverse: var(--color-accent);
-  --utility-button-bg-primary: var(--color-accent);
-  --utility-button-bg-primary-hover: color-mix(in oklab, var(--color-accent) 88%, black);
-  --utility-text-inverse: var(--color-ink);
+  --utility-bg-inverse: var(--color-selected);
+  --utility-button-bg-primary: var(--color-selected);
+  --utility-button-bg-primary-hover: color-mix(in oklab, var(--color-selected) 90%, var(--utility-text-primary));
+  --utility-text-inverse: var(--utility-text-primary);
+}
+
+:root[data-theme="dark"] {
+  --color-selected: #3d4047;
 }
 
 :root:not([data-theme="dark"]) {
