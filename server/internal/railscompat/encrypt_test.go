@@ -1,0 +1,58 @@
+package railscompat
+
+import (
+	"errors"
+	"strings"
+	"testing"
+)
+
+func testDecryptor(t *testing.T) *Decryptor {
+	t.Helper()
+	decryptor, err := NewDecryptor(DerivedEncryptionKeys(testSecret))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return decryptor
+}
+
+// Produced by Rails: Invitation.type_for_attribute(:email).serialize(...).
+func TestEncryptDeterministicMatchesRails(t *testing.T) {
+	decryptor := testDecryptor(t)
+	cases := map[string]string{
+		"abc@example.com":       `{"p":"HcQC/h3LIEv8R0bc//XG","h":{"iv":"l6u99jJUtvM+91bg","at":"YFZQKCgPb2o225/9cZrzJg=="}}`,
+		strings.Repeat("a", 64): `{"p":"lLqnZMANR1qUNTs0FPKv+AB5C022bCdF3l8ey0EmMcvcMiFmaiqNoa5i2l6xZEs0S+9WxQm1CCB7jzE1Fq50uw==","h":{"iv":"FxkjvG2Zl0Jni6M+","at":"ltCusaWP9RA84Kk3rlKAJw=="}}`,
+	}
+	for plain, want := range cases {
+		got, err := decryptor.Encrypt(plain, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got != want {
+			t.Errorf("Encrypt(%q):\n got %s\nwant %s", plain, got, want)
+		}
+	}
+}
+
+func TestEncryptRandomReadsBack(t *testing.T) {
+	decryptor := testDecryptor(t)
+	for _, plain := range []string{"Bob", "", strings.Repeat("long name ", 30)} {
+		encrypted, err := decryptor.Encrypt(plain, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, deterministic, err := decryptor.DecryptMode(encrypted)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got != plain || deterministic {
+			t.Errorf("round trip of %q gave %q (deterministic %v)", plain, got, deterministic)
+		}
+	}
+}
+
+func TestEncryptRefusesLongDeterministic(t *testing.T) {
+	_, err := testDecryptor(t).Encrypt(strings.Repeat("x", 150)+"@example.com", true)
+	if !errors.Is(err, ErrCompressedDeterministic) {
+		t.Fatalf("got %v", err)
+	}
+}

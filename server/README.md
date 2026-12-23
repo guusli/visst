@@ -35,6 +35,15 @@ before using one, and compare it with Rails first.
 | `GET /api/v1/accounts/{account_id}/balance_updates` | Paging as for transactions. |
 | `GET /api/v1/accounts/{account_id}/sharing` | |
 | `GET /api/v1/bank_connections` | `callback_url` is built from the request as Rails builds it (`RAILS_ASSUME_SSL`, `X-Forwarded-Host`, `X-Forwarded-Proto`). Rails answers a request with a `Forwarded` header, and sync stats whose errors Go cannot spell as Ruby would. |
+| `PATCH /api/v1/me` | Names (encrypted), theme, default period, AI. Rails answers a new email address (it emails a confirmation or changes it, as the server is set up to) and for a user with a profile picture. |
+| `PATCH /api/v1/family` | Rails answers when the new or saved time zone is not in the usual list, when the family's currency is not a known code or it has `enabled_currencies` (Family normalizes those on save), when a member has a profile picture, and when SMTP decides on emails (as for `GET`). |
+| `DELETE /api/v1/family/members/{id}` | `User#purge` for a family that keeps other users: accounts go to an admin (else the oldest user), then sessions, passkeys, sent invitations, shares and the user; then the member's own invitation. Rails answers for a member with a profile picture, an email Go cannot downcase or encrypt as Rails does, and when the user is still referenced elsewhere (a foreign key refuses the delete). |
+| `POST /api/v1/family/invitations` | Self-hosted without SMTP only: otherwise invitations are emailed and Rails sends them. The email and token are encrypted deterministically, as Rails does. |
+| `DELETE /api/v1/family/invitations/{id}` | |
+| `POST /api/v1/family/clear_cache` | Enqueues `DataCacheClearJob`. Rails answers when the Accept header does not start with JSON (the content type of its empty answer). |
+| `PATCH /api/v1/server_settings` | Clears Rails' settings cache in Redis after saving. Rails answers changes to the sync schedules (they reschedule Sidekiq cron jobs), a new OpenAI access token (encrypted with a random IV), text values that YAML would quote, and an OpenAI base URL with `@`. |
+| `POST /api/v1/sync` | The family's sync: joins a waiting one or creates one and enqueues `SyncJob`. Rails answers for `account_id` or `bank_connection_id`. |
+| `DELETE /api/v1/sync` | Cancels the family's showing syncs and the pending ones below. Rails answers when a sync in the tree asked for a full resync (cancelling starts another), for a showing sync with a parent, and for `account_id` or `bank_connection_id`. |
 
 ## Layout
 
@@ -84,6 +93,13 @@ writecompare/wc.sh create-dbs && writecompare/wc.sh up
 writecompare/wc.sh go &   # Go on :33011 against wc_go
 writecompare/wc.sh compare -cookie admin=/path/to/cookie -cookie member=/path/to/cookie-member
 ```
+
+Writes check CSRF as Rails does (`internal/api/csrf_write.go`): the Origin
+header, then the `X-CSRF-Token` header or `authenticity_token` parameter
+against the Rails session, before signing in; and they set the Rails session
+cookie again whenever Rails would have read the session. A write with a query
+string, a body that is not a JSON object, or a `Forwarded` header goes to
+Rails, as does one whose session Rails would destroy (expired, inactive user).
 
 ## Not ported, or different on purpose
 
