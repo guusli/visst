@@ -7,6 +7,7 @@ import {
   useMerchants,
   useTags,
   useTransaction,
+  useUnlockTransaction,
 } from "./api";
 import { Attachments } from "./attachments";
 import { Duplicate, MergeForm } from "./duplicate";
@@ -66,6 +67,7 @@ function Details({
   const merchants = useMerchants();
   const tags = useTags();
   const remove = useDeleteTransaction();
+  const unlock = useUnlockTransaction(transaction.id);
 
   const { id, name, date, currency, account, category, merchant, pending } = transaction;
   const locked = (field: TransactionDetails["details"]["editable_fields"][number]) => !details.editable_fields.includes(field);
@@ -220,9 +222,25 @@ function Details({
         Leave it out of income and spending on the dashboard.
       </Toggle>
 
+      {unlock.error && <ErrorMessage error={unlock.error} />}
+      {details.can_unlock && (
+        <section className="space-y-2 rounded-2xl border border-secondary p-3 text-sm">
+          <h3 className="font-medium">Your changes are kept</h3>
+          <p className="text-secondary">Bank sync doesn't update this transaction, because someone edited it.</p>
+          <button
+            type="button"
+            className="control w-full disabled:opacity-50"
+            disabled={unlock.isPending}
+            onClick={() => window.confirm("Let bank sync update it again? The next sync may replace your changes.") && unlock.mutate()}
+          >
+            Let bank sync update it
+          </button>
+        </section>
+      )}
+
       <div className="flex items-center justify-between gap-4 border-secondary border-t pt-4 text-sm">
         <a href={`/transactions/${id}`} className="text-secondary underline">
-          Transfer fees and more in the full app
+          Open in the full app
         </a>
         {details.can_delete && (
           <button

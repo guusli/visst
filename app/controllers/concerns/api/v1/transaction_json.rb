@@ -52,6 +52,7 @@ module Api::V1::TransactionJson
           tags: transaction.tags.sort_by(&:name).map { |tag| tag_json(tag) },
           editable_fields: user_edit.editable_fields,
           can_delete: user_edit.deletable?,
+          can_unlock: account_policy.update? && entry.linked? && entry.protected_from_sync? && !entry.excluded?,
           can_split: account_policy.update? && split.possible?,
           split: split.exists? ? split_json(split) : nil,
           can_link_transfer: transfer_link.linkable?,

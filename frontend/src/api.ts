@@ -206,8 +206,10 @@ export const useTransferCandidates = (id: string) =>
 
 // For what also changes another transaction: every opened one is read again.
 const showSaved = (saved: TransactionDetails) => {
-  queryClient.removeQueries({ queryKey: ["transaction"] });
-  queryClient.setQueryData(["transaction", saved.transaction.id], saved);
+  const { id } = saved.transaction;
+  // Removing the one that's open would leave it showing its old state.
+  queryClient.removeQueries({ queryKey: ["transaction"], predicate: ({ queryKey }) => queryKey.length > 2 || queryKey[1] !== id });
+  queryClient.setQueryData(["transaction", id], saved);
   refreshLists();
 };
 
@@ -257,6 +259,13 @@ export const useDuplicateCandidates = (id: string) =>
     queryKey: ["transaction", id, "duplicate candidates"],
     queryFn: async () => (await unwrap(client.GET("/transactions/{id}/duplicate_candidates", { params: { path: { id } } }))).transactions,
   });
+
+export function useUnlockTransaction(id: string) {
+  return useMutation({
+    mutationFn: async () => unwrap(client.POST("/transactions/{id}/unlock", { params: { path: { id }, header: await csrfHeader() } })),
+    onSuccess: showSaved,
+  });
+}
 
 // Merges into the booked transaction, or dismisses the suggestion without one.
 export function useDuplicate(id: string) {

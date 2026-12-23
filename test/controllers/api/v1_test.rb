@@ -490,6 +490,24 @@ class Api::V1Test < ActionDispatch::IntegrationTest
     end
   end
 
+  test "an edited bank transaction can be handed back to bank sync" do
+    @entry.update!(external_id: "bank-1", source: "enable_banking")
+    assert_not api_details(@entry)["details"]["can_unlock"]
+
+    api_patch @entry, { name: "Mine" }
+    assert api_details(@entry)["details"]["can_unlock"]
+    assert_not api_request(:post, "/transactions/{id}/unlock", @entry.id, 200, {})["details"]["can_unlock"]
+    assert_not @entry.reload.protected_from_sync?
+    assert_empty @entry.locked_field_names
+
+    api_patch @entry, { name: "Mine again" }
+    account_shares(:depository_shared_with_member).update!(permission: "read_only")
+    sign_in users(:family_member)
+    assert_not api_details(@entry)["details"]["can_unlock"]
+    api_request(:post, "/transactions/{id}/unlock", @entry.id, 403, {})
+    assert @entry.reload.protected_from_sync?
+  end
+
   test "two transactions are linked as a transfer and unlinked again" do
     outflow, inflow = create_sides
     other = create_transaction(account: accounts(:credit_card), amount: -250, date: 10.days.ago.to_date)

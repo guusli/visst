@@ -184,6 +184,7 @@ Rails.application.routes.draw do
           post :bulk_delete
         end
         member do
+          post :unlock
           put :split
           delete :split, action: :unsplit
           post :attachments, to: "transaction_attachments#create"

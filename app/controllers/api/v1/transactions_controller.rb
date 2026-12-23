@@ -46,6 +46,13 @@ class Api::V1::TransactionsController < Api::V1::BaseController
     head :no_content
   end
 
+  def unlock
+    return render_error(:forbidden, t("accounts.not_authorized")) unless account_policy.update?
+
+    entry.unlock_for_sync!
+    render_details
+  end
+
   # Splits the transaction, or replaces the parts it has. The id may be a part's.
   def split
     change_split { |split| split.save!(requested_parts) }

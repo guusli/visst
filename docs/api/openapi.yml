@@ -1789,6 +1789,27 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
+  /transactions/{id}/unlock:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      operationId: unlockTransaction
+      summary: Let bank sync change an edited transaction again
+      parameters:
+        - { $ref: "#/components/parameters/CsrfToken" }
+      responses:
+        "200":
+          description: The transaction with its details
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TransactionDetails" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
   /transactions/{id}/dismiss_duplicate:
     parameters:
       - name: id
@@ -2340,7 +2361,7 @@ components:
         details:
           type: object
           additionalProperties: false
-          required: [notes, one_time, tags, editable_fields, can_delete, can_split, split, can_link_transfer, transfer_hint, transfer, attachments, can_attach, can_delete_attachments, can_merge, possible_duplicate]
+          required: [notes, one_time, tags, editable_fields, can_delete, can_unlock, can_split, split, can_link_transfer, transfer_hint, transfer, attachments, can_attach, can_delete_attachments, can_merge, possible_duplicate]
           properties:
             notes: { type: string }
             one_time: { type: boolean, description: Left out of income and spending }
@@ -2356,6 +2377,7 @@ components:
                 type: string
                 enum: [name, date, amount, notes, excluded, category_id, merchant_id, tag_ids, one_time]
             can_delete: { type: boolean }
+            can_unlock: { type: boolean, description: "From a bank and edited, so bank sync leaves it alone" }
             can_split: { type: boolean, description: Whether this user may split it or change its split }
             split:
               description: Null when it isn't split. The same for the original and each part.

@@ -94,6 +94,17 @@ class FrontendTest < ApplicationSystemTestCase
     assert_no_text "Parking"
   end
 
+  test "an edited bank transaction is handed back to bank sync" do
+    @rent.update!(external_id: "bank-1", source: "enable_banking", user_modified: true)
+    sign_in @user
+    visit "/next/transactions"
+    click_button "Rent", exact: true
+
+    accept_confirm { within("dialog") { click_button "Let bank sync update it" } }
+    within("dialog") { assert_no_text "Your changes are kept" }
+    assert_not @rent.reload.protected_from_sync?
+  end
+
   test "a likely transfer is linked and unlinked" do
     received = create_transaction(account: accounts(:depository), name: "Rent received", amount: -300)
     sign_in @user
