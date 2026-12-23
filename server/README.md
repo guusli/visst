@@ -35,6 +35,11 @@ before using one, and compare it with Rails first.
 | `GET /api/v1/accounts/{account_id}/balance_updates` | Paging as for transactions. |
 | `GET /api/v1/accounts/{account_id}/sharing` | |
 | `GET /api/v1/bank_connections` | `callback_url` is built from the request as Rails builds it (`RAILS_ASSUME_SSL`, `X-Forwarded-Host`, `X-Forwarded-Proto`). Rails answers a request with a `Forwarded` header, and sync stats whose errors Go cannot spell as Ruby would. |
+| `PATCH /api/v1/accounts/{id}` | Account and accountable (Depository, CreditCard, Loan) attributes, balance (opening anchor or today's valuation, then a sync), owner, sharing and locked attributes. Rails answers a change of `institution_domain` (its logo job is paced through `Rails.cache`), an account with no owner, balance or currency, and any other accountable type. |
+| `DELETE /api/v1/accounts/{id}` | Marks the account for deletion and enqueues `DestroyJob`. |
+| `POST /api/v1/accounts/{account_id}/sync` | Joins a sync Rails would join, or creates one and enqueues `SyncJob`. Rails answers for a link other than Enable Banking. |
+| `PATCH /api/v1/accounts/{account_id}/sharing` | |
+| `POST /api/v1/accounts/{account_id}/balance_updates`, `PATCH /api/v1/balance_updates/{id}`, `DELETE /api/v1/balance_updates/{id}` | Dates in strict `YYYY-MM-DD` from 1583; Rails answers other ISO 8601 forms. Rails deletes an entry with child entries. |
 
 ## Layout
 

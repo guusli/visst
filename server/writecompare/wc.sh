@@ -153,7 +153,13 @@ run_go() {
 
 compare() {
   cd "$SERVER_DIR"
-  go run ./cmd/writecompare -secret-key-base "$(template_env_value SECRET_KEY_BASE)" "$@"
+  local db="postgres://${DB_USER}:${DB_PASSWORD}@localhost:${DB_HOST_PORT}"
+  go run ./cmd/writecompare -secret-key-base "$(template_env_value SECRET_KEY_BASE)" \
+    -rails "http://localhost:${RAILS_PORT}" -go "http://localhost:${GO_PORT}" \
+    -rails-db "${db}/${RAILS_DB}?sslmode=disable" -go-db "${db}/${GO_DB}?sslmode=disable" \
+    -rails-redis "redis://localhost:${REDIS_PROXY_PORT}/${RAILS_REDIS_DB}" \
+    -go-redis "redis://localhost:${REDIS_PROXY_PORT}/${GO_REDIS_DB}" \
+    -source-db "$SOURCE_DB" "$@"
 }
 
 self_check() {

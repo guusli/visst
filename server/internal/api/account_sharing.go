@@ -34,8 +34,13 @@ func (s *Server) getAccountSharing(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, msgNotAuthorized)
 		return
 	}
+	s.writeSharing(w, r, current, account.ID, account.OwnerID)
+}
+
+// writeSharing answers with AccountSharingsController#sharing_json.
+func (s *Server) writeSharing(w http.ResponseWriter, r *http.Request, current *Current, accountID string, ownerID *string) {
 	rows, err := s.queries.ListSharingMembers(r.Context(), store.ListSharingMembersParams{
-		AccountID: account.ID, FamilyID: current.Family.ID, OwnerID: account.OwnerID,
+		AccountID: accountID, FamilyID: current.Family.ID, OwnerID: ownerID,
 	})
 	if err != nil {
 		internalError(w, r, err)
