@@ -129,11 +129,27 @@ Rails.application.routes.draw do
   get "next/tags", to: "frontend#show"
   get "next/merchants", to: "frontend#show"
   get "next/accounts(/:id)", to: "frontend#show"
+  get "next/settings(/:section)", to: "frontend#show"
 
   # JSON API, described in docs/api/openapi.yml
   namespace :api do
     namespace :v1 do
-      resource :me, only: :show, controller: :me
+      resource :me, only: %i[show update destroy], controller: :me do
+        put :password, action: :update_password
+        put :picture, action: :update_picture
+        delete :picture, action: :destroy_picture
+        resources :passkeys, only: %i[index create destroy], controller: "/api/v1/passkeys" do
+          post :options, on: :collection
+        end
+      end
+      delete :session, to: "me#destroy_session"
+      resource :family, only: %i[show update], controller: :family do
+        delete "members/:id", action: :destroy_member
+        post :invitations, action: :create_invitation
+        delete "invitations/:id", action: :destroy_invitation
+        post :clear_cache
+      end
+      resource :server_settings, only: %i[show update]
       resources :categories, only: %i[index create update destroy] do
         post :merge, on: :collection
         post :defaults, on: :collection

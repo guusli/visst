@@ -411,6 +411,65 @@ class FrontendTest < ApplicationSystemTestCase
     assert_equal merchants(:amazon), @groceries.transaction.reload.merchant
   end
 
+  test "the profile, theme and password are changed" do
+    sign_in @user
+    visit "/next"
+    find("a[aria-label='Settings']").click
+
+    fill_in "First name", with: "Robert\n"
+    wait_until { @user.reload.first_name == "Robert" }
+    select "Dark", from: "Theme"
+    assert_selector "html[data-theme=dark]"
+    assert_equal "dark", evaluate_script("localStorage.theme")
+
+    fill_in "Current password", with: user_password_test
+    fill_in "New password, at least", with: "Another1password!"
+    fill_in "New password again", with: "Another1password?"
+    click_button "Change password"
+    assert_selector "[role=alert]", text: "aren't the same"
+    fill_in "New password again", with: "Another1password!"
+    click_button "Change password"
+    assert_text "Password changed."
+    assert @user.reload.authenticate("Another1password!")
+
+    click_button "Sign out"
+    assert_current_path new_session_path
+  end
+
+  test "someone is invited and a member is removed" do
+    member = users(:family_member)
+    sign_in @user
+    visit "/next/settings/household"
+
+    fill_in "Email of the one to invite", with: "wife@example.com"
+    select "Admin", from: "Role", match: :first
+    click_button "Invite"
+    assert_text "Invited as admin"
+    assert_equal "admin", @user.family.invitations.find_by!(email: "wife@example.com").role
+
+    accept_confirm { find("button[aria-label='Remove #{member.display_name}']").click }
+    assert_no_text member.email
+    assert_not User.exists?(member.id)
+  end
+
+  test "server settings are only offered to the server's admin" do
+    sign_in @user
+    visit "/next/settings/server"
+    assert_current_path "/next/settings"
+    assert_no_link "Server"
+
+    @user.update!(role: :super_admin)
+    with_self_hosting do
+      visit "/next/settings/server"
+      fill_in "Model, required for another provider", with: "local"
+      within("section", text: "Model, required") { click_button "Save" }
+      assert_text "Saved."
+      assert_equal "local", Setting.openai_model
+      select "Nobody", from: "Who can make a new user"
+      wait_until { Setting.onboarding_state == "closed" }
+    end
+  end
+
   test "a visitor without a session is sent to sign in" do
     visit "/next/transactions"
 

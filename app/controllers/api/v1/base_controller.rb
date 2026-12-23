@@ -33,6 +33,14 @@ class Api::V1::BaseController < ActionController::Base
       render json: { error: message }, status: status
     end
 
+    def self_hosted?
+      Rails.application.config.app_mode.self_hosted?
+    end
+
+    def picture_url(user)
+      rails_representation_path(user.profile_image.variant(:small), only_path: true) if user.profile_image.attached?
+    end
+
     def require_member
       render_error :forbidden, t("shared.require_non_guest") if Current.user.guest?
     end

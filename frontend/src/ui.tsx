@@ -216,7 +216,7 @@ export function SavedNotes({ value, disabled, onSave }: { value: string; disable
   );
 }
 
-const PERIODS: Record<PeriodKey, string> = {
+export const PERIODS: Record<PeriodKey, string> = {
   last_day: "Last day",
   current_week: "Current week",
   last_7_days: "Last 7 days",

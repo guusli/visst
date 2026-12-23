@@ -28,6 +28,362 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Me" }
         "401": { $ref: "#/components/responses/Error" }
+    patch:
+      operationId: updateMe
+      summary: Change your profile and preferences
+      description: A new email may have to be confirmed first; until then it is unconfirmed_email. Send it again for a new confirmation.
+      parameters:
+        - { $ref: "#/components/parameters/CsrfToken" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                first_name: { type: string }
+                last_name: { type: string }
+                email: { type: string, format: email }
+                theme: { type: string, enum: [light, dark, system] }
+                default_period: { $ref: "#/components/schemas/PeriodKey" }
+                ai_enabled: { type: boolean }
+      responses:
+        "200":
+          description: The signed-in user
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Me" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+    delete:
+      operationId: deleteMe
+      summary: Delete your user and sign out
+      description: The last user of a family takes all its accounts and transactions along. Otherwise your accounts go to an admin.
+      parameters:
+        - { $ref: "#/components/parameters/CsrfToken" }
+      responses:
+        "204":
+          description: Done
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /me/password:
+    put:
+      operationId: setPassword
+      summary: Change your password, which signs out your other devices
+      parameters:
+        - { $ref: "#/components/parameters/CsrfToken" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [password, current_password]
+              properties:
+                password: { type: string, minLength: 8 }
+                current_password: { type: string }
+      responses:
+        "204":
+          description: Done
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+  /me/picture:
+    put:
+      operationId: setPicture
+      summary: Upload your picture
+      description: A JPEG or PNG up to 10 MB.
+      parameters:
+        - { $ref: "#/components/parameters/CsrfToken" }
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [picture]
+              properties:
+                picture: { type: string, format: binary }
+      responses:
+        "200":
+          description: The signed-in user
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Me" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+    delete:
+      operationId: deletePicture
+      summary: Remove your picture
+      parameters:
+        - { $ref: "#/components/parameters/CsrfToken" }
+      responses:
+        "200":
+          description: The signed-in user
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Me" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+  /me/passkeys:
+    get:
+      operationId: listPasskeys
+      summary: Your passkeys
+      responses:
+        "200":
+          description: Your passkeys
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PasskeyList" }
+        "401": { $ref: "#/components/responses/Error" }
+    post:
+      operationId: addPasskey
+      summary: Save a passkey the browser made
+      parameters:
+        - { $ref: "#/components/parameters/CsrfToken" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [password, credential]
+              properties:
+                password: { type: string }
+                name: { type: string }
+                credential: { type: object, description: The PublicKeyCredential as JSON }
+      responses:
+        "201":
+          description: Your passkeys
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PasskeyList" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+  /me/passkeys/options:
+    post:
+      operationId: getPasskeyOptions
+      summary: What the browser needs to make a passkey
+      parameters:
+        - { $ref: "#/components/parameters/CsrfToken" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [password]
+              properties:
+                password: { type: string }
+      responses:
+        "200":
+          description: PublicKeyCredentialCreationOptions as JSON
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: false, required: [options], properties: { options: { type: object } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+  /me/passkeys/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    delete:
+      operationId: deletePasskey
+      summary: Remove a passkey
+      parameters:
+        - { $ref: "#/components/parameters/CsrfToken" }
+      responses:
+        "204":
+          description: Done
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /session:
+    delete:
+      operationId: signOut
+      summary: Sign out on this device
+      parameters:
+        - { $ref: "#/components/parameters/CsrfToken" }
+      responses:
+        "204":
+          description: Done
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+  /family:
+    get:
+      operationId: getFamily
+      summary: The family, its members and what can be chosen for it
+      responses:
+        "200":
+          description: The family
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Family" }
+        "401": { $ref: "#/components/responses/Error" }
+    patch:
+      operationId: updateFamily
+      summary: Change the family
+      description: Only admins may change the name, default sharing and generated names. Guests may change nothing.
+      parameters:
+        - { $ref: "#/components/parameters/CsrfToken" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                name: { type: string }
+                country: { type: string }
+                timezone: { type: string }
+                month_start_day: { type: integer, minimum: 1, maximum: 28 }
+                default_account_sharing: { type: string, enum: [shared, private] }
+                auto_generate_transaction_names: { type: boolean }
+      responses:
+        "200":
+          description: The family
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Family" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /family/clear_cache:
+    post:
+      operationId: clearCache
+      summary: Fetch exchange rates again and recalculate every balance
+      parameters:
+        - { $ref: "#/components/parameters/CsrfToken" }
+      responses:
+        "202":
+          description: Started
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+  /family/members/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    delete:
+      operationId: removeMember
+      summary: Remove a member, whose accounts go to an admin
+      parameters:
+        - { $ref: "#/components/parameters/CsrfToken" }
+      responses:
+        "204":
+          description: Done
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /family/invitations:
+    post:
+      operationId: createInvitation
+      summary: Invite someone for three days
+      parameters:
+        - { $ref: "#/components/parameters/CsrfToken" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [email, role]
+              properties:
+                email: { type: string, format: email }
+                role: { type: string, enum: [guest, member, admin] }
+      responses:
+        "201":
+          description: The invitation
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Invitation" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /family/invitations/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    delete:
+      operationId: deleteInvitation
+      summary: Withdraw an invitation
+      parameters:
+        - { $ref: "#/components/parameters/CsrfToken" }
+      responses:
+        "204":
+          description: Done
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /server_settings:
+    get:
+      operationId: getServerSettings
+      summary: Settings of the whole server
+      responses:
+        "200":
+          description: The settings in effect
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ServerSettings" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+    patch:
+      operationId: updateServerSettings
+      summary: Change settings of the whole server
+      description: Only a super admin may change onboarding_state and require_email_confirmation. Those in locked are refused.
+      parameters:
+        - { $ref: "#/components/parameters/CsrfToken" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                auto_sync_enabled: { type: boolean }
+                auto_sync_time: { type: string, pattern: "^([01]?[0-9]|2[0-3]):[0-5][0-9]$" }
+                market_data_sync_enabled: { type: boolean }
+                market_data_sync_time: { type: string, pattern: "^([01]?[0-9]|2[0-3]):[0-5][0-9]$" }
+                openai_uri_base: { type: [string, "null"] }
+                openai_model: { type: [string, "null"] }
+                openai_json_mode: { type: [string, "null"], enum: [strict, none, json_object, null], description: Without one each is tried }
+                llm_max_items_per_call: { type: [integer, "null"], minimum: 1 }
+                openai_request_timeout: { type: [integer, "null"], minimum: 1 }
+                brand_fetch_client_id: { type: [string, "null"] }
+                brand_fetch_high_res_logos: { type: boolean }
+                onboarding_state: { type: string, enum: [open, closed, invite_only] }
+                require_email_confirmation: { type: boolean }
+                openai_access_token: { type: [string, "null"] }
+      responses:
+        "200":
+          description: The settings in effect
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ServerSettings" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
   /accounts:
     get:
       operationId: listAccounts
@@ -1386,15 +1742,106 @@ components:
         - last_5_years
         - last_10_years
         - all_time
-    Me:
+    Option:
       type: object
       additionalProperties: false
-      required: [id, name, email, role, default_period, theme, family, csrf_token]
+      required: [value, label]
+      properties:
+        value: { type: string }
+        label: { type: string }
+    PasskeyList:
+      type: object
+      additionalProperties: false
+      required: [passkeys]
+      properties:
+        passkeys: { type: array, items: { $ref: "#/components/schemas/Passkey" } }
+    Passkey:
+      type: object
+      additionalProperties: false
+      required: [id, name, created_at, last_used_at]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        created_at: { type: string, format: date-time }
+        last_used_at: { type: [string, "null"], format: date-time }
+    Member:
+      type: object
+      additionalProperties: false
+      required: [id, name, email, role, picture_url]
       properties:
         id: { type: string, format: uuid }
         name: { type: string }
         email: { type: string }
-        role: { type: string, enum: [guest, member, admin, super_admin] }
+        role: { $ref: "#/components/schemas/Role" }
+        picture_url: { type: [string, "null"] }
+    Invitation:
+      type: object
+      additionalProperties: false
+      required: [id, email, role, expires_at, url]
+      properties:
+        id: { type: string, format: uuid }
+        email: { type: string }
+        role: { $ref: "#/components/schemas/Role" }
+        expires_at: { type: string, format: date-time }
+        url: { type: [string, "null"], description: "To pass on by hand. Only admins get it." }
+    Family:
+      type: object
+      additionalProperties: false
+      required: [id, name, currency, country, timezone, month_start_day, default_account_sharing, auto_generate_transaction_names, timezones, countries, members, invitations, invitations_emailed]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: [string, "null"] }
+        currency: { type: string }
+        country: { type: [string, "null"] }
+        timezone: { type: [string, "null"] }
+        month_start_day: { type: integer, minimum: 1, maximum: 28 }
+        default_account_sharing: { type: string, enum: [shared, private] }
+        auto_generate_transaction_names: { type: boolean }
+        timezones: { type: array, items: { $ref: "#/components/schemas/Option" } }
+        countries: { type: array, items: { $ref: "#/components/schemas/Option" } }
+        members: { type: array, items: { $ref: "#/components/schemas/Member" } }
+        invitations: { type: array, items: { $ref: "#/components/schemas/Invitation" } }
+        invitations_emailed: { type: boolean, description: Otherwise the link has to be passed on by hand }
+    ServerSettings:
+      type: object
+      additionalProperties: false
+      required: [auto_sync_enabled, auto_sync_time, market_data_sync_enabled, market_data_sync_time, openai_uri_base, openai_model, openai_json_mode, llm_max_items_per_call, openai_request_timeout, brand_fetch_client_id, brand_fetch_high_res_logos, onboarding_state, require_email_confirmation, auto_sync_timezone, market_data_sync_timezone, openai_access_token_set, locked]
+      properties:
+        auto_sync_enabled: { type: boolean }
+        auto_sync_time: { type: string, pattern: "^([01]?[0-9]|2[0-3]):[0-5][0-9]$" }
+        market_data_sync_enabled: { type: boolean }
+        market_data_sync_time: { type: string, pattern: "^([01]?[0-9]|2[0-3]):[0-5][0-9]$" }
+        openai_uri_base: { type: [string, "null"] }
+        openai_model: { type: [string, "null"] }
+        openai_json_mode: { type: [string, "null"], enum: [strict, none, json_object, null], description: Without one each is tried }
+        llm_max_items_per_call: { type: [integer, "null"], minimum: 1 }
+        openai_request_timeout: { type: [integer, "null"], minimum: 1 }
+        brand_fetch_client_id: { type: [string, "null"] }
+        brand_fetch_high_res_logos: { type: boolean }
+        onboarding_state: { type: string, enum: [open, closed, invite_only] }
+        require_email_confirmation: { type: boolean }
+        auto_sync_timezone: { type: string }
+        market_data_sync_timezone: { type: string }
+        openai_access_token_set: { type: boolean }
+        locked: { type: array, description: "Set in the environment, so they can't be changed here", items: { type: string } }
+    Role:
+      type: string
+      enum: [guest, member, admin, super_admin]
+    Me:
+      type: object
+      additionalProperties: false
+      required: [id, name, first_name, last_name, email, unconfirmed_email, picture_url, role, default_period, theme, ai_enabled, manages_server, family, csrf_token]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        first_name: { type: [string, "null"] }
+        last_name: { type: [string, "null"] }
+        email: { type: string }
+        unconfirmed_email: { type: [string, "null"], description: The new email until it's confirmed }
+        picture_url: { type: [string, "null"] }
+        ai_enabled: { type: boolean }
+        manages_server: { type: boolean, description: May change the settings of the whole server }
+        role: { $ref: "#/components/schemas/Role" }
         default_period: { $ref: "#/components/schemas/PeriodKey" }
         theme: { type: string, enum: [light, dark, system] }
         family:

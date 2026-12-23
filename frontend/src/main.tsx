@@ -1,4 +1,5 @@
 import { QueryClientProvider } from "@tanstack/react-query";
+import { Settings } from "lucide-react";
 import { StrictMode, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { Link, Redirect, Route, Router, Switch, useRoute } from "wouter";
@@ -8,6 +9,7 @@ import { AccountsPage } from "./accounts";
 import { CategorizePage } from "./categorize";
 import { DashboardPage } from "./dashboard";
 import { LabelsPage } from "./labels";
+import { SettingsPage } from "./settings";
 import { TransactionsPage } from "./transactions";
 import "./style.css";
 
@@ -22,7 +24,9 @@ function useTheme(theme?: "light" | "dark" | "system") {
   useEffect(() => {
     if (!theme) return;
     const apply = () => {
-      root.dataset.theme = theme === "system" ? (systemDark.matches ? "dark" : "light") : theme;
+      const shown = theme === "system" ? (systemDark.matches ? "dark" : "light") : theme;
+      root.dataset.theme = shown;
+      localStorage.theme = shown;
     };
     apply();
     systemDark.addEventListener("change", apply);
@@ -35,6 +39,7 @@ const navLink = (active: boolean) =>
 
 function App() {
   const [inAccounts] = useRoute("/accounts/*?");
+  const [inSettings] = useRoute("/settings/*?");
   const me = useMe();
   useTheme(me.data?.theme);
 
@@ -52,9 +57,16 @@ function App() {
             Accounts
           </Link>
         </nav>
-        <a href="/" className="ml-auto rounded-lg px-3 py-1.5 text-secondary text-sm hover:underline focus-ring">
+        <a href="/" className="ml-auto hidden rounded-lg px-3 py-1.5 text-secondary text-sm hover:underline focus-ring sm:block">
           Full app
         </a>
+        <Link
+          href="/settings"
+          aria-label="Settings"
+          className={(active) => `rounded-lg p-2 focus-ring max-sm:ml-auto ${active || inSettings ? "bg-container shadow-border-xs" : "text-secondary hover:bg-surface-hover"}`}
+        >
+          <Settings className="size-4" aria-hidden />
+        </Link>
       </header>
       <main>
         <Switch>
@@ -66,6 +78,7 @@ function App() {
               <LabelsPage kind={kind} />
             </Route>
           ))}
+          <Route path="/settings/:section?">{({ section }) => <SettingsPage section={section} />}</Route>
           <Route path="/accounts" component={AccountsPage} />
           <Route path="/accounts/:id">{({ id }) => <AccountPage key={id} id={id} />}</Route>
           <Route>

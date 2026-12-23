@@ -1,4 +1,5 @@
 require "test_helper"
+require "webauthn/fake_client"
 
 # Checks every response against docs/api/openapi.yml, so the contract can't
 # drift from what the API answers.
@@ -914,7 +915,247 @@ class Api::V1Test < ActionDispatch::IntegrationTest
     assert_contract("post", "/categories/defaults", 403)
   end
 
+  test "the profile and preferences can be changed" do
+    body = api_json(:patch, "/me", first_name: "Robert", last_name: "", theme: "dark", default_period: "last_7_days", ai_enabled: false)
+    assert_equal [ "Robert", "Robert", nil, "dark", "last_7_days", false ], body.values_at("name", "first_name", "last_name", "theme", "default_period", "ai_enabled")
+
+    [ { theme: "pink" }, { default_period: "never" }, { ai_enabled: "yes" }, { first_name: nil }, { email: "nope" }, { email: users(:family_member).email } ].each do |changes|
+      with_email_confirmation(false) { api_json(:patch, "/me", expect: 422, **changes) }
+    end
+    assert_equal "Robert", @admin.reload.first_name
+  end
+
+  test "a new email is used at once or once confirmed" do
+    with_email_confirmation(true) do
+      assert_enqueued_emails(1) { api_json(:patch, "/me", email: "new@bobdylan.com") }
+      body = api_get("/me")
+      assert_equal [ "bob@bobdylan.com", "new@bobdylan.com" ], body.values_at("email", "unconfirmed_email")
+    end
+    with_email_confirmation(false) do
+      assert_equal "other@bobdylan.com", api_json(:patch, "/me", email: " Other@bobdylan.com ")["email"]
+    end
+  end
+
+  test "the picture is uploaded and removed" do
+    put "/api/v1/me/picture", params: { picture: fixture_file_upload("profile_image.png") }
+    assert_match %r{\A/}, assert_contract("put", "/me/picture", 200)["picture_url"]
+    put "/api/v1/me/picture", params: { picture: "text" }
+    assert_contract("put", "/me/picture", 422)
+    assert_nil api_json(:delete, "/me/picture")["picture_url"]
+    put "/api/v1/me/picture", params: { picture: fixture_file_upload("test.txt") }
+    assert_contract("put", "/me/picture", 422)
+  end
+
+  test "changing the password takes the current one and signs out other devices" do
+    other = @admin.sessions.create!
+    changed = "Another1password!"
+
+    [ [ changed, "wrong" ], [ "short", user_password_test ], [ "", user_password_test ] ].each do |password, current_password|
+      api_json(:put, "/me/password", password:, current_password:, expect: 422)
+    end
+    api_json(:put, "/me/password", password: changed, expect: 422)
+    assert Session.exists?(other.id)
+
+    assert_difference -> { SecurityAuditLog.count }, 1 do
+      api_json(:put, "/me/password", password: changed, current_password: user_password_test, expect: 204)
+    end
+    assert @admin.reload.authenticate(changed)
+    assert_not Session.exists?(other.id)
+    api_get "/me"
+  end
+
+  test "guessing the password is limited" do
+    Api::V1::MeController.cache_store.stubs(:increment).returns(11)
+    api_json(:put, "/me/password", password: "Another1password!", current_password: "guess", expect: 429)
+    api_json(:post, "/me/passkeys/options", password: "guess", expect: 429)
+    api_json(:post, "/me/passkeys", password: "guess", credential: {}, expect: 429)
+  end
+
+  test "a passkey is added with the password and removed" do
+    client = WebAuthn::FakeClient.new("http://www.example.com")
+    api_json(:post, "/me/passkeys/options", password: "wrong", expect: 422)
+
+    options = api_json(:post, "/me/passkeys/options", password: user_password_test)["options"]
+    assert_equal "required", options.dig("authenticatorSelection", "residentKey")
+    credential = client.create(challenge: options["challenge"], rp_id: "www.example.com", user_verified: true)
+    api_json(:post, "/me/passkeys", password: "wrong", credential:, expect: 422)
+
+    passkeys = api_json(:post, "/me/passkeys", password: user_password_test, name: "Phone", credential:, expect: 201)["passkeys"]
+    assert_equal [ "Phone" ], passkeys.pluck("name")
+    # Each challenge works once.
+    api_json(:post, "/me/passkeys", password: user_password_test, credential:, expect: 422)
+    api_json(:post, "/me/passkeys/options", password: user_password_test)
+    api_json(:post, "/me/passkeys", password: user_password_test, credential: { id: "x" }, expect: 422)
+
+    foreign = users(:family_member).webauthn_credentials.create!(nickname: "Theirs", credential_id: "theirs", public_key: "key")
+    api_request(:delete, "/me/passkeys/{id}", foreign.id, 404, nil)
+    api_request(:delete, "/me/passkeys/{id}", passkeys.first["id"], 204, nil)
+    assert_empty api_get("/me/passkeys")["passkeys"]
+  end
+
+  test "signing out ends the session" do
+    api_json(:delete, "/session", expect: 204)
+    api_get "/me", expect: 401
+  end
+
+  test "a user can delete themselves, but an admin not before the others" do
+    api_json(:delete, "/me", expect: 422)
+    assert @admin.reload.active?
+
+    sign_in users(:family_member)
+    api_json(:delete, "/me", expect: 204)
+    assert_not users(:family_member).reload.active?
+    api_get "/me", expect: 401
+  end
+
+  test "the family can be changed" do
+    body = api_json(:patch, "/family", name: "Home", country: "SE", timezone: "Europe/Stockholm", month_start_day: 25,
+      default_account_sharing: "private", auto_generate_transaction_names: true)
+    assert_equal [ "Home", "SE", "Europe/Stockholm", 25, "private", true ],
+      body.values_at("name", "country", "timezone", "month_start_day", "default_account_sharing", "auto_generate_transaction_names")
+    assert_includes body["timezones"].pluck("value"), "Europe/Stockholm"
+
+    [ { country: "XX" }, { timezone: "Mars" }, { month_start_day: 31 }, { month_start_day: "5" }, { default_account_sharing: "maybe" } ].each do |changes|
+      api_json(:patch, "/family", expect: 422, **changes)
+    end
+
+    sign_in users(:family_member)
+    api_json(:patch, "/family", month_start_day: 1)
+    api_json(:patch, "/family", name: "Mine", expect: 403)
+    users(:family_member).update!(role: :guest)
+    api_json(:patch, "/family", month_start_day: 2, expect: 403)
+  end
+
+  test "a removed member's accounts go to an admin" do
+    member = users(:family_member)
+    account = accounts(:depository)
+    account.update!(owner: member)
+
+    api_request(:delete, "/family/members/{id}", @admin.id, 422, nil)
+    api_request(:delete, "/family/members/{id}", users(:empty).id, 404, nil)
+    api_request(:delete, "/family/members/{id}", member.id, 204, nil)
+
+    assert_not User.exists?(member.id)
+    assert_equal @admin, account.reload.owner
+  end
+
+  test "a member who can't be removed keeps their accounts" do
+    member = users(:family_member)
+    accounts(:depository).update!(owner: member)
+    User.any_instance.stubs(:destroy).returns(false)
+
+    api_request(:delete, "/family/members/{id}", member.id, 422, nil)
+    assert_equal member, accounts(:depository).reload.owner
+  end
+
+  test "someone is invited and the invitation withdrawn" do
+    invitation = api_json(:post, "/family/invitations", email: "wife@example.com", role: "admin", expect: 201)
+    api_json(:post, "/family/invitations", email: "wife@example.com", role: "member", expect: 422)
+    api_json(:post, "/family/invitations", email: "x@example.com", role: "super_admin", expect: 422)
+    api_json(:post, "/family/invitations", email: @admin.email, role: "member", expect: 422)
+
+    assert_includes api_get("/family")["invitations"].pluck("id"), invitation["id"]
+    api_request(:delete, "/family/invitations/{id}", invitations(:other_family).id, 404, nil)
+    api_request(:delete, "/family/invitations/{id}", invitation["id"], 204, nil)
+    assert_not Invitation.exists?(invitation["id"])
+  end
+
+  test "only an admin on their own server gets the invitation link" do
+    with_self_hosting do
+      url = api_get("/family")["invitations"].first["url"]
+      get url
+      assert_response :success
+
+      sign_in users(:family_member)
+      assert_equal [ nil ], api_get("/family")["invitations"].pluck("url").uniq
+    end
+  end
+
+  test "only an admin manages members and recalculates balances" do
+    assert_enqueued_with(job: DataCacheClearJob) { post "/api/v1/family/clear_cache" }
+    assert_response :accepted
+
+    sign_in users(:family_member)
+    api_json(:post, "/family/invitations", email: "x@example.com", role: "member", expect: 403)
+    api_request(:delete, "/family/invitations/{id}", invitations(:one).id, 403, nil)
+    api_request(:delete, "/family/members/{id}", @admin.id, 403, nil)
+    api_json(:post, "/family/clear_cache", expect: 403)
+  end
+
+  test "server settings are for the server's admins" do
+    api_get "/server_settings", expect: 403
+    with_self_hosting do
+      api_get "/server_settings", expect: 403
+      assert_not api_get("/me")["manages_server"]
+      api_json(:patch, "/server_settings", openai_model: "x", expect: 403)
+    end
+  end
+
+  test "server settings can be changed, and all are checked before any is saved" do
+    as_server_admin do
+      assert api_get("/me")["manages_server"]
+      AutoSyncScheduler.expects(:sync!)
+      @admin.family.update!(timezone: "Europe/Stockholm")
+
+      body = api_json(:patch, "/server_settings", auto_sync_time: "03:15", openai_access_token: " key ", openai_model: "local", openai_uri_base: "http://ai.test/v1",
+        openai_json_mode: "none", llm_max_items_per_call: 5, brand_fetch_client_id: "abc", require_email_confirmation: false, onboarding_state: "closed")
+      assert_equal [ "03:15", "Europe/Stockholm", true, "local", "none", 5, "closed" ],
+        body.values_at("auto_sync_time", "auto_sync_timezone", "openai_access_token_set", "openai_model", "openai_json_mode", "llm_max_items_per_call", "onboarding_state")
+      assert_equal "key", Setting.openai_access_token
+      assert_not_includes response.body, '"key"'
+
+      [ { auto_sync_time: "25:00" }, { openai_model: nil }, { llm_max_items_per_call: 0 }, { openai_json_mode: "x" }, { onboarding_state: "x" } ].each do |changes|
+        api_json(:patch, "/server_settings", brand_fetch_client_id: "changed", expect: 422, **changes)
+      end
+      assert_equal "abc", Setting.brand_fetch_client_id
+
+      body = api_json(:patch, "/server_settings", openai_access_token: nil, openai_uri_base: nil, openai_model: nil, llm_max_items_per_call: nil)
+      assert_equal [ false, nil, nil ], body.values_at("openai_access_token_set", "openai_model", "llm_max_items_per_call")
+    end
+  end
+
+  test "a setting from the environment can't be changed" do
+    as_server_admin do
+      with_env_overrides("OPENAI_MODEL" => "from-env") do
+        assert_equal [ [ "openai_model" ], "from-env" ], api_get("/server_settings").values_at("locked", "openai_model")
+        api_json(:patch, "/server_settings", openai_model: "mine", expect: 422)
+      end
+    end
+  end
+
+  test "a schedule that can't be updated is reported" do
+    as_server_admin do
+      AutoSyncScheduler.stubs(:sync!).raises("Redis is gone")
+      assert_match "schedule", api_json(:patch, "/server_settings", auto_sync_enabled: false, expect: 422)["error"]
+    end
+  end
+
+  test "only a super admin decides who can sign up" do
+    with_self_hosting do
+      User.any_instance.stubs(:manages_instance_settings?).returns(true)
+      api_get "/server_settings"
+      api_json(:patch, "/server_settings", onboarding_state: "open", expect: 403)
+    end
+  end
+
   private
+    # Any request with a body but no id.
+    def api_json(verb, path, expect: 200, **body)
+      api_request(verb, path, nil, expect, body)
+    end
+
+    def with_email_confirmation(required)
+      with_self_hosting do
+        Setting.require_email_confirmation = required
+        yield
+      end
+    end
+
+    def as_server_admin(&)
+      @admin.update!(role: :super_admin)
+      with_self_hosting(&)
+    end
+
     def api_label(verb, kind, id: nil, expect: 200, **body)
       api_request(verb, id ? "/#{kind}/{id}" : "/#{kind}", id, expect, body)
     end

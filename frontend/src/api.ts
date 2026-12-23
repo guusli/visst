@@ -412,3 +412,113 @@ export function useAddDefaultCategories() {
     onSuccess: refreshAll,
   });
 }
+
+export type Me = components["schemas"]["Me"];
+export type MeChanges = operations["updateMe"]["requestBody"]["content"]["application/json"];
+export type FamilyChanges = operations["updateFamily"]["requestBody"]["content"]["application/json"];
+export type ServerSettings = components["schemas"]["ServerSettings"];
+export type ServerSettingsChanges = operations["updateServerSettings"]["requestBody"]["content"]["application/json"];
+export type Role = components["schemas"]["Role"];
+type Empty = Promise<{ error?: { error?: string }; response: Response }>;
+
+// For answers without a body.
+async function unwrapEmpty(request: Empty) {
+  const { error, response } = await request;
+  if (!response.ok) await unwrap(Promise.resolve({ error, response }));
+}
+
+const showMe = (me: Me) => {
+  queryClient.setQueryData(["me"], me);
+  refreshAll();
+};
+
+export const useSaveMe = () =>
+  useMutation({
+    mutationFn: async (body: MeChanges) => unwrap(client.PATCH("/me", { params: { header: await csrfHeader() }, body })),
+    onSuccess: showMe,
+  });
+
+export const useSavePicture = () =>
+  useMutation({
+    mutationFn: async (picture: File | null) => {
+      const params = { header: await csrfHeader() };
+      if (!picture) return unwrap(client.DELETE("/me/picture", { params }));
+      const form = new FormData();
+      form.append("picture", picture);
+      return unwrap(client.PUT("/me/picture", { params, body: { picture: "" }, bodySerializer: () => form }));
+    },
+    onSuccess: showMe,
+  });
+
+export const useSavePassword = () =>
+  useMutation({
+    mutationFn: async (body: { password: string; current_password: string }) =>
+      unwrapEmpty(client.PUT("/me/password", { params: { header: await csrfHeader() }, body })),
+  });
+
+const toSignIn = () => {
+  window.location.assign("/sessions/new");
+};
+
+export const useSignOut = () =>
+  useMutation({ mutationFn: async () => unwrapEmpty(client.DELETE("/session", { params: { header: await csrfHeader() } })), onSuccess: toSignIn });
+
+export const useDeleteMe = () =>
+  useMutation({ mutationFn: async () => unwrapEmpty(client.DELETE("/me", { params: { header: await csrfHeader() } })), onSuccess: toSignIn });
+
+export const usePasskeys = () =>
+  useQuery({ queryKey: ["passkeys"], queryFn: async () => (await unwrap(client.GET("/me/passkeys"))).passkeys });
+
+export const useAddPasskey = () =>
+  useMutation({
+    mutationFn: async ({ name, password }: { name: string; password: string }) => {
+      const params = { header: await csrfHeader() };
+      const { options } = await unwrap(client.POST("/me/passkeys/options", { params, body: { password } }));
+      const credential = await navigator.credentials.create({
+        publicKey: PublicKeyCredential.parseCreationOptionsFromJSON(options as unknown as PublicKeyCredentialCreationOptionsJSON),
+      });
+      if (!credential) throw new Error("No passkey was made.");
+      return unwrap(client.POST("/me/passkeys", { params, body: { name, password, credential: (credential as PublicKeyCredential).toJSON() } }));
+    },
+    onSuccess: ({ passkeys }) => queryClient.setQueryData(["passkeys"], passkeys),
+  });
+
+export const useDeletePasskey = () =>
+  useMutation({
+    mutationFn: async (id: string) => unwrapEmpty(client.DELETE("/me/passkeys/{id}", { params: { path: { id }, header: await csrfHeader() } })),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["passkeys"] }),
+  });
+
+export const useFamily = () => useQuery({ queryKey: ["family"], queryFn: () => unwrap(client.GET("/family")) });
+
+export const useSaveFamily = () =>
+  useMutation({
+    mutationFn: async (body: FamilyChanges) => unwrap(client.PATCH("/family", { params: { header: await csrfHeader() }, body })),
+    // Every period and date depends on it.
+    onSuccess: () => queryClient.invalidateQueries(),
+  });
+
+export const useInvite = () =>
+  useMutation({
+    mutationFn: async (body: { email: string; role: "guest" | "member" | "admin" }) =>
+      unwrap(client.POST("/family/invitations", { params: { header: await csrfHeader() }, body })),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["family"] }),
+  });
+
+export const useRemoveFromFamily = (kind: "members" | "invitations") =>
+  useMutation({
+    mutationFn: async (id: string) => unwrapEmpty(client.DELETE(`/family/${kind}/{id}`, { params: { path: { id }, header: await csrfHeader() } })),
+    onSuccess: refreshAll,
+  });
+
+export const useClearCache = () =>
+  useMutation({ mutationFn: async () => unwrapEmpty(client.POST("/family/clear_cache", { params: { header: await csrfHeader() } })) });
+
+export const useServerSettings = () => useQuery({ queryKey: ["server-settings"], queryFn: () => unwrap(client.GET("/server_settings")) });
+
+export const useSaveServerSettings = () =>
+  useMutation({
+    mutationFn: async (body: ServerSettingsChanges) =>
+      unwrap(client.PATCH("/server_settings", { params: { header: await csrfHeader() }, body })),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ["server-settings"] }),
+  });

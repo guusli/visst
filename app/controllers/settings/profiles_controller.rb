@@ -32,7 +32,8 @@ class Settings::ProfilesController < ApplicationController
       return
     end
 
-    if @user.destroy
+    # Not destroy, which leaves accounts without an owner, so nobody sees them.
+    if @user.purge
       # Also destroy the invitation associated with this user for this family
       Current.family.invitations.find_by(email: @user.email)&.destroy
       flash[:notice] = t(".member_removed")

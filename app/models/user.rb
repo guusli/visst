@@ -378,8 +378,11 @@ class User < ApplicationRecord
     if last_user_in_family?
       family.destroy
     else
-      reassign_owned_accounts!
-      destroy
+      # Together, so a refused removal leaves the accounts where they were.
+      transaction do
+        reassign_owned_accounts!
+        destroy || raise(ActiveRecord::Rollback)
+      end
     end
   end
 
