@@ -8,9 +8,14 @@ import {
   useTags,
   useTransaction,
 } from "./api";
+import { Duplicate, MergeForm } from "./duplicate";
 import { amountInput, formatDate, formatMoney } from "./format";
 import { SplitForm, SplitParts } from "./split";
+import { Transfer, TransferForm } from "./transfer";
 import { Drawer, ErrorMessage, Field, Message, MultiSelect, SavedInput, SavedNotes, Toggle, categoryLabel } from "./ui";
+
+const TITLES = { details: "Transaction", split: "Split transaction", transfer: "Link as a transfer", merge: "Merge with the booked copy" };
+type View = keyof typeof TITLES;
 
 type Save = (changes: TransactionChanges) => void;
 
@@ -21,25 +26,28 @@ export function TransactionDrawer({
   onOpen,
   onClose,
 }: { id: string; saveError: Error | null; onSave: Save; onOpen: (id: string) => void; onClose: () => void }) {
-  const [splitting, setSplitting] = useState(false);
+  const [view, setView] = useState<View>("details");
+  const showDetails = () => setView("details");
   const { data, error, refetch } = useTransaction(id);
 
   return (
-    <Drawer title={splitting ? "Split transaction" : "Transaction"} onClose={onClose}>
+    <Drawer title={TITLES[view]} onClose={onClose}>
       {saveError && <ErrorMessage error={saveError} />}
       {error && !data && <ErrorMessage error={error} onRetry={refetch} />}
       {!data && !error && <Message>Loading…</Message>}
-      {data && splitting && (
+      {data && view === "split" && (
         <SplitForm
           {...data}
-          onCancel={() => setSplitting(false)}
+          onCancel={showDetails}
           onSaved={(originalId) => {
-            setSplitting(false);
+            showDetails();
             onOpen(originalId);
           }}
         />
       )}
-      {data && !splitting && <Details {...data} onSave={onSave} onSplit={() => setSplitting(true)} onOpen={onOpen} onClose={onClose} />}
+      {data && view === "transfer" && <TransferForm {...data} onDone={showDetails} />}
+      {data && view === "merge" && <MergeForm {...data} onCancel={showDetails} onMerged={onOpen} />}
+      {data && view === "details" && <Details {...data} onSave={onSave} onView={setView} onOpen={onOpen} onClose={onClose} />}
     </Drawer>
   );
 }
@@ -48,10 +56,10 @@ function Details({
   transaction,
   details,
   onSave,
-  onSplit,
+  onView,
   onOpen,
   onClose,
-}: TransactionDetails & { onSave: Save; onSplit: () => void; onOpen: (id: string) => void; onClose: () => void }) {
+}: TransactionDetails & { onSave: Save; onView: (view: View) => void; onOpen: (id: string) => void; onClose: () => void }) {
   const categories = useCategories();
   const merchants = useMerchants();
   const tags = useTags();
@@ -75,12 +83,35 @@ function Details({
       </div>
 
       {remove.error && <ErrorMessage error={remove.error} />}
-      {details.split && <SplitParts id={id} currency={currency} split={details.split} canSplit={details.can_split} onEdit={onSplit} onOpen={onOpen} />}
-      {!details.split && details.can_split && (
-        <button type="button" className="control w-full" onClick={onSplit}>
-          Split into parts
-        </button>
+      <Duplicate transaction={transaction} details={details} onOpen={onOpen} />
+      <Transfer transaction={transaction} details={details} onLink={() => onView("transfer")} onOpen={onOpen} />
+      {details.split && (
+        <SplitParts
+          id={id}
+          currency={currency}
+          split={details.split}
+          canSplit={details.can_split}
+          onEdit={() => onView("split")}
+          onOpen={onOpen}
+        />
       )}
+      <div className="flex flex-wrap gap-2 empty:hidden">
+        {!details.split && details.can_split && (
+          <button type="button" className="control flex-1 whitespace-nowrap" onClick={() => onView("split")}>
+            Split into parts
+          </button>
+        )}
+        {details.can_link_transfer && !details.transfer_hint && (
+          <button type="button" className="control flex-1 whitespace-nowrap" onClick={() => onView("transfer")}>
+            Link as a transfer
+          </button>
+        )}
+        {details.can_merge && !details.possible_duplicate && (
+          <button type="button" className="control flex-1 whitespace-nowrap" onClick={() => onView("merge")}>
+            Merge with the booked copy
+          </button>
+        )}
+      </div>
 
       <Field label="Name">
         <SavedInput required value={name} disabled={locked("name")} onSave={(value) => onSave({ name: value })} />
@@ -187,7 +218,7 @@ function Details({
 
       <div className="flex items-center justify-between gap-4 border-secondary border-t pt-4 text-sm">
         <a href={`/transactions/${id}`} className="text-secondary underline">
-          Attachments, transfers and more in the full app
+          Attachments, transfer fees and more in the full app
         </a>
         {details.can_delete && (
           <button

@@ -146,6 +146,12 @@ Rails.application.routes.draw do
         member do
           put :split
           delete :split, action: :unsplit
+          get :transfer_candidates, to: "transaction_transfers#index"
+          put :transfer, to: "transaction_transfers#create"
+          delete :transfer, to: "transaction_transfers#destroy"
+          get :duplicate_candidates, to: "transaction_duplicates#index"
+          post :merge, to: "transaction_duplicates#create"
+          post :dismiss_duplicate, to: "transaction_duplicates#dismiss"
         end
       end
     end

@@ -489,7 +489,213 @@ class Api::V1Test < ActionDispatch::IntegrationTest
     end
   end
 
+  test "two transactions are linked as a transfer and unlinked again" do
+    outflow, inflow = create_sides
+    other = create_transaction(account: accounts(:credit_card), amount: -250, date: 10.days.ago.to_date)
+
+    body = api_transfer_candidates(outflow)
+    assert_equal [ inflow.id, other.id ], body["transactions"].pluck("id")
+    assert_not_includes body["accounts"].pluck("id"), outflow.account_id
+    assert api_details(outflow)["details"]["can_link_transfer"]
+
+    details = api_transfer(:put, outflow, transaction_id: inflow.id)["details"]
+    assert_equal [ inflow.id, false, true ], [ details["transfer"]["other"]["id"], details["transfer"]["suggested"], details["transfer"]["can_unlink"] ]
+    assert_not details["can_link_transfer"]
+    assert_equal %w[funds_movement funds_movement], [ outflow, inflow ].map { |entry| entry.transaction.reload.kind }
+    api_transfer(:put, outflow, transaction_id: other.id, expect: 422)
+
+    assert_nil api_transfer(:delete, inflow)["details"]["transfer"]
+    assert_equal %w[standard standard], [ outflow, inflow ].map { |entry| entry.transaction.reload.kind }
+    assert RejectedTransfer.exists?(inflow_transaction: inflow.transaction, outflow_transaction: outflow.transaction)
+    api_transfer(:delete, inflow, expect: 422)
+  end
+
+  test "a suggested transfer is confirmed or turned down" do
+    outflow, inflow = create_sides
+    suggest = -> { Transfer.create!(outflow_transaction: outflow.transaction, inflow_transaction: inflow.transaction) }
+    transfer = suggest.call
+
+    assert api_get("/transactions")["transactions"].find { |row| row["id"] == outflow.id }["transfer_suggested"]
+    details = api_details(outflow)["details"]["transfer"]
+    assert_equal [ true, true, true ], details.values_at("suggested", "can_confirm", "can_unlink")
+    api_transfer(:put, outflow, transaction_id: @entry.id, expect: 422)
+
+    api_transfer(:put, outflow, transaction_id: inflow.id)
+    assert transfer.reload.confirmed?
+    assert_equal "funds_movement", outflow.transaction.reload.kind
+
+    transfer.destroy!
+    [ outflow, inflow ].each(&:reload)
+    suggest.call
+    assert_nil api_transfer(:delete, outflow)["details"]["transfer"]
+    assert_equal 0, Transfer.where(outflow_transaction: outflow.transaction).count
+  end
+
+  test "a likely transfer is hinted at until it's turned down" do
+    outflow, inflow = create_sides
+
+    assert_equal [ outflow.id, inflow.id ].sort, api_get("/transactions")["transfer_hints"].sort
+    assert api_details(outflow)["details"]["transfer_hint"]
+
+    assert_not api_transfer(:delete, outflow)["details"]["transfer_hint"]
+    assert_empty api_get("/transactions")["transfer_hints"]
+  end
+
+  test "the missing side of a transfer is added to an account" do
+    entry = create_transaction(account: accounts(:depository), amount: 250)
+
+    assert_difference -> { accounts(:savings).entries.count }, 1 do
+      other = api_transfer(:put, entry, account_id: accounts(:savings).id)["details"]["transfer"]["other"]
+      assert_equal [ "-250.0000", accounts(:savings).id ], [ other["amount"], other["account"]["id"] ]
+    end
+    api_transfer(:put, @entry, account_id: @entry.account_id, expect: 404)
+    api_transfer(:put, @entry, expect: 422)
+    api_transfer(:put, @entry, account_id: accounts(:savings).id, transaction_id: entry.id, expect: 422)
+  end
+
+  test "part of a split can't be linked as a transfer" do
+    @entry.update!(amount: 100)
+    api_split(@entry, [ "One", "50" ], [ "Two", "50" ])
+    part = @entry.child_entries.first
+
+    [ @entry, part ].each do |entry|
+      assert_not api_details(entry)["details"]["can_link_transfer"]
+      assert_empty api_transfer_candidates(entry)["accounts"]
+      api_transfer(:put, entry, account_id: accounts(:savings).id, expect: 422)
+    end
+  end
+
+  test "transfers follow what the user may do on each account" do
+    outflow, inflow = create_sides
+    Transfer.create!(outflow_transaction: outflow.transaction, inflow_transaction: inflow.transaction)
+    sign_in users(:family_member)
+    share(accounts(:depository), "full_control")
+
+    # The savings account isn't shared, so the other side stays unnamed.
+    transfer = api_details(outflow)["details"]["transfer"]
+    assert_equal [ nil, false, true ], transfer.values_at("other", "can_confirm", "can_unlink")
+    api_transfer(:put, outflow, transaction_id: inflow.id, expect: 422)
+    api_transfer(:delete, inflow, expect: 404)
+
+    share(accounts(:depository), "read_only")
+    api_transfer(:put, outflow, transaction_id: inflow.id, expect: 403)
+    api_transfer(:delete, outflow, expect: 403)
+
+    share(accounts(:depository), "full_control")
+    api_transfer(:delete, outflow)
+    # Not offered: the user can't change the other account.
+    assert_empty api_transfer_candidates(outflow)["transactions"]
+    api_transfer(:put, outflow, transaction_id: inflow.id, expect: 422)
+    api_transfer(:put, outflow, account_id: accounts(:savings).id, expect: 404)
+  end
+
+  test "undoing a transfer with a fee on someone else's account is refused" do
+    transfer = create_transfer(from_account: accounts(:depository), to_account: accounts(:savings), amount: 50)
+    transfer.fee_transactions << create_transaction(account: accounts(:savings), amount: 2).transaction
+    outflow = transfer.outflow_transaction.entry
+    assert api_details(outflow)["details"]["transfer"]["has_fees"]
+
+    sign_in users(:family_member)
+    share(accounts(:depository), "full_control")
+    assert_not api_details(outflow)["details"]["transfer"]["can_unlink"]
+    api_transfer(:delete, outflow, expect: 403)
+
+    sign_in @admin
+    assert_difference "Entry.count", -1 do
+      api_transfer(:delete, outflow)
+    end
+  end
+
+  test "a pending transaction is merged into its booked copy" do
+    pending, booked = create_pending_and_booked
+    api_patch pending, { notes: "Lunch" }
+    suggest_duplicate(pending, booked)
+
+    assert api_get("/transactions")["transactions"].find { |row| row["id"] == pending.id }["possible_duplicate"]
+    details = api_details(pending)["details"]
+    assert_equal [ true, booked.id ], [ details["can_merge"], details["possible_duplicate"]["id"] ]
+    assert_includes api_duplicate_candidates(pending).pluck("id"), booked.id
+
+    body = api_duplicate(:merge, pending, into_id: booked.id)
+    assert_equal [ booked.id, "Lunch", false ], [ body["transaction"]["id"], body["details"]["notes"], body["details"]["can_merge"] ]
+    assert_not Entry.exists?(pending.id)
+  end
+
+  test "a suggested duplicate is dismissed" do
+    pending, booked = create_pending_and_booked
+    suggest_duplicate(pending, booked)
+
+    assert_nil api_duplicate(:dismiss_duplicate, pending)["details"]["possible_duplicate"]
+    assert_equal booked, Entry.find(booked.id)
+    api_duplicate(:dismiss_duplicate, booked, expect: 422)
+  end
+
+  test "only a pending transaction is merged, and only into a booked one on its account" do
+    pending, booked = create_pending_and_booked
+    elsewhere = create_transaction(account: accounts(:savings), amount: 30)
+    another_pending, = create_pending_and_booked
+
+    assert_empty api_duplicate_candidates(booked)
+    [ [ booked, elsewhere ], [ pending, elsewhere ], [ pending, another_pending ], [ pending, pending ] ].each do |from, into|
+      assert_no_difference("Entry.count") { api_duplicate(:merge, from, into_id: into.id, expect: 422) }
+    end
+    assert_not pending.transaction.reload.has_potential_duplicate?
+
+    sign_in users(:family_member)
+    share(accounts(:depository), "read_only")
+    assert_empty api_duplicate_candidates(pending)
+    api_duplicate(:merge, pending, into_id: booked.id, expect: 403)
+    api_duplicate(:dismiss_duplicate, pending, expect: 403)
+  end
+
+  test "a refused merge leaves both transactions as they were" do
+    pending, booked = create_pending_and_booked
+    Transaction.any_instance.stubs(:merge_with_duplicate!).returns(false)
+
+    assert_no_difference("Entry.count") { api_duplicate(:merge, pending, into_id: booked.id, expect: 422) }
+    assert_not pending.transaction.reload.has_potential_duplicate?
+  end
+
   private
+    # Money moved from checking to savings.
+    def create_sides
+      [
+        create_transaction(account: accounts(:depository), name: "To savings", amount: 250),
+        create_transaction(account: accounts(:savings), name: "From checking", amount: -250)
+      ]
+    end
+
+    def create_pending_and_booked
+      pending = create_transaction(account: accounts(:depository), name: "PENDING CAFE", amount: 30)
+      pending.transaction.update!(extra: { "enable_banking" => { "pending" => true } })
+      [ pending, create_transaction(account: accounts(:depository), name: "Cafe", amount: 30) ]
+    end
+
+    def suggest_duplicate(pending, booked)
+      match = { "entry_id" => booked.id, "reason" => "fuzzy_amount_match", "posted_amount" => booked.amount.to_s }
+      pending.transaction.update!(extra: pending.transaction.reload.extra.merge("potential_posted_match" => match))
+    end
+
+    def share(account, permission)
+      AccountShare.find_or_initialize_by(account: account, user: users(:family_member)).update!(permission: permission)
+    end
+
+    def api_transfer(verb, entry, expect: 200, **body)
+      api_request(verb, "/transactions/{id}/transfer", entry.id, expect, body)
+    end
+
+    def api_transfer_candidates(entry)
+      api_request(:get, "/transactions/{id}/transfer_candidates", entry.id, 200, {})
+    end
+
+    def api_duplicate_candidates(entry)
+      api_request(:get, "/transactions/{id}/duplicate_candidates", entry.id, 200, {})["transactions"]
+    end
+
+    def api_duplicate(action, entry, expect: 200, **body)
+      api_request(:post, "/transactions/{id}/#{action}", entry.id, expect, body)
+    end
+
     def create_loan_payment
       outflow = create_transaction(account: accounts(:depository), amount: 500, kind: "loan_payment", category: categories(:income))
       inflow = create_transaction(account: accounts(:loan), amount: -500, kind: "funds_movement")

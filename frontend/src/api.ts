@@ -175,11 +175,52 @@ export function useSplit(id: string) {
         ? unwrap(client.PUT("/transactions/{id}/split", { params, body: { parts } }))
         : unwrap(client.DELETE("/transactions/{id}/split", { params }));
     },
-    onSuccess: (original) => {
-      queryClient.removeQueries({ queryKey: ["transaction"] });
-      queryClient.setQueryData(["transaction", original.transaction.id], original);
-      refreshLists();
+    onSuccess: showSaved,
+  });
+}
+
+export const useTransferCandidates = (id: string) =>
+  useQuery({
+    queryKey: ["transaction", id, "transfer candidates"],
+    queryFn: () => unwrap(client.GET("/transactions/{id}/transfer_candidates", { params: { path: { id } } })),
+  });
+
+// For what also changes another transaction: every opened one is read again.
+const showSaved = (saved: TransactionDetails) => {
+  queryClient.removeQueries({ queryKey: ["transaction"] });
+  queryClient.setQueryData(["transaction", saved.transaction.id], saved);
+  refreshLists();
+};
+
+// Links the other side, or unlinks it without one.
+export function useTransfer(id: string) {
+  return useMutation({
+    mutationFn: async (other: { transaction_id: string } | { account_id: string } | null) => {
+      const params = { path: { id }, header: await csrfHeader() };
+      return other
+        ? unwrap(client.PUT("/transactions/{id}/transfer", { params, body: other }))
+        : unwrap(client.DELETE("/transactions/{id}/transfer", { params }));
     },
+    onSuccess: showSaved,
+  });
+}
+
+export const useDuplicateCandidates = (id: string) =>
+  useQuery({
+    queryKey: ["transaction", id, "duplicate candidates"],
+    queryFn: async () => (await unwrap(client.GET("/transactions/{id}/duplicate_candidates", { params: { path: { id } } }))).transactions,
+  });
+
+// Merges into the booked transaction, or dismisses the suggestion without one.
+export function useDuplicate(id: string) {
+  return useMutation({
+    mutationFn: async (into_id: string | null) => {
+      const params = { path: { id }, header: await csrfHeader() };
+      return into_id
+        ? unwrap(client.POST("/transactions/{id}/merge", { params, body: { into_id } }))
+        : unwrap(client.POST("/transactions/{id}/dismiss_duplicate", { params }));
+    },
+    onSuccess: showSaved,
   });
 }
 

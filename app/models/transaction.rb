@@ -681,6 +681,26 @@ class Transaction < ApplicationRecord
     merge_succeeded
   end
 
+  # Booked entries a user may merge this pending transaction into, newest first.
+  # A part of a split is never what the bank reported.
+  def merge_candidates
+    pending_duplicate_candidates(limit: 50).where(parent_entry_id: nil)
+  end
+
+  # Merges into an entry the user picked, suggested or not. False when refused,
+  # which leaves both as they were.
+  def merge_into!(posted_entry)
+    merged = false
+    self.class.transaction(requires_new: true) do
+      match = { "entry_id" => posted_entry.id, "reason" => "manual_match", "posted_amount" => posted_entry.amount.to_s, "confidence" => "high", "detected_at" => Date.current.to_s }
+      update!(extra: (extra || {}).merge("potential_posted_match" => match))
+      merged = merge_with_duplicate!
+      raise ActiveRecord::Rollback unless merged
+    end
+    posted_entry.sync_account_later if merged
+    merged
+  end
+
   # Dismiss the duplicate suggestion - user says these are NOT the same transaction
   def dismiss_duplicate_suggestion!
     return false unless potential_posted_match_data.present?

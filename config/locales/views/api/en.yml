@@ -17,5 +17,12 @@ en:
         changed_meanwhile: The split was changed in the meantime. Reload and try again.
         not_split: This transaction isn't split.
         part_is_transfer: One of the parts is a transfer. Unlink the transfer first.
+      transfer:
+        not_possible: These can't be linked as a transfer. Reload and try again.
+        not_linked: This transaction isn't part of a transfer.
+      merge:
+        not_possible: These can't be merged. Only a pending transaction can be merged into a booked one on the same account.
+        failed: The two couldn't be merged. Together they may have too many attachments.
+        no_suggestion: There's no suggested duplicate to dismiss.
       invalid_param: "Invalid value for %{param}."
       not_editable: "These fields can't be changed on this transaction: %{fields}."

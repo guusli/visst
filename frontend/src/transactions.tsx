@@ -169,6 +169,7 @@ export function Transactions({ accountId }: { accountId?: string }) {
                     <TransactionRow
                       key={transaction.id}
                       transaction={transaction}
+                      hinted={data.transfer_hints.includes(transaction.id)}
                       categories={categories.data ?? []}
                       selected={checkedIds.includes(transaction.id)}
                       onSelect={(selected) => {
@@ -234,18 +235,20 @@ function SearchField({ value, onChange }: { value: string; onChange: (value: str
 
 function TransactionRow({
   transaction,
+  hinted,
   categories,
   selected,
   onSelect,
   onOpen,
 }: {
   transaction: Transaction;
+  hinted: boolean;
   categories: Category[];
   selected: boolean;
   onSelect: (selected: boolean) => void;
   onOpen: () => void;
 }) {
-  const { name, account, merchant, pending, excluded, split_part, currency } = transaction;
+  const { name, account, merchant, pending, excluded, split_part, transfer_suggested, possible_duplicate, currency } = transaction;
   const amount = -Number(transaction.amount);
 
   return (
@@ -278,9 +281,11 @@ function TransactionRow({
             >
               {name}
             </button>
-            <p className="truncate text-secondary text-xs">
+            <p className="break-words text-secondary text-xs">
               {account.name}
               {pending && " · Pending"}
+              {possible_duplicate && " · Duplicate?"}
+              {(transfer_suggested || hinted) && " · Transfer?"}
               {split_part && " · Split"}
               {excluded && " · Excluded"}
             </p>

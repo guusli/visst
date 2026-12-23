@@ -1,12 +1,5 @@
 class Api::V1::TransactionsController < Api::V1::BaseController
-  # What transaction_json reads, including both legs of a transfer.
-  INCLUDES = [
-    { entry: :account },
-    :category,
-    { merchant: { logo_attachment: :blob } },
-    { transfer_as_outflow: { inflow_transaction: { entry: :account } } },
-    { transfer_as_inflow: { inflow_transaction: { entry: :account }, outflow_transaction: [ :category, :entry ] } }
-  ].freeze
+  include Api::V1::TransactionJson
 
   def index
     search = Transaction::Search.new(Current.family, filters: filters, accessible_account_ids: accessible_account_ids)
@@ -16,8 +9,11 @@ class Api::V1::TransactionsController < Api::V1::BaseController
       limit: per_page
     )
 
+    hinted_ids = Current.family.transaction_ids_with_transfer_candidates(transactions, user: Current.user)
+
     render json: {
       transactions: transactions.map { |transaction| transaction_json(transaction) },
+      transfer_hints: transactions.select { |transaction| hinted_ids.include?(transaction.id) }.map { |transaction| transaction.entry.id },
       pagination: pagination_json(pagy)
     }
   end
@@ -39,9 +35,7 @@ class Api::V1::TransactionsController < Api::V1::BaseController
     return render_error(:unprocessable_entity, t("api.errors.not_editable", fields: locked.to_sentence)) if locked.any?
 
     user_edit.save!(changes, **tag_changes)
-    @entry = nil
-    @user_edit = nil
-    render json: details_json
+    render_details
   end
 
   def destroy
@@ -106,21 +100,12 @@ class Api::V1::TransactionsController < Api::V1::BaseController
       names
     end
 
-    def entry
-      @entry ||= Current.accessible_entries.transactions.find(params[:id])
-    end
-
-    def user_edit
-      @user_edit ||= Transaction::UserEdit.new(entry, Current.user)
-    end
-
     def change_split
       split = Transaction::Split.new(entry)
       return render_error(:forbidden, t("accounts.not_authorized")) unless AccountPolicy.new(Current.user, entry.account).update?
 
       yield split
-      @entry = Current.accessible_entries.transactions.find(split.entry.id)
-      render json: details_json
+      render_details(split.entry.id)
     rescue Transaction::Split::Refused => e
       render_error :unprocessable_entity, t("api.errors.split.#{e.message}")
     end
@@ -180,68 +165,5 @@ class Api::V1::TransactionsController < Api::V1::BaseController
       ids = list_param(name)
       raise InvalidParam, name unless Current.family.tags.where(id: ids).count == ids.size
       ids
-    end
-
-    def details_json
-      transaction = entry.transaction
-      split = Transaction::Split.new(entry)
-
-      {
-        transaction: transaction_json(transaction),
-        details: {
-          notes: entry.notes.to_s,
-          one_time: transaction.one_time?,
-          tags: transaction.tags.sort_by(&:name).map { |tag| tag_json(tag) },
-          editable_fields: user_edit.editable_fields,
-          can_delete: user_edit.deletable?,
-          can_split: AccountPolicy.new(Current.user, entry.account).update? && split.possible?,
-          split: split.exists? ? split_json(split) : nil
-        }
-      }
-    end
-
-    def split_json(split)
-      {
-        original: { id: split.entry.id, name: split.entry.name, amount: money(split.entry.amount) },
-        parts: split.parts.includes(entryable: :category).map do |part|
-          category = part.transaction.category
-          { id: part.id, name: part.name, amount: money(part.amount), category: category && category_json(category) }
-        end
-      }
-    end
-
-    def transaction_json(transaction)
-      entry = transaction.entry
-      category = shown_category(transaction)
-
-      {
-        id: entry.id,
-        date: entry.date,
-        name: entry.name,
-        amount: money(entry.amount),
-        currency: entry.currency,
-        pending: transaction.pending?,
-        excluded: entry.excluded,
-        transfer: transaction.transfer?,
-        split_part: entry.split_child?,
-        account: entry.account.slice(:id, :name),
-        category: category && category_json(category),
-        merchant: merchant_json(transaction.merchant),
-        can_categorize: transaction.category_editable? && annotatable_account_ids.include?(entry.account_id)
-      }
-    end
-
-    def shown_category(transaction)
-      outflow_category = helpers.transfer_outflow_category(transaction, accessible_account_ids: accessible_account_ids)
-      category = outflow_category || transaction.category
-      category if category&.persisted?
-    end
-
-    def accessible_account_ids
-      @accessible_account_ids ||= Current.user.accessible_accounts.pluck(:id)
-    end
-
-    def annotatable_account_ids
-      @annotatable_account_ids ||= Current.family.accounts.annotatable_by(Current.user).pluck(:id).to_set
     end
 end

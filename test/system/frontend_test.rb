@@ -90,6 +90,62 @@ class FrontendTest < ApplicationSystemTestCase
     assert_no_text "Parking"
   end
 
+  test "a likely transfer is linked and unlinked" do
+    received = create_transaction(account: accounts(:depository), name: "Rent received", amount: -300)
+    sign_in @user
+    visit "/next/transactions"
+    # Two are the fixtures' own suggested match.
+    assert_text "Transfer?", count: 4
+    click_button "Rent", exact: true
+
+    within("dialog") do
+      click_button "Show matches"
+      click_button "Rent received"
+      assert_button "Unlink"
+      assert_text accounts(:depository).name
+    end
+    assert_equal received.transaction, @rent.transaction.reload.transfer.inflow_transaction
+
+    accept_confirm { within("dialog") { click_button "Unlink" } }
+    within("dialog") { assert_button "Link as a transfer" }
+    find("dialog").send_keys(:escape)
+    assert_text "Transfer?", count: 2
+  end
+
+  test "the missing side of a transfer is added" do
+    sign_in @user
+    visit "/next/transactions"
+    click_button "Rent", exact: true
+
+    within("dialog") do
+      click_button "Link as a transfer"
+      assert_text "No transaction of the opposite amount"
+      select accounts(:depository).name, from: "To account"
+      click_button "Add the other side"
+      assert_button "Unlink"
+      assert_text "Transfer to #{accounts(:depository).name}"
+    end
+    assert @rent.transaction.reload.transfer.confirmed?
+  end
+
+  test "a pending transaction is merged into the booked one" do
+    pending = create_transaction(account: accounts(:depository), name: "PENDING SHOP", amount: 100)
+    pending.transaction.update!(extra: { "enable_banking" => { "pending" => true } })
+    sign_in @user
+    visit "/next/transactions"
+    click_button "PENDING SHOP"
+
+    within("dialog") { click_button "Merge with the booked copy" }
+    accept_confirm { within("dialog") { click_button "Groceries" } }
+    within("dialog") do
+      assert_no_button "Merge with the booked copy"
+      assert_field "Name", with: "Groceries"
+    end
+    find("dialog").send_keys(:escape)
+    assert_no_text "PENDING SHOP"
+    assert_not Entry.exists?(pending.id)
+  end
+
   test "an account's page shows its own transactions, and edits are saved" do
     account = accounts(:savings)
     sign_in @user

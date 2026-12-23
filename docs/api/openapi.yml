@@ -447,8 +447,14 @@ paths:
               schema:
                 type: object
                 additionalProperties: false
-                required: [transactions, pagination]
+                required: [transactions, transfer_hints, pagination]
                 properties:
+                  transfer_hints:
+                    type: array
+                    description: >-
+                      Ids of the listed transactions that aren't matched but have a
+                      likely other side, for this user to look at
+                    items: { type: string, format: uuid }
                   transactions:
                     type: array
                     items: { $ref: "#/components/schemas/Transaction" }
@@ -586,6 +592,178 @@ paths:
       responses:
         "200":
           description: The original transaction with its details
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TransactionDetails" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /transactions/{id}/transfer_candidates:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      operationId: listTransferCandidates
+      summary: Transactions that could be the other side of a transfer, likeliest first
+      description: >-
+        Opposite amounts within 30 days, on accounts this user may change.
+        Both lists are empty when can_link_transfer is false.
+      responses:
+        "200":
+          description: Possible other sides
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [transactions, accounts]
+                properties:
+                  transactions:
+                    type: array
+                    items: { $ref: "#/components/schemas/Transaction" }
+                  accounts:
+                    type: array
+                    description: Accounts the missing side can be added to
+                    items:
+                      type: object
+                      additionalProperties: false
+                      required: [id, name]
+                      properties:
+                        id: { type: string, format: uuid }
+                        name: { type: string }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /transactions/{id}/transfer:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    put:
+      operationId: linkTransfer
+      summary: Link two transactions as a transfer, or confirm a suggested one
+      description: >-
+        Give transaction_id, a candidate or the other side of the suggestion. Or
+        give account_id to add the missing side to that account.
+      parameters:
+        - { $ref: "#/components/parameters/CsrfToken" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              minProperties: 1
+              maxProperties: 1
+              properties:
+                transaction_id: { type: string, format: uuid }
+                account_id: { type: string, format: uuid }
+      responses:
+        "200":
+          description: The transaction with its details
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TransactionDetails" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+    delete:
+      operationId: unlinkTransfer
+      summary: Undo a transfer, or turn down a suggestion or hint
+      description: >-
+        Both transactions stay and aren't matched again automatically. Transfer
+        fees are deleted.
+      parameters:
+        - { $ref: "#/components/parameters/CsrfToken" }
+      responses:
+        "200":
+          description: The transaction with its details
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TransactionDetails" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /transactions/{id}/duplicate_candidates:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      operationId: listDuplicateCandidates
+      summary: The latest booked transactions a pending one can be merged into
+      description: On the same account. Empty when can_merge is false.
+      responses:
+        "200":
+          description: Booked transactions, newest first
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [transactions]
+                properties:
+                  transactions:
+                    type: array
+                    items: { $ref: "#/components/schemas/Transaction" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /transactions/{id}/merge:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      operationId: mergeTransaction
+      summary: Merge a pending transaction into its booked copy
+      description: >-
+        The pending one is deleted. The booked one keeps its name and merchant
+        and gets the pending one's date, category, notes, tags and attachments,
+        except where the user already changed it.
+      parameters:
+        - { $ref: "#/components/parameters/CsrfToken" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [into_id]
+              properties:
+                into_id: { type: string, format: uuid }
+      responses:
+        "200":
+          description: The booked transaction with its details
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TransactionDetails" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /transactions/{id}/dismiss_duplicate:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      operationId: dismissDuplicate
+      summary: Say that the suggested duplicate is another transaction
+      parameters:
+        - { $ref: "#/components/parameters/CsrfToken" }
+      responses:
+        "200":
+          description: The transaction with its details
           content:
             application/json:
               schema: { $ref: "#/components/schemas/TransactionDetails" }
@@ -809,7 +987,7 @@ components:
         details:
           type: object
           additionalProperties: false
-          required: [notes, one_time, tags, editable_fields, can_delete, can_split, split]
+          required: [notes, one_time, tags, editable_fields, can_delete, can_split, split, can_link_transfer, transfer_hint, transfer, can_merge, possible_duplicate]
           properties:
             notes: { type: string }
             one_time: { type: boolean, description: Left out of income and spending }
@@ -831,6 +1009,32 @@ components:
               oneOf:
                 - $ref: "#/components/schemas/Split"
                 - type: "null"
+            can_link_transfer: { type: boolean, description: Whether this user may pick the other side of a transfer }
+            transfer_hint: { type: boolean, description: "Not matched, but there's a likely other side" }
+            transfer:
+              oneOf:
+                - $ref: "#/components/schemas/Transfer"
+                - type: "null"
+            can_merge: { type: boolean, description: Pending and may be merged into its booked copy }
+            possible_duplicate:
+              description: The booked transaction this pending one may be a copy of
+              oneOf:
+                - $ref: "#/components/schemas/Transaction"
+                - type: "null"
+    Transfer:
+      type: object
+      additionalProperties: false
+      required: [suggested, other, has_fees, can_confirm, can_unlink]
+      properties:
+        suggested: { type: boolean, description: Matched automatically and not confirmed. Still counts as income and spending. }
+        other:
+          description: The other side. Null when it's on an account this user can't see.
+          oneOf:
+            - $ref: "#/components/schemas/Transaction"
+            - type: "null"
+        has_fees: { type: boolean, description: Undoing it deletes the fees }
+        can_confirm: { type: boolean }
+        can_unlink: { type: boolean }
     Split:
       type: object
       additionalProperties: false
@@ -870,6 +1074,8 @@ components:
         - pending
         - excluded
         - transfer
+        - transfer_suggested
+        - possible_duplicate
         - split_part
         - account
         - category
@@ -884,6 +1090,8 @@ components:
         pending: { type: boolean, description: Not yet settled at the bank }
         excluded: { type: boolean, description: Left out of all totals }
         transfer: { type: boolean, description: Moves money between accounts }
+        transfer_suggested: { type: boolean, description: May be one side of a transfer. Nobody confirmed it yet. }
+        possible_duplicate: { type: boolean, description: Pending and may be a copy of a booked one }
         split_part: { type: boolean, description: One part of a split transaction }
         account:
           type: object
