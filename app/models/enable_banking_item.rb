@@ -399,11 +399,9 @@ class EnableBankingItem < ApplicationRecord
   def revoke_session
     return unless session_id.present?
 
-    provider = enable_banking_provider
-    return unless provider
-
     begin
-      provider.delete_session(session_id: session_id)
+      # Building the provider fails too when the stored key can't be read.
+      enable_banking_provider&.delete_session(session_id: session_id)
     rescue Provider::EnableBanking::EnableBankingError => e
       Rails.logger.warn "EnableBankingItem #{id} - Failed to revoke session: #{e.message}"
     ensure

@@ -1138,7 +1138,217 @@ class Api::V1Test < ActionDispatch::IntegrationTest
     end
   end
 
+  test "a bank is connected, first with the application and later with a copy of it" do
+    @admin.family.enable_banking_items.destroy_all
+    key = OpenSSL::PKey::RSA.new(2048).to_pem
+    api_json(:post, "/bank_connections", country: "SE", application_id: "app", private_key: "nonsense", expect: 422)
+    api_json(:post, "/bank_connections", country: "XX", application_id: "app", private_key: key, expect: 422)
+    first = api_json(:post, "/bank_connections", country: "SE", application_id: "app", private_key: key, expect: 201)
+    assert_equal "not_connected", first["status"]
+    api_request(:patch, "/bank_connections/{id}", first["id"], 200, { application_id: "second-app" })
+    api_request(:post, "/bank_connections/{id}/authorize", first["id"], 422, {})
+
+    stub_bank_sign_in
+    connect_bank(first["id"], "Test Bank", "FI")
+    assert_match(/\Anext-/, @sent_state)
+    get callback_enable_banking_items_url, params: { code: "code", state: @sent_state }
+    assert_redirected_to "/next/settings/banks?result=connected"
+
+    body = api_get("/bank_connections")
+    connection = body["connections"].sole
+    assert_equal [ "Test Bank", "FI", "connected", true ], connection.values_at("bank", "country", "status", "syncing")
+    assert_equal [ "Salary", "3000", nil, "depository", "checking" ], connection["accounts"].sole.values_at("name", "iban_end", "account", "suggested_type", "suggested_subtype")
+    assert_not_includes response.body, "PRIVATE KEY"
+    assert_not_includes response.body, "second-app"
+
+    api_request(:patch, "/bank_connections/{id}", first["id"], 422, { application_id: "third" })
+    assert_difference -> { @admin.family.enable_banking_items.count }, 1 do
+      2.times { connect_bank(first["id"], "Other Bank", "SE") }
+    end
+    assert_equal [ "Other Bank", "second-app" ], @admin.family.enable_banking_items.ordered.first.values_at(:aspsp_name, :application_id)
+  end
+
+  test "a refused or made-up bank sign-in changes nothing" do
+    { { error: "access_denied", state: "next-x" } => "denied", { code: "code", state: "next-made-up" } => "failed" }.each do |params, result|
+      get callback_enable_banking_items_url, params: params
+      assert_redirected_to "/next/settings/banks?result=#{result}"
+    end
+  end
+
+  test "access to a bank is renewed on the same connection" do
+    stub_bank_sign_in
+    item = enable_banking_items(:one)
+    item.update!(session_expires_at: 1.day.ago)
+    assert_equal "expired", api_get("/bank_connections")["connections"].sole["status"]
+
+    assert_no_difference -> { EnableBankingItem.count } do
+      api_request(:post, "/bank_connections/{id}/authorize", item.id, 200, {})
+    end
+    get callback_enable_banking_items_url, params: { code: "code", state: @sent_state }
+    assert item.reload.session_valid?
+  end
+
+  test "only Enable Banking's own pages are passed on, and its errors are explained" do
+    item = enable_banking_items(:one)
+    stub_bank_sign_in(url: "https://enablebanking.com.evil.test/")
+    api_request(:post, "/bank_connections/{id}/authorize", item.id, 422, {})
+
+    Provider::EnableBanking.new.stubs(:start_authorization).raises(Provider::EnableBanking::EnableBankingError.new("REDIRECT_URI_NOT_ALLOWED"))
+    assert_match "/enable_banking_items/callback", api_request(:post, "/bank_connections/{id}/authorize", item.id, 422, {})["error"]
+  end
+
+  test "banks are listed by name with those in beta last" do
+    Provider::EnableBanking.any_instance.stubs(:get_aspsps).with(country: "SE")
+      .returns(aspsps: [ { name: "Alfa", beta: true }, { name: "swedbank", bic: "SWED" }, { name: "Nordea" } ])
+    item = enable_banking_items(:one)
+    item.update!(client_certificate: OpenSSL::PKey::RSA.new(2048).to_pem)
+
+    get "/api/v1/bank_connections/#{item.id}/banks", params: { country: "SE" }
+    assert_equal %w[Nordea swedbank Alfa], assert_contract("get", "/bank_connections/{id}/banks", 200)["banks"].pluck("name")
+    get "/api/v1/bank_connections/#{item.id}/banks", params: { country: "XX" }
+    assert_contract("get", "/bank_connections/{id}/banks", 422)
+  end
+
+  test "accounts at the bank are added, linked or left out" do
+    AccountProvider.delete_all
+    item = enable_banking_items(:one)
+    added = enable_banking_accounts(:one)
+    linked, ignored = %w[b c].map { |uid| item.enable_banking_accounts.create!(name: uid, uid: uid, currency: "USD") }
+    manual = accounts(:depository)
+
+    assert_enqueued_with(job: SyncJob) do
+      set_up_accounts(item, [
+        { id: added.id, action: "create", type: "credit_card" },
+        { id: linked.id, action: "link", account_id: manual.id },
+        { id: ignored.id, action: "ignore" }
+      ], sync_start_date: "2026-01-01")
+    end
+    body = api_get("/bank_connections")["connections"].sole
+
+    assert_equal "2026-01-01", body["sync_start_date"]
+    assert_equal [ "CreditCard", 5000 ], [ added.reload.account.accountable_type, added.account.balance ]
+    assert_equal manual, linked.reload.account
+    assert ignored.reload.ignored?
+
+    # Someone who left one out can still take it back.
+    set_up_accounts(item, [ { id: ignored.id, action: "create", type: "depository", subtype: "savings" } ])
+    assert_not ignored.reload.ignored?
+  end
+
+  test "setting up accounts is all or nothing" do
+    AccountProvider.delete_all
+    item = enable_banking_items(:one)
+    first = enable_banking_accounts(:one)
+    second = item.enable_banking_accounts.create!(name: "b", uid: "b", currency: "USD")
+    add = { id: first.id, action: "create", type: "depository" }
+
+    assert_no_difference [ "Account.count", "AccountProvider.count" ] do
+      set_up_accounts(item, [ add, { id: second.id, action: "link", account_id: accounts(:loan).id } ], expect: 422)
+      set_up_accounts(item, [ add, { id: second.id, action: "create", type: "depository", subtype: "mortgage" } ], expect: 422)
+      set_up_accounts(item, [ add, add ], expect: 422)
+      set_up_accounts(item, [ add, { id: SecureRandom.uuid, action: "ignore" } ], expect: 404)
+      set_up_accounts(item, [], expect: 422)
+    end
+
+    set_up_accounts(item, [ add ])
+    set_up_accounts(item, [ add ], expect: 422)
+  end
+
+  test "how often a bank syncs can be changed" do
+    item = enable_banking_items(:one)
+    assert_equal 60, api_request(:patch, "/bank_connections/{id}", item.id, 200, { sync_interval_minutes: 60 })["sync_interval_minutes"]
+    api_request(:patch, "/bank_connections/{id}", item.id, 422, { sync_interval_minutes: 7 })
+    assert_nil api_request(:patch, "/bank_connections/{id}", item.id, 200, { sync_interval_minutes: nil })["sync_interval_minutes"]
+  end
+
+  test "a disconnected bank leaves its accounts" do
+    item = enable_banking_items(:one)
+    account = accounts(:depository)
+    AccountProvider.delete_all
+    AccountProvider.create!(account:, provider: enable_banking_accounts(:one))
+    EnableBankingItem.any_instance.expects(:revoke_session)
+
+    api_request(:delete, "/bank_connections/{id}", item.id, 204, nil)
+    assert_not account.reload.linked?
+    assert_empty api_get("/bank_connections")["connections"]
+  end
+
+  test "a bank whose private key can't be read can still be removed" do
+    api_request(:delete, "/bank_connections/{id}", enable_banking_items(:one).id, 204, nil)
+    assert_nil enable_banking_items(:one).reload.session_id
+  end
+
+  test "problems in the latest sync are listed" do
+    enable_banking_items(:one).syncs.create!(status: :failed, error: "Bank is down",
+      sync_stats: { "tx_imported" => 3, "rate_limited" => true, "errors" => [ { "message" => "Bank is down" }, { "message" => "No access" } ] })
+
+    connection = api_get("/bank_connections")["connections"].sole
+    assert_equal [ 3, true, [ "Bank is down", "No access" ] ], connection.values_at("imported", "rate_limited", "problems")
+  end
+
+  test "syncs are started and stopped" do
+    assert_not api_get("/sync")["syncing"]
+    assert api_json(:post, "/sync")["syncing"]
+    assert_no_difference(-> { Sync.count }) { api_json(:post, "/sync") }
+    assert_not api_json(:delete, "/sync")["syncing"]
+
+    item = enable_banking_items(:one)
+    assert api_request(:post, "/bank_connections/{bank_connection_id}/sync", item.id, 200, nil)["syncing"]
+    assert_not api_request(:delete, "/bank_connections/{bank_connection_id}/sync", item.id, 200, nil)["syncing"]
+  end
+
+  test "an account syncs with its bank until it's unlinked" do
+    account = accounts(:depository)
+    AccountProvider.delete_all
+    api_request(:delete, "/accounts/{id}/bank_link", account.id, 422, nil)
+    AccountProvider.create!(account:, provider: enable_banking_accounts(:one))
+
+    assert_difference(-> { enable_banking_items(:one).syncs.count }) { api_request(:post, "/accounts/{account_id}/sync", account.id, 200, nil) }
+    details = api_request(:get, "/accounts/{id}", account.id, 200, nil)["details"]
+    assert_equal [ true, false ], [ details["syncing"], details["bank"]["needs_authorization"] ]
+
+    assert_nil api_request(:delete, "/accounts/{id}/bank_link", account.id, 200, nil)["details"]["bank"]
+    assert EnableBankingAccount.exists?(enable_banking_accounts(:one).id)
+  end
+
+  test "only an admin manages banks, and only the family's own" do
+    foreign = families(:empty).enable_banking_items.create!(name: "x", country_code: "SE", application_id: "x", client_certificate: "x")
+    api_request(:post, "/bank_connections/{id}/authorize", foreign.id, 404, {})
+    api_request(:delete, "/bank_connections/{id}", foreign.id, 404, nil)
+    api_request(:post, "/bank_connections/{bank_connection_id}/sync", foreign.id, 404, nil)
+
+    item = enable_banking_items(:one)
+    sign_in users(:family_member)
+    api_get "/bank_connections", expect: 403
+    api_request(:delete, "/bank_connections/{id}", item.id, 403, nil)
+    api_request(:post, "/bank_connections/{id}/authorize", item.id, 403, {})
+    api_request(:post, "/bank_connections/{bank_connection_id}/sync", item.id, 403, nil)
+    set_up_accounts(item, [ { id: enable_banking_accounts(:one).id, action: "ignore" } ], expect: 403)
+
+    account = accounts(:depository)
+    share(account, "read_only")
+    api_request(:delete, "/accounts/{id}/bank_link", account.id, 403, nil)
+  end
+
   private
+    def set_up_accounts(item, accounts, expect: 200, **settings)
+      api_request(:post, "/bank_connections/{id}/accounts", item.id, expect, { accounts:, **settings })
+    end
+
+    def connect_bank(id, bank, country)
+      api_request(:post, "/bank_connections/{id}/authorize", id, 200, { bank:, country: })
+    end
+
+    # Keeps the state sent to the bank in @sent_state.
+    def stub_bank_sign_in(url: "https://api.enablebanking.com/auth/redirect/abc")
+      provider = mock
+      provider.stubs(:get_aspsps).returns(aspsps: [])
+      provider.stubs(:start_authorization).with { |**options| @sent_state = options[:state] }.returns(url: url, authorization_id: "auth")
+      provider.stubs(:create_session).returns(session_id: "session", access: { valid_until: 90.days.from_now.iso8601 },
+        accounts: [ { uid: SecureRandom.uuid, identification_hash: "hash", name: "Salary", currency: "SEK", cash_account_type: "CACC", account_id: { iban: "SE4550000000058398253000" } } ]) # pipelock:ignore IBAN
+      Provider::EnableBanking.stubs(:new).returns(provider)
+    end
+
     # Any request with a body but no id.
     def api_json(verb, path, expect: 200, **body)
       api_request(verb, path, nil, expect, body)

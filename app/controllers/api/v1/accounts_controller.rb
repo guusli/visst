@@ -42,6 +42,16 @@ class Api::V1::AccountsController < Api::V1::BaseController
     head :no_content
   end
 
+  # The bank account stays on its connection, where it can be linked again.
+  def unlink
+    return render_error(:forbidden, t("accounts.not_authorized")) unless policy.update?
+    return render_error(:unprocessable_entity, t("api.errors.not_linked")) unless account.linked?
+
+    Account.transaction { account.account_providers.each(&:destroy!) }
+    account.reload
+    render json: details_json
+  end
+
   def balances
     period = requested_period
     series = account.balance_series(period: period)
@@ -111,6 +121,7 @@ class Api::V1::AccountsController < Api::V1::BaseController
 
     def details_json
       share = account.account_shares.find_by(user: Current.user)
+      connection = account.account_providers.first&.provider&.enable_banking_item
 
       {
         account: account_json(account),
@@ -120,7 +131,8 @@ class Api::V1::AccountsController < Api::V1::BaseController
           exclude_from_reports: account.exclude_from_reports,
           subtypes: account.accountable_class::SUBTYPES.keys.map { |key| { id: key, name: account.accountable_class.long_subtype_label_for(key) } },
           available_credit: account.credit_card? && account.accountable.available_credit ? money(account.accountable.available_credit) : nil,
-          syncing: account.syncing?,
+          syncing: account.syncing? || !!connection&.syncing?,
+          bank: connection && { last_synced_at: connection.last_synced_at, needs_authorization: connection.needs_authorization? },
           can_edit: policy.update?,
           owned: policy.manage_sharing?,
           include_in_finances: share&.include_in_finances

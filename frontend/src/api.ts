@@ -522,3 +522,111 @@ export const useSaveServerSettings = () =>
       unwrap(client.PATCH("/server_settings", { params: { header: await csrfHeader() }, body })),
     onSettled: () => queryClient.invalidateQueries({ queryKey: ["server-settings"] }),
   });
+
+export type BankConnection = components["schemas"]["BankConnection"];
+export type BankConnections = components["schemas"]["BankConnections"];
+export type BankChoice = operations["setUpBankAccounts"]["requestBody"]["content"]["application/json"]["accounts"][number];
+type BankSettings = operations["updateBankConnection"]["requestBody"]["content"]["application/json"];
+type NewBankConnection = operations["addBankConnection"]["requestBody"]["content"]["application/json"];
+
+const isSyncing = (data?: BankConnections) => data?.connections.some(({ syncing }) => syncing) ?? false;
+
+export const useBankConnections = () =>
+  useQuery({
+    queryKey: ["bank-connections"],
+    queryFn: async () => {
+      const wasSyncing = isSyncing(queryClient.getQueryData(["bank-connections"]));
+      const data = await unwrap(client.GET("/bank_connections"));
+      // Everything else shows old numbers until the sync is done.
+      if (wasSyncing && !isSyncing(data)) refreshOthers("bank-connections");
+      return data;
+    },
+    refetchInterval: ({ state }) => (isSyncing(state.data) ? 2_000 : false),
+  });
+
+export const useSync = () =>
+  useQuery({
+    queryKey: ["sync"],
+    queryFn: async () => {
+      const wasSyncing = queryClient.getQueryData<{ syncing: boolean }>(["sync"])?.syncing;
+      const sync = await unwrap(client.GET("/sync"));
+      if (wasSyncing && !sync.syncing) refreshOthers("sync");
+      return sync;
+    },
+    refetchInterval: ({ state }) => (state.data?.syncing ? 2_000 : false),
+  });
+
+const refreshOthers = (own: string) =>
+  queryClient.invalidateQueries({ predicate: ({ queryKey }) => queryKey[0] !== "me" && queryKey[0] !== own });
+
+export const useToggleSync = () =>
+  useMutation({
+    mutationFn: async (start: boolean) => {
+      const params = { header: await csrfHeader() };
+      return unwrap(start ? client.POST("/sync", { params }) : client.DELETE("/sync", { params }));
+    },
+    onSuccess: (sync) => queryClient.setQueryData(["sync"], sync),
+  });
+
+export const useToggleBankSync = (bank_connection_id: string) =>
+  useMutation({
+    mutationFn: async (start: boolean) => {
+      const params = { path: { bank_connection_id }, header: await csrfHeader() };
+      const path = "/bank_connections/{bank_connection_id}/sync";
+      return unwrap(start ? client.POST(path, { params }) : client.DELETE(path, { params }));
+    },
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["bank-connections"] }),
+  });
+
+export const useSyncAccount = (account_id: string) =>
+  useMutation({
+    mutationFn: async () => unwrap(client.POST("/accounts/{account_id}/sync", { params: { path: { account_id }, header: await csrfHeader() } })),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["account", account_id, "details"] }),
+  });
+
+export const useUnlinkAccount = (id: string) =>
+  useMutation({
+    mutationFn: async () => unwrap(client.DELETE("/accounts/{id}/bank_link", { params: { path: { id }, header: await csrfHeader() } })),
+    onSuccess: refreshAll,
+  });
+
+export const useAddBankConnection = () =>
+  useMutation({
+    mutationFn: async (body: NewBankConnection) => unwrap(client.POST("/bank_connections", { params: { header: await csrfHeader() }, body })),
+    onSuccess: refreshAll,
+  });
+
+export const useSaveBankConnection = (id: string) =>
+  useMutation({
+    mutationFn: async (body: BankSettings) =>
+      unwrap(client.PATCH("/bank_connections/{id}", { params: { path: { id }, header: await csrfHeader() }, body })),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ["bank-connections"] }),
+  });
+
+export const useDeleteBankConnection = (id: string) =>
+  useMutation({
+    mutationFn: async () => unwrapEmpty(client.DELETE("/bank_connections/{id}", { params: { path: { id }, header: await csrfHeader() } })),
+    onSuccess: refreshAll,
+  });
+
+export const useBanks = (id: string, country: string) =>
+  useQuery({
+    queryKey: ["banks", id, country],
+    queryFn: async () => (await unwrap(client.GET("/bank_connections/{id}/banks", { params: { path: { id }, query: { country } } }))).banks,
+    enabled: country !== "",
+  });
+
+// Leaves for the bank's page. Without a bank it renews access to the connected one.
+export const useSignInToBank = (id: string) =>
+  useMutation({
+    mutationFn: async (body: { bank: string; country: string } | Record<string, never>) =>
+      unwrap(client.POST("/bank_connections/{id}/authorize", { params: { path: { id }, header: await csrfHeader() }, body })),
+    onSuccess: ({ url }) => window.location.assign(url),
+  });
+
+export const useSetUpBankAccounts = (id: string) =>
+  useMutation({
+    mutationFn: async (body: { sync_start_date?: string | null; accounts: BankChoice[] }) =>
+      unwrap(client.POST("/bank_connections/{id}/accounts", { params: { path: { id }, header: await csrfHeader() }, body })),
+    onSuccess: refreshAll,
+  });

@@ -10,3 +10,5 @@ export const amountInput = (amount: string) => amount.replace(/0{1,2}$/, "");
 
 // Today where the user is, as a date field wants it.
 export const today = () => new Date().toLocaleDateString("sv-SE");
+
+export const formatTime = (time: string) => new Date(time).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });

@@ -12,6 +12,7 @@ import {
   useSavePicture,
   useSignOut,
 } from "./api";
+import { BankSettings } from "./settings-banks";
 import { HouseholdSettings } from "./settings-household";
 import { ServerSettingsPage } from "./settings-server";
 import { formatDate } from "./format";
@@ -25,9 +26,11 @@ export function SettingsPage({ section }: { section?: string }) {
   if (me.error) return <ErrorMessage error={me.error} onRetry={me.refetch} />;
   if (!me.data) return <Message>Loading…</Message>;
 
+  const isAdmin = me.data.role === "admin" || me.data.role === "super_admin";
   const pages: Record<string, () => ReactNode> = {
     profile: ProfileSettings,
     household: HouseholdSettings,
+    ...(isAdmin && { banks: BankSettings }),
     ...(me.data.manages_server && { server: ServerSettingsPage }),
   };
   const Page = pages[section ?? "profile"];
@@ -44,6 +47,11 @@ export function SettingsPage({ section }: { section?: string }) {
         <Link href="/settings/household" className={navLink}>
           Household
         </Link>
+        {isAdmin && (
+          <Link href="/settings/banks" className={navLink}>
+            Banks
+          </Link>
+        )}
         {me.data.manages_server && (
           <Link href="/settings/server" className={navLink}>
             Server

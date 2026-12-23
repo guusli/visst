@@ -24,6 +24,15 @@ en:
         not_possible: These can't be merged. Only a pending transaction can be merged into a booked one on the same account.
         failed: The two couldn't be merged. Together they may have too many attachments.
         no_suggestion: There's no suggested duplicate to dismiss.
+      bank:
+        not_connected: The bank couldn't be reached. %{message}
+        callback_not_allowed: Enable Banking doesn't know this server. Add %{url} as a redirect URL for your application there.
+        invalid_key: That isn't a valid private key. Paste the whole file, including the BEGIN and END lines.
+        credentials_in_use: Remove this connection before changing its application or country.
+        already_set_up: One of these accounts is already linked. Reload and try again.
+        no_bank: Choose a bank first.
+        not_linkable: "%{name} can't be linked. It must be an account of yours without a bank link, for money or a credit card."
+      not_linked: This account isn't linked to a bank.
       not_own_merchant: Only your own merchants can have an uploaded logo. Rename this one first to make it your own.
       invalid_param: "Invalid value for %{param}."
       not_editable: "These fields can't be changed on this transaction: %{fields}."

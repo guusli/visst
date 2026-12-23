@@ -150,6 +150,13 @@ Rails.application.routes.draw do
         post :clear_cache
       end
       resource :server_settings, only: %i[show update]
+      resource :sync, only: %i[show create destroy]
+      resources :bank_connections, only: %i[index create update destroy] do
+        get :banks, on: :member
+        post :authorize, on: :member
+        post :accounts, on: :member, action: :set_up_accounts
+        resource :sync, only: %i[create destroy]
+      end
       resources :categories, only: %i[index create update destroy] do
         post :merge, on: :collection
         post :defaults, on: :collection
@@ -162,6 +169,8 @@ Rails.application.routes.draw do
       end
       resources :accounts, only: %i[index show update destroy] do
         get :balances, on: :member
+        delete :bank_link, on: :member, action: :unlink
+        resource :sync, only: :create
         resource :sharing, only: %i[show update], controller: :account_sharings
         resources :balance_updates, only: %i[index create]
       end

@@ -49,10 +49,6 @@ class Api::V1::FamilyController < Api::V1::BaseController
   end
 
   private
-    def require_admin
-      render_forbidden unless Current.user.admin?
-    end
-
     def render_forbidden
       render_error :forbidden, t("shared.require_admin")
     end

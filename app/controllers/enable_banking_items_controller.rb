@@ -1,19 +1,9 @@
 class EnableBankingItemsController < ApplicationController
   include EnableBankingItems::MapsHelper
-  include SafeProviderRedirect
+  include BankAuthorization
   before_action :set_enable_banking_item, only: [ :update, :destroy, :sync, :select_bank, :authorize, :reauthorize, :setup_accounts, :complete_account_setup, :new_connection ]
   before_action :require_admin!, only: [ :new, :create, :link_accounts, :select_existing_account, :link_existing_account, :update, :destroy, :sync, :select_bank, :authorize, :callback, :reauthorize, :setup_accounts, :complete_account_setup, :new_connection ]
   skip_before_action :verify_authenticity_token, only: [ :callback ]
-
-  OAUTH_STATE_SESSION_KEY = :enable_banking_oauth_states
-  MAX_PENDING_OAUTH_STATES = 5
-  # Authorization URLs from Enable Banking are followed only on these hosts
-  # (or their subdomains), over HTTPS. See SafeProviderRedirect.
-  TRUSTED_ENABLE_BANKING_HOSTS = %w[
-    enablebanking.com
-    api.enablebanking.com
-    auth.enablebanking.com
-  ].freeze
 
   def new
     @enable_banking_item = Current.family.enable_banking_items.build
@@ -103,36 +93,13 @@ class EnableBankingItemsController < ApplicationController
     end
 
     begin
-      pending_connection = pending_connection_for(aspsp_name, country_code) if params[:new_connection] == "true"
-      target_item = if params[:new_connection] == "true"
-        pending_connection || Current.family.enable_banking_items.create!(
-          name: "Enable Banking Connection",
-          aspsp_name: aspsp_name,
-          country_code: country_code,
-          application_id: @enable_banking_item.application_id,
-          client_certificate: @enable_banking_item.client_certificate
-        )
-      else
-        @enable_banking_item
-      end
-
-      # Capture PSU IP for use in background sync PSU headers
-      target_item.update(last_psu_ip: request.remote_ip) if request.remote_ip.present?
-
-      language = I18n.locale.to_s.split("-").first
-
-      # begin_authorization! re-fetches ASPSP metadata and auto-selects the best
-      # auth method (REDIRECT > DECOUPLED > EMBEDDED). Decoupled/MFA banks proceed
-      # through Enable Banking's hosted SCA page rather than being blocked.
-      redirect_url = with_oauth_state_for(target_item, supersede: pending_connection.present?) do |state|
-        target_item.begin_authorization!(
-          aspsp_name: aspsp_name,
-          redirect_url: enable_banking_callback_url,
-          state: state,
-          psu_type: psu_type,
-          language: language
-        )
-      end
+      redirect_url = start_bank_authorization(
+        @enable_banking_item,
+        aspsp_name: aspsp_name,
+        country_code: country_code,
+        psu_type: psu_type,
+        new_connection: params[:new_connection] == "true"
+      )
 
       safe_redirect_to_provider(
         redirect_url,
@@ -166,12 +133,12 @@ class EnableBankingItemsController < ApplicationController
 
     if error.present?
       Rails.logger.error "Enable Banking callback error: #{error} - #{error_description}"
-      redirect_to settings_providers_path, alert: t(".authorization_error", default: "Authorization failed: %{error}", error: error_description || error)
+      return_from_bank :denied, alert: t(".authorization_error", default: "Authorization failed: %{error}", error: error_description || error)
       return
     end
 
     unless code.present? && state.present?
-      redirect_to settings_providers_path, alert: t(".invalid_callback", default: "Invalid callback parameters.")
+      return_from_bank :failed, alert: t(".invalid_callback", default: "Invalid callback parameters.")
       return
     end
 
@@ -181,7 +148,7 @@ class EnableBankingItemsController < ApplicationController
     enable_banking_item = consume_oauth_state(state)
 
     unless enable_banking_item.present?
-      redirect_to settings_providers_path, alert: t(".item_not_found", default: "Connection not found.")
+      return_from_bank :failed, alert: t(".item_not_found", default: "Connection not found.")
       return
     end
 
@@ -194,13 +161,13 @@ class EnableBankingItemsController < ApplicationController
       # Trigger sync to process accounts
       enable_banking_item.sync_later
 
-      redirect_to accounts_path, notice: t(".success", default: "Successfully connected to your bank. Your accounts are being synced.")
+      return_from_bank :connected, notice: t(".success", default: "Successfully connected to your bank. Your accounts are being synced.")
     rescue Provider::EnableBanking::EnableBankingError => e
       Rails.logger.error "Enable Banking session creation error: #{e.message}"
-      redirect_to settings_providers_path, alert: t(".session_failed", default: "Failed to complete authorization: %{message}", message: e.message)
+      return_from_bank :failed, alert: t(".session_failed", default: "Failed to complete authorization: %{message}", message: e.message)
     rescue => e
       Rails.logger.error "Unexpected error in callback: #{e.class}: #{e.message}"
-      redirect_to settings_providers_path, alert: t(".unexpected_error", default: "An unexpected error occurred. Please try again.")
+      return_from_bank :failed, alert: t(".unexpected_error", default: "An unexpected error occurred. Please try again.")
     end
   end
 
@@ -214,17 +181,7 @@ class EnableBankingItemsController < ApplicationController
   # Re-authorize an expired session
   def reauthorize
     begin
-      language = I18n.locale.to_s.split("-").first
-
-      # Route through the shared path so reauthorization re-selects the same auth
-      # method (decoupled banks included) instead of falling back to a default.
-      redirect_url = with_oauth_state_for(@enable_banking_item, supersede: false) do |state|
-        @enable_banking_item.begin_authorization!(
-          redirect_url: enable_banking_callback_url,
-          state: state,
-          language: language
-        )
-      end
+      redirect_url = restart_bank_authorization(@enable_banking_item)
 
       safe_redirect_to_provider(
         redirect_url,
@@ -533,73 +490,13 @@ class EnableBankingItemsController < ApplicationController
   end
 
   private
-    # The connection is created before the bank's page opens, so a later click
-    # on the same bank, a back-and-retry or a failed start would leave an empty
-    # connection behind. An earlier attempt at this bank with the same
-    # credentials that never came back from it (no session, no accounts) is
-    # reused instead. Other banks keep their own connection. Only attempts
-    # started in this browser session qualify: two browsers of one family
-    # sharing a pending connection could both complete on it.
-    def pending_connection_for(aspsp_name, country_code)
-      Current.family.enable_banking_items.active
-        .where(id: pending_oauth_states.values)
-        .where(
-          aspsp_name: aspsp_name,
-          session_id: nil,
-          application_id: @enable_banking_item.application_id,
-          country_code: country_code,
-          client_certificate: @enable_banking_item.client_certificate
-        )
-        .where.missing(:enable_banking_accounts)
-        .ordered
-        .first
-    end
-
-    # Pending states map state => item id, so parallel flows (two tabs) each
-    # keep their own entry. Only the newest few are kept.
-    #
-    # Yields a new state to the block that starts the flow, and records it only
-    # once the flow got a trusted provider URL. A reused pending connection
-    # (supersede) then keeps only that newest flow: two logins finishing on one
-    # connection would leave the first one's accounts attached to the second
-    # one's session. Its older states go before the cap applies, so they never
-    # push out another login still open. A start that fails, or returns an
-    # untrusted URL, leaves the map as it was, so the login still open can
-    # complete; only a connection with no state yet gets this one, so a retry
-    # finds it for reuse.
-    def with_oauth_state_for(item, supersede:)
-      state = SecureRandom.urlsafe_base64(32)
-      pending = pending_oauth_states
-      started = false
-      redirect_url = yield(state)
-      started = trusted_provider_url?(redirect_url, TRUSTED_ENABLE_BANKING_HOSTS)
-      redirect_url
-    ensure
-      if started || !pending.value?(item.id)
-        pending = pending.reject { |_, item_id| item_id == item.id } if started && supersede
-        write_pending_oauth_states(pending.merge(state => item.id))
+    # The new frontend has no flash messages, so it gets the result in the address.
+    def return_from_bank(result, **flash_message)
+      if params[:state].to_s.start_with?(NEW_FRONTEND_STATE_PREFIX)
+        redirect_to "/next/settings/banks?result=#{result}"
+      else
+        redirect_to (result == :connected ? accounts_path : settings_providers_path), **flash_message
       end
-    end
-
-    def write_pending_oauth_states(pending)
-      session[OAUTH_STATE_SESSION_KEY] = pending.to_a.last(MAX_PENDING_OAUTH_STATES).to_h
-    end
-
-    # An entry is removed only when it matches, so a stray callback with a
-    # made-up state cannot cancel a real flow in progress.
-    def consume_oauth_state(state)
-      pending = pending_oauth_states
-      matched = pending.keys.find { |candidate| ActiveSupport::SecurityUtils.secure_compare(candidate, state.to_s) }
-      return unless matched
-
-      item_id = pending.delete(matched)
-      session[OAUTH_STATE_SESSION_KEY] = pending
-      Current.family.enable_banking_items.find_by(id: item_id)
-    end
-
-    def pending_oauth_states
-      pending = session[OAUTH_STATE_SESSION_KEY]
-      pending.is_a?(Hash) ? pending.to_h : {}
     end
 
     # A new connection can live in a different country than the item whose
@@ -634,9 +531,5 @@ class EnableBankingItemsController < ApplicationController
         end
       end
       permitted
-    end
-
-    def enable_banking_callback_url
-      helpers.enable_banking_callback_url
     end
 end

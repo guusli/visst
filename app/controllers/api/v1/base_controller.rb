@@ -45,6 +45,10 @@ class Api::V1::BaseController < ActionController::Base
       render_error :forbidden, t("shared.require_non_guest") if Current.user.guest?
     end
 
+    def require_admin
+      render_error :forbidden, t("shared.require_admin") unless Current.user.admin?
+    end
+
     # What categories, tags and merchants have in common.
     def name_and_color
       changes = {}

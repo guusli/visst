@@ -1,10 +1,12 @@
 import { Link } from "wouter";
-import { type Account, useAccounts } from "./api";
-import { formatMoney } from "./format";
+import { type Account, useAccounts, useMe, useSync, useToggleSync } from "./api";
+import { formatMoney, formatTime } from "./format";
 import { Card, ErrorMessage, Message } from "./ui";
 
 export function AccountsPage() {
   const { data, error, refetch } = useAccounts(true);
+  const role = useMe().data?.role;
+  const isAdmin = role === "admin" || role === "super_admin";
   const active = data?.filter((account) => account.active) ?? [];
   const groups = [
     { title: "Money you have", accounts: active.filter(({ classification }) => classification === "asset") },
@@ -15,10 +17,22 @@ export function AccountsPage() {
   return (
     <div className="space-y-4">
       <title>Accounts | visst</title>
-      <h1 className="font-medium text-xl lg:text-3xl">Accounts</h1>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h1 className="font-medium text-xl lg:text-3xl">Accounts</h1>
+        <SyncAll />
+      </div>
       {error && <ErrorMessage error={error} onRetry={refetch} />}
       {!data && !error && <Message>Loading…</Message>}
-      {data?.length === 0 && <Message>No accounts yet. Connect your bank in the full app.</Message>}
+      {data?.length === 0 && (
+        <Message>
+          No accounts yet.{" "}
+          {isAdmin && (
+            <Link href="/settings/banks" className="underline">
+              Connect your bank
+            </Link>
+          )}
+        </Message>
+      )}
       {groups.map(
         ({ title, accounts }) =>
           accounts.length > 0 && (
@@ -31,6 +45,23 @@ export function AccountsPage() {
             </Card>
           ),
       )}
+    </div>
+  );
+}
+
+function SyncAll() {
+  const sync = useSync().data;
+  const toggle = useToggleSync();
+  if (!sync) return null;
+
+  return (
+    <div className="flex items-center gap-3">
+      <output className="text-secondary text-xs">
+        {toggle.error ? toggle.error.message : sync.syncing ? "Syncing…" : sync.last_synced_at && `Synced ${formatTime(sync.last_synced_at)}`}
+      </output>
+      <button type="button" className="control disabled:opacity-50" disabled={toggle.isPending} onClick={() => toggle.mutate(!sync.syncing)}>
+        {sync.syncing ? "Stop" : "Sync"}
+      </button>
     </div>
   );
 }

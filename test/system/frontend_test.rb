@@ -470,6 +470,88 @@ class FrontendTest < ApplicationSystemTestCase
     end
   end
 
+  test "a bank is connected and its accounts are set up" do
+    EnableBankingItem.destroy_all
+    provider = mock
+    provider.stubs(:get_aspsps).returns(aspsps: [ { name: "Nordea" }, { name: "Swedbank" } ])
+    # The bank's page sends the user straight back.
+    provider.define_singleton_method(:start_authorization) do |redirect_url:, state:, **|
+      { url: "#{redirect_url}?code=x&state=#{state}", authorization_id: "auth" }
+    end
+    provider.stubs(:create_session).returns(session_id: "session", access: { valid_until: 90.days.from_now.iso8601 }, accounts: [
+      { uid: SecureRandom.uuid, identification_hash: "a", name: "Salary", currency: "USD", cash_account_type: "CACC" },
+      { uid: SecureRandom.uuid, identification_hash: "b", name: "Shared", currency: "USD", cash_account_type: "CACC" },
+      { uid: SecureRandom.uuid, identification_hash: "c", name: "Old one", currency: "USD", cash_account_type: "SVGS" }
+    ])
+    Provider::EnableBanking.stubs(:new).returns(provider)
+    Api::V1::BankConnectionsController.any_instance.stubs(:trusted_provider_url?).returns(true)
+    manual = @user.family.accounts.create!(name: "By hand", balance: 10, currency: "USD", accountable: Depository.new, owner: @user)
+
+    sign_in @user
+    visit "/next/settings"
+    click_link "Banks"
+    select "Sweden (SE)", from: "Country"
+    fill_in "Application id", with: "my-application"
+    fill_in "Private key", with: OpenSSL::PKey::RSA.new(2048).to_pem
+    click_button "Save"
+
+    click_button "Choose a bank"
+    fill_in "Search", with: "nord"
+    assert_no_button "Swedbank"
+    click_button "Nordea"
+
+    # Reading the page while the browser leaves it fails, so the address comes first.
+    assert_current_path "/next/settings/banks?result=connected"
+    assert_text "Connected. Choose below"
+    item = @user.family.enable_banking_items.sole
+    select "By hand (USD)", from: "Shared · USD"
+    select "Leave it out", from: "Old one · USD"
+    click_button "Save and sync"
+
+    assert_text "Left out (1)"
+    assert_link "By hand"
+    click_link "Salary"
+    assert_selector "h1", text: "Salary"
+    linked = item.enable_banking_accounts.index_by(&:name)
+    assert_equal [ manual, true, "checking" ], [ linked["Shared"].account, linked["Old one"].ignored?, linked["Salary"].account.subtype ]
+
+    visit "/next/accounts/#{manual.id}"
+    click_button "Edit"
+    accept_confirm { click_button "Unlink from bank" }
+    assert_button "Delete"
+    assert_not manual.reload.linked?
+  end
+
+  test "a bank that needs a new sign-in says so, and a sync can be stopped" do
+    item = enable_banking_items(:one)
+    sign_in @user
+    visit "/next/settings/banks"
+    click_button "Sync now"
+    click_button "Stop syncing"
+    assert_button "Sync now"
+
+    item.update!(session_expires_at: 1.day.ago)
+    item.syncs.create!(status: :failed, error: "Session has ended")
+    visit "/next/settings/banks?result=denied"
+    assert_selector "[role=alert]", text: "cancelled or refused"
+    assert_text "Access has ended"
+    assert_text "Session has ended"
+    assert_button "Sign in to the bank"
+    assert_no_button "Sync now"
+
+    accept_confirm { click_button "Remove" }
+    assert_text "Connect your banks"
+  end
+
+  test "everything is synced from the accounts page" do
+    sign_in @user
+    visit "/next/accounts"
+    click_button "Sync"
+    click_button "Stop"
+    assert_button "Sync"
+    assert @user.family.syncs.ordered.first.cancel_requested_at
+  end
+
   test "a visitor without a session is sent to sign in" do
     visit "/next/transactions"
 

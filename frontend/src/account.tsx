@@ -13,16 +13,19 @@ import {
   useSaveBalanceUpdate,
   useShareAccount,
   useSharing,
+  useSyncAccount,
+  useUnlinkAccount,
   useUpdateAccount,
 } from "./api";
 import { BalanceChart } from "./balance-chart";
-import { amountInput, formatDate, formatMoney, today } from "./format";
+import { amountInput, formatDate, formatMoney, formatTime, today } from "./format";
 import { Transactions } from "./transactions";
 import { Card, Drawer, ErrorMessage, Field, Message, Pages, PeriodSelect, SavedInput, SavedNotes, Toggle, usePeriod } from "./ui";
 
 export function AccountPage({ id }: { id: string }) {
   const { data, error, refetch } = useAccount(id);
   const [panel, setPanel] = useState<"edit" | "sharing">();
+  const sync = useSyncAccount(id);
 
   return (
     <div className="space-y-4">
@@ -41,6 +44,11 @@ export function AccountPage({ id }: { id: string }) {
                 {[data.account.type_label, data.account.institution_name, !data.account.active && "Turned off"].filter(Boolean).join(" · ")}
               </p>
             </div>
+            {data.details.bank && !data.details.bank.needs_authorization && (
+              <button type="button" className="control disabled:opacity-50" disabled={data.details.syncing || sync.isPending} onClick={() => sync.mutate()}>
+                Sync
+              </button>
+            )}
             {data.details.owned && (
               <button type="button" className="control" onClick={() => setPanel("sharing")}>
                 Sharing
@@ -53,6 +61,7 @@ export function AccountPage({ id }: { id: string }) {
             )}
           </div>
 
+          {sync.error && <ErrorMessage error={sync.error} />}
           <Balance {...data} />
           <BalanceUpdates {...data} />
           <h2 className="pt-2 font-medium text-lg">Transactions</h2>
@@ -66,6 +75,12 @@ export function AccountPage({ id }: { id: string }) {
   );
 }
 
+function syncText({ syncing, bank }: AccountDetails["details"]) {
+  if (syncing) return "Updating balances…";
+  if (bank?.needs_authorization) return "No longer syncing. An admin has to sign in to the bank again, under Settings, Banks.";
+  return bank?.last_synced_at && `Synced with the bank ${formatTime(bank.last_synced_at)}`;
+}
+
 function Balance({ account, details }: AccountDetails) {
   const { data, error, refetch, isPlaceholderData } = useBalances(account.id, usePeriod());
 
@@ -75,7 +90,7 @@ function Balance({ account, details }: AccountDetails) {
         <div>
           <p className="text-secondary text-sm">{account.classification === "asset" ? "Balance" : "Owed"}</p>
           <p className="privacy-sensitive font-medium text-2xl">{formatMoney(Number(account.balance), account.currency)}</p>
-          <output className="text-secondary text-xs">{details.syncing && "Updating balances…"}</output>
+          <output className="text-secondary text-xs">{syncText(details)}</output>
         </div>
         <PeriodSelect />
       </div>
@@ -214,11 +229,13 @@ function EditDrawer({ account, details, onClose }: AccountDetails & { onClose: (
   const [, navigate] = useLocation();
   const { mutate: save, error } = useUpdateAccount(account.id);
   const remove = useDeleteAccount(account.id);
+  const unlink = useUnlinkAccount(account.id);
+  const failed = error ?? remove.error ?? unlink.error;
   const locked = !details.can_edit;
 
   return (
     <Drawer title="Edit account" onClose={onClose}>
-      {(error ?? remove.error) && <ErrorMessage error={(error ?? remove.error) as Error} />}
+      {failed && <ErrorMessage error={failed} />}
       {details.include_in_finances !== null && (
         <Toggle
           label="Count in my totals"
@@ -286,8 +303,20 @@ function EditDrawer({ account, details, onClose }: AccountDetails & { onClose: (
       )}
       <div className="flex items-center justify-between gap-4 border-secondary border-t pt-4 text-sm">
         <a href={`/accounts/${account.id}`} className="text-secondary underline">
-          {account.linked ? "Bank link, logo and more in the full app" : "Logo and more in the full app"}
+          Logo and more in the full app
         </a>
+        {details.can_edit && account.linked && (
+          <button
+            type="button"
+            className="control shrink-0 disabled:opacity-50"
+            disabled={unlink.isPending}
+            onClick={() =>
+              window.confirm(`Unlink "${account.name}" from its bank? Its transactions stay, but it no longer syncs.`) && unlink.mutate()
+            }
+          >
+            Unlink from bank
+          </button>
+        )}
         {details.owned && !account.linked && (
           <button
             type="button"
@@ -320,7 +349,7 @@ function SharingDrawer({ accountId, onClose }: { accountId: string; onClose: () 
     <Drawer title="Sharing" onClose={onClose}>
       {error && <ErrorMessage error={error} onRetry={refetch} />}
       {share.error && <ErrorMessage error={share.error} />}
-      {data?.members.length === 0 && <p className="text-secondary text-sm">There's nobody else in the family. Invite them in the full app.</p>}
+      {data?.members.length === 0 && <p className="text-secondary text-sm">There's nobody else in the household. Invite them under Settings.</p>}
       {data?.members.map(({ id, name, permission }) => (
         <Field key={id} label={name}>
           <select

@@ -384,6 +384,291 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
+  /sync:
+    get:
+      operationId: getSync
+      summary: Whether everything is being synced
+      responses:
+        "200":
+          description: State of the family's sync
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Sync" }
+        "401": { $ref: "#/components/responses/Error" }
+    post:
+      operationId: startSync
+      summary: Sync every bank connection and account
+      parameters:
+        - { $ref: "#/components/parameters/CsrfToken" }
+      responses:
+        "200":
+          description: Started, or already running
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Sync" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+    delete:
+      operationId: stopSync
+      summary: Stop it after the step it is on
+      parameters:
+        - { $ref: "#/components/parameters/CsrfToken" }
+      responses:
+        "200":
+          description: Asked to stop. What was already fetched stays.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Sync" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+  /bank_connections:
+    get:
+      operationId: listBankConnections
+      summary: The connections to banks, and what is needed to add one
+      description: Only for admins, as is everything about them.
+      responses:
+        "200":
+          description: Connections, newest first
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BankConnections" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+    post:
+      operationId: addBankConnection
+      summary: Save the Enable Banking application to connect the first bank with
+      parameters:
+        - { $ref: "#/components/parameters/CsrfToken" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [country, application_id, private_key]
+              properties:
+                country: { type: string }
+                application_id: { type: string, minLength: 1 }
+                private_key: { type: string, minLength: 1, description: In PEM format. Never returned. }
+      responses:
+        "201":
+          description: The connection, without a bank yet
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BankConnection" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /bank_connections/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    patch:
+      operationId: updateBankConnection
+      summary: Change the application or how often it syncs
+      description: The application and country can only be changed before a bank is connected.
+      parameters:
+        - { $ref: "#/components/parameters/CsrfToken" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              minProperties: 1
+              properties:
+                country: { type: string }
+                application_id: { type: string, minLength: 1 }
+                private_key: { type: string, minLength: 1 }
+                sync_interval_minutes:
+                  type: [integer, "null"]
+                  description: One of sync_intervals, on top of the daily sync. Null for only the daily one.
+      responses:
+        "200":
+          description: The changed connection
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BankConnection" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+    delete:
+      operationId: deleteBankConnection
+      summary: Disconnect the bank
+      parameters:
+        - { $ref: "#/components/parameters/CsrfToken" }
+      responses:
+        "204":
+          description: Disconnected. The accounts and their transactions stay.
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /bank_connections/{id}/banks:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      operationId: listBanks
+      summary: Banks that can be connected in a country
+      parameters:
+        - name: country
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Banks by name, those in beta last
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [banks]
+                properties:
+                  banks:
+                    type: array
+                    items:
+                      type: object
+                      additionalProperties: false
+                      required: [name, bic, logo_url, beta]
+                      properties:
+                        name: { type: string }
+                        bic: { type: [string, "null"] }
+                        logo_url: { type: [string, "null"] }
+                        beta: { type: boolean }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /bank_connections/{id}/authorize:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      operationId: authorizeBank
+      summary: Get the page where the user signs in to their bank
+      description: >-
+        Without a bank it renews access to the connected one. With one it connects that bank,
+        on this connection if it has none yet and otherwise on a new one with the same application.
+      parameters:
+        - { $ref: "#/components/parameters/CsrfToken" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              dependentRequired: { bank: [country], country: [bank] }
+              properties:
+                bank: { type: string, minLength: 1, description: A name from the list of banks }
+                country: { type: string }
+      responses:
+        "200":
+          description: Where to send the browser. It comes back to /next/settings/banks.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [url]
+                properties:
+                  url: { type: string, format: uri }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /bank_connections/{id}/accounts:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      operationId: setUpBankAccounts
+      summary: Choose what to do with accounts found at the bank
+      description: All or nothing.
+      parameters:
+        - { $ref: "#/components/parameters/CsrfToken" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [accounts]
+              properties:
+                sync_start_date:
+                  type: [string, "null"]
+                  format: date
+                  description: Transactions before it are not fetched. Null for all the bank gives.
+                accounts:
+                  type: array
+                  minItems: 1
+                  items:
+                    type: object
+                    additionalProperties: false
+                    required: [id, action]
+                    properties:
+                      id: { type: string, format: uuid }
+                      action: { type: string, enum: [create, link, ignore] }
+                      type: { $ref: "#/components/schemas/BankAccountType" }
+                      subtype: { type: [string, "null"] }
+                      account_id: { type: string, format: uuid, description: The account to link it to }
+      responses:
+        "200":
+          description: The connection, which starts to sync
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BankConnection" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /bank_connections/{bank_connection_id}/sync:
+    parameters:
+      - name: bank_connection_id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      operationId: startBankSync
+      summary: Sync one connection
+      parameters:
+        - { $ref: "#/components/parameters/CsrfToken" }
+      responses:
+        "200":
+          description: Started, or already running
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Sync" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+    delete:
+      operationId: stopBankSync
+      summary: Stop it after the step it is on
+      parameters:
+        - { $ref: "#/components/parameters/CsrfToken" }
+      responses:
+        "200":
+          description: Asked to stop
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Sync" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
   /accounts:
     get:
       operationId: listAccounts
@@ -480,6 +765,47 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
+  /accounts/{id}/bank_link:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    delete:
+      operationId: unlinkAccount
+      summary: Stop syncing an account with its bank
+      parameters:
+        - { $ref: "#/components/parameters/CsrfToken" }
+      responses:
+        "200":
+          description: The account, now without a bank. Its transactions stay.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AccountDetails" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /accounts/{account_id}/sync:
+    parameters:
+      - name: account_id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      operationId: startAccountSync
+      summary: Sync an account, along with the others on its bank connection
+      parameters:
+        - { $ref: "#/components/parameters/CsrfToken" }
+      responses:
+        "200":
+          description: Started, or already running
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Sync" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
   /accounts/{id}/balances:
     parameters:
       - name: id
@@ -1749,6 +2075,90 @@ components:
       properties:
         value: { type: string }
         label: { type: string }
+    Sync:
+      type: object
+      additionalProperties: false
+      required: [syncing, last_synced_at]
+      properties:
+        syncing: { type: boolean }
+        last_synced_at: { type: [string, "null"], format: date-time }
+    BankAccountType:
+      type: string
+      enum: [depository, credit_card, loan]
+    BankConnections:
+      type: object
+      additionalProperties: false
+      required: [callback_url, countries, sync_intervals, account_types, connections]
+      properties:
+        callback_url: { type: string, description: Must be allowed for the application at Enable Banking }
+        countries: { type: array, items: { $ref: "#/components/schemas/Option" } }
+        sync_intervals: { type: array, items: { type: integer }, description: In minutes }
+        account_types:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [id, name, subtypes]
+            properties:
+              id: { $ref: "#/components/schemas/BankAccountType" }
+              name: { type: string }
+              subtypes:
+                type: array
+                items:
+                  type: object
+                  additionalProperties: false
+                  required: [id, name]
+                  properties:
+                    id: { type: string }
+                    name: { type: string }
+        connections: { type: array, items: { $ref: "#/components/schemas/BankConnection" } }
+    BankConnection:
+      type: object
+      additionalProperties: false
+      required: [id, bank, country, status, access_until, syncing, last_synced_at, imported, problems, rate_limited, sync_interval_minutes, sync_start_date, accounts]
+      properties:
+        id: { type: string, format: uuid }
+        bank: { type: [string, "null"] }
+        country: { type: string }
+        status: { type: string, enum: [not_connected, connected, needs_renewal, expired] }
+        access_until: { type: [string, "null"], format: date-time, description: The bank asks to sign in again after this }
+        syncing: { type: boolean }
+        last_synced_at: { type: [string, "null"], format: date-time }
+        imported: { type: [integer, "null"], description: New transactions in the latest sync }
+        problems: { type: array, items: { type: string }, description: From the latest sync }
+        rate_limited: { type: boolean, description: The bank refused more requests for now }
+        sync_interval_minutes: { type: [integer, "null"], description: Null for only the daily sync }
+        sync_start_date: { type: [string, "null"], format: date }
+        accounts: { type: array, items: { $ref: "#/components/schemas/BankAccount" } }
+    BankAccount:
+      type: object
+      additionalProperties: false
+      required: [id, name, iban_end, balance, currency, ignored, account, suggested_type, suggested_subtype]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        iban_end: { type: [string, "null"], description: Last four characters of the account number }
+        balance:
+          oneOf:
+            - $ref: "#/components/schemas/Money"
+            - type: "null"
+        currency: { type: string }
+        ignored: { type: boolean, description: Left out of the sync by choice }
+        account:
+          description: The account it is linked to
+          oneOf:
+            - type: object
+              additionalProperties: false
+              required: [id, name]
+              properties:
+                id: { type: string, format: uuid }
+                name: { type: string }
+            - type: "null"
+        suggested_type:
+          oneOf:
+            - $ref: "#/components/schemas/BankAccountType"
+            - type: "null"
+        suggested_subtype: { type: [string, "null"] }
     PasskeyList:
       type: object
       additionalProperties: false
@@ -2112,7 +2522,7 @@ components:
         details:
           type: object
           additionalProperties: false
-          required: [institution_domain, notes, exclude_from_reports, subtypes, available_credit, syncing, can_edit, owned, include_in_finances]
+          required: [institution_domain, notes, exclude_from_reports, subtypes, available_credit, syncing, bank, can_edit, owned, include_in_finances]
           properties:
             institution_domain: { type: [string, "null"] }
             notes: { type: string }
@@ -2131,7 +2541,17 @@ components:
               oneOf:
                 - $ref: "#/components/schemas/Money"
                 - type: "null"
-            syncing: { type: boolean, description: Balances are being worked out again }
+            syncing: { type: boolean, description: "Its bank is being synced, or balances are being worked out again" }
+            bank:
+              description: Null for an account that isn't linked to a bank
+              oneOf:
+                - type: object
+                  additionalProperties: false
+                  required: [last_synced_at, needs_authorization]
+                  properties:
+                    last_synced_at: { type: [string, "null"], format: date-time }
+                    needs_authorization: { type: boolean, description: An admin has to sign in to the bank again }
+                - type: "null"
             can_edit: { type: boolean }
             owned: { type: boolean, description: Whether this user may share and delete it }
             include_in_finances:
