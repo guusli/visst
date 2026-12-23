@@ -129,9 +129,14 @@ Rails.application.routes.draw do
   namespace :api do
     namespace :v1 do
       resource :me, only: :show, controller: :me
-      resources :accounts, :categories, only: :index
+      resources :accounts, :categories, :merchants, :tags, only: :index
       resource :dashboard, only: :show, controller: :dashboard
-      resources :transactions, only: %i[index update]
+      resources :transactions, only: %i[index show update destroy] do
+        collection do
+          post :bulk_update
+          post :bulk_delete
+        end
+      end
     end
   end
 

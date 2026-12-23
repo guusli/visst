@@ -1,4 +1,5 @@
-import { type ReactNode, useEffect, useRef } from "react";
+import { X } from "lucide-react";
+import { type ReactNode, useEffect, useLayoutEffect, useRef } from "react";
 import type { Category } from "./api";
 import { CATEGORY_ICONS } from "./icons";
 
@@ -45,11 +46,13 @@ export const categoryLabel = ({ name, parent_id }: Category) => (parent_id ? `\u
 
 export function MultiSelect({
   label,
+  disabled,
   options,
   selected,
   onChange,
 }: {
   label: string;
+  disabled?: boolean;
   options: { value: string; label: string }[];
   selected: string[];
   onChange: (selected: string[]) => void;
@@ -60,7 +63,11 @@ export function MultiSelect({
     const close = (event: Event) => {
       const outside = event instanceof KeyboardEvent ? event.key === "Escape" : !ref.current?.contains(event.target as Node);
       if (outside && ref.current?.open) {
-        if (event instanceof KeyboardEvent) ref.current.querySelector("summary")?.focus();
+        if (event instanceof KeyboardEvent) {
+          // Escape closes only this list, not the dialog it may be in.
+          event.preventDefault();
+          ref.current.querySelector("summary")?.focus();
+        }
         ref.current.open = false;
       }
     };
@@ -74,7 +81,11 @@ export function MultiSelect({
 
   return (
     <details ref={ref} className="relative">
-      <summary className="control flex cursor-pointer select-none items-center">
+      <summary
+        className={`control flex select-none items-center ${disabled ? "pointer-events-none opacity-50" : "cursor-pointer"}`}
+        aria-disabled={disabled}
+        tabIndex={disabled ? -1 : undefined}
+      >
         {label}
         {selected.length > 0 && ` (${selected.length})`}
       </summary>
@@ -95,5 +106,58 @@ export function MultiSelect({
         ))}
       </fieldset>
     </details>
+  );
+}
+
+export function Field({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    // biome-ignore lint/a11y/noLabelWithoutControl: the control is passed in
+    <label className="block space-y-1 text-secondary text-xs">
+      <span>{label}</span>
+      {children}
+    </label>
+  );
+}
+
+// A panel from the right, filling a phone's screen.
+export function Drawer({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+  const ref = useRef<HTMLDialogElement>(null);
+
+  useLayoutEffect(() => {
+    const dialog = ref.current;
+    dialog?.showModal();
+    return () => dialog?.close();
+  }, []);
+
+  const close = () => {
+    // Fields save when they lose focus, which closing alone wouldn't cause.
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    onClose();
+  };
+
+  return (
+    // biome-ignore lint/a11y/useKeyWithClickEvents: Escape closes it too, through onCancel
+    <dialog
+      ref={ref}
+      aria-label={title}
+      className="ml-auto h-dvh max-h-none w-full max-w-md overflow-y-auto bg-container text-primary shadow-border-lg backdrop:bg-black/40"
+      onCancel={(event) => {
+        event.preventDefault();
+        close();
+      }}
+      onClick={(event) => {
+        if (event.target === event.currentTarget) close();
+      }}
+    >
+      <div className="min-h-full space-y-4 p-4">
+        <div className="flex items-center justify-between gap-4">
+          <h2 className="font-medium text-lg">{title}</h2>
+          <button type="button" aria-label="Close" className="rounded-lg p-2 hover:bg-surface-hover focus-ring" onClick={close}>
+            <X className="size-5" aria-hidden />
+          </button>
+        </div>
+        {children}
+      </div>
+    </dialog>
   );
 }

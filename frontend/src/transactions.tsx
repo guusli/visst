@@ -7,10 +7,12 @@ import {
   type TransactionQuery,
   useAccounts,
   useCategories,
-  useSetCategory,
   useTransactions,
+  useUpdateTransaction,
 } from "./api";
+import { BulkBar } from "./bulk-edit";
 import { formatDate, formatMoney } from "./format";
+import { TransactionDrawer } from "./transaction-drawer";
 import { Card, CategoryIcon, ErrorMessage, Message, MultiSelect, categoryLabel } from "./ui";
 
 const TYPES = [
@@ -42,6 +44,26 @@ export function TransactionsPage() {
   };
   const { data, error, refetch, isPlaceholderData } = useTransactions(query);
 
+  const update = useUpdateTransaction();
+  const openId = params.get("transaction");
+  const [notice, setNotice] = useState("");
+
+  const setOpenId = (id: string | null) => {
+    // Kept on closing: a save started by closing can still fail.
+    if (id) update.reset();
+    setParams((current) => {
+      const next = new URLSearchParams(current);
+      if (id) next.set("transaction", id);
+      else next.delete("transaction");
+      return next;
+    });
+  };
+
+  // Only rows on screen count as selected, so nothing hidden gets changed.
+  const [checkedIds, setCheckedIds] = useState<string[]>([]);
+  const rowIds = data?.transactions.map(({ id }) => id) ?? [];
+  const selectedIds = rowIds.filter((id) => checkedIds.includes(id));
+
   const setFilter = (name: string, value: string | string[], options?: { replace: boolean }) =>
     setParams((current) => {
       const next = new URLSearchParams(current);
@@ -60,7 +82,7 @@ export function TransactionsPage() {
     window.scrollTo(0, 0);
   };
 
-  const filtered = [...params.keys()].some((name) => name !== "page");
+  const filtered = [...params.keys()].some((name) => name !== "page" && name !== "transaction");
   const days = Map.groupBy(data?.transactions ?? [], ({ date }) => date);
 
   return (
@@ -107,18 +129,41 @@ export function TransactionsPage() {
         )}
       </search>
 
+      <output className="block text-secondary text-sm empty:hidden">{notice}</output>
       {error && <ErrorMessage error={error} onRetry={refetch} />}
+      {update.error && !openId && <ErrorMessage error={update.error} />}
       {!data && !error && <Message>Loading…</Message>}
       {data && !error && (
         <Card>
           <div className={isPlaceholderData ? "opacity-60" : ""} aria-busy={isPlaceholderData}>
             {data.transactions.length === 0 && <Message>{filtered ? "No transactions match these filters." : "No transactions yet."}</Message>}
+            {rowIds.length > 0 && (
+              <label className="mb-2 inline-flex cursor-pointer items-center gap-3 px-3 text-secondary text-sm">
+                <input
+                  type="checkbox"
+                  className="size-4"
+                  checked={selectedIds.length === rowIds.length}
+                  onChange={({ target }) => setCheckedIds(target.checked ? rowIds : [])}
+                />
+                Select all on this page
+              </label>
+            )}
             {[...days].map(([date, transactions]) => (
               <section key={date} className="mb-4">
                 <h2 className="rounded-lg bg-container-inset px-3 py-2 font-medium text-secondary text-xs">{formatDate(date)}</h2>
                 <ul className="divide-y divide-subdued">
                   {transactions.map((transaction) => (
-                    <TransactionRow key={transaction.id} transaction={transaction} categories={categories.data ?? []} />
+                    <TransactionRow
+                      key={transaction.id}
+                      transaction={transaction}
+                      categories={categories.data ?? []}
+                      selected={checkedIds.includes(transaction.id)}
+                      onSelect={(selected) => {
+                        setNotice("");
+                        setCheckedIds((ids) => (selected ? [...ids, transaction.id] : ids.filter((id) => id !== transaction.id)));
+                      }}
+                      onOpen={() => setOpenId(transaction.id)}
+                    />
                   ))}
                 </ul>
               </section>
@@ -126,6 +171,26 @@ export function TransactionsPage() {
             <Pages {...data.pagination} onChange={setPage} />
           </div>
         </Card>
+      )}
+
+      {selectedIds.length > 0 && (
+        <BulkBar
+          ids={selectedIds}
+          onClear={() => setCheckedIds([])}
+          onDone={(message) => {
+            setCheckedIds([]);
+            setNotice(message);
+          }}
+        />
+      )}
+      {openId && (
+        <TransactionDrawer
+          key={openId}
+          id={openId}
+          saveError={update.error}
+          onSave={(changes) => update.mutate({ id: openId, changes })}
+          onClose={() => setOpenId(null)}
+        />
       )}
     </div>
   );
@@ -153,13 +218,32 @@ function SearchField({ value, onChange }: { value: string; onChange: (value: str
   );
 }
 
-function TransactionRow({ transaction, categories }: { transaction: Transaction; categories: Category[] }) {
+function TransactionRow({
+  transaction,
+  categories,
+  selected,
+  onSelect,
+  onOpen,
+}: {
+  transaction: Transaction;
+  categories: Category[];
+  selected: boolean;
+  onSelect: (selected: boolean) => void;
+  onOpen: () => void;
+}) {
   const { name, account, merchant, pending, excluded, currency } = transaction;
   const amount = -Number(transaction.amount);
 
   return (
-    <li className="px-3 py-3">
+    <li className="relative rounded-lg px-3 py-3 hover:bg-surface-hover">
       <div className={`flex items-center gap-3 ${excluded ? "opacity-50" : ""}`}>
+        <input
+          type="checkbox"
+          aria-label={`Select ${name}`}
+          className="relative z-10 size-4 shrink-0"
+          checked={selected}
+          onChange={({ target }) => onSelect(target.checked)}
+        />
         {merchant?.logo_url ? (
           <img src={merchant.logo_url} alt="" loading="lazy" className="size-9 shrink-0 rounded-full border border-secondary" />
         ) : (
@@ -172,7 +256,14 @@ function TransactionRow({ transaction, categories }: { transaction: Transaction;
         )}
         <div className="grid min-w-0 flex-1 gap-x-4 gap-y-1 sm:grid-cols-[1fr_14rem] sm:items-center">
           <div className="min-w-0">
-            <p className="truncate font-medium text-sm">{name}</p>
+            {/* The button covers the whole row, below the checkbox and the category. */}
+            <button
+              type="button"
+              className="block max-w-full truncate text-left font-medium text-sm outline-none after:absolute after:inset-0 after:rounded-lg focus-visible:after:outline-2 focus-visible:after:outline-(--color-focus-ring)"
+              onClick={onOpen}
+            >
+              {name}
+            </button>
             <p className="truncate text-secondary text-xs">
               {account.name}
               {pending && " · Pending"}
@@ -191,13 +282,13 @@ function TransactionRow({ transaction, categories }: { transaction: Transaction;
 }
 
 function CategoryPicker({ transaction, categories }: { transaction: Transaction; categories: Category[] }) {
-  const { mutate, isPending, variables, error } = useSetCategory();
+  const { mutate, isPending, variables, error } = useUpdateTransaction();
   const { category, can_categorize, transfer, name, id } = transaction;
-  const shown = isPending ? (categories.find((item) => item.id === variables.categoryId) ?? null) : category;
+  const shown = isPending ? (categories.find((item) => item.id === variables.changes.category_id) ?? null) : category;
 
   return (
     <div className="min-w-0">
-      <div className="relative inline-flex max-w-full items-center gap-2 rounded-full pr-2 text-sm has-[select:enabled]:hover:bg-surface-hover has-[select:focus-visible]:outline-2">
+      <div className="relative z-10 inline-flex max-w-full items-center gap-2 rounded-full pr-2 text-sm has-[select:enabled]:hover:bg-surface-hover has-[select:focus-visible]:outline-2">
         {!shown && transfer ? (
           <span className="flex size-7 shrink-0 items-center justify-center text-secondary">
             <ArrowRightLeft className="size-4" aria-hidden />
@@ -215,7 +306,7 @@ function CategoryPicker({ transaction, categories }: { transaction: Transaction;
               className="absolute inset-0 w-full cursor-pointer bg-container text-primary opacity-0"
               value={shown?.id ?? ""}
               disabled={isPending}
-              onChange={({ target }) => mutate({ id, categoryId: target.value || null })}
+              onChange={({ target }) => mutate({ id, changes: { category_id: target.value || null } })}
             >
               <option value="">Uncategorized</option>
               {categories.map((item) => (

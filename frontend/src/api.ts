@@ -1,4 +1,4 @@
-import { QueryClient, keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { QueryClient, keepPreviousData, useMutation, useQuery } from "@tanstack/react-query";
 import createClient from "openapi-fetch";
 import type { components, operations, paths } from "./api-schema";
 
@@ -8,6 +8,9 @@ export type Dashboard = components["schemas"]["Dashboard"];
 export type PeriodKey = components["schemas"]["PeriodKey"];
 export type DashboardQuery = NonNullable<operations["getDashboard"]["parameters"]["query"]>;
 export type TransactionQuery = NonNullable<operations["listTransactions"]["parameters"]["query"]>;
+export type TransactionChanges = operations["updateTransaction"]["requestBody"]["content"]["application/json"];
+export type BulkChanges = operations["bulkUpdateTransactions"]["requestBody"]["content"]["application/json"];
+export type TransactionDetails = components["schemas"]["TransactionDetails"];
 type TransactionPage = operations["listTransactions"]["responses"]["200"]["content"]["application/json"];
 
 const client = createClient<paths>({ baseUrl: "/api/v1" });
@@ -66,31 +69,70 @@ export const useTransactions = (query: TransactionQuery) =>
     placeholderData: keepPreviousData,
   });
 
-export function useSetCategory() {
-  const cache = useQueryClient();
+export const useMerchants = () =>
+  useQuery({ queryKey: ["merchants"], queryFn: async () => (await unwrap(client.GET("/merchants"))).merchants });
 
+export const useTags = () => useQuery({ queryKey: ["tags"], queryFn: async () => (await unwrap(client.GET("/tags"))).tags });
+
+export const useTransaction = (id: string) =>
+  useQuery({
+    queryKey: ["transaction", id],
+    queryFn: () => unwrap(client.GET("/transactions/{id}", { params: { path: { id } } })),
+  });
+
+const csrfHeader = async () => ({ "X-CSRF-Token": (await queryClient.ensureQueryData(meQuery)).csrf_token });
+
+const refreshLists = () =>
+  Promise.all(["transactions", "dashboard", "accounts"].map((key) => queryClient.invalidateQueries({ queryKey: [key] })));
+
+export function useUpdateTransaction() {
   return useMutation({
-    mutationFn: async ({ id, categoryId }: { id: string; categoryId: string | null }) => {
-      const { csrf_token } = await cache.ensureQueryData(meQuery);
-      const { transaction } = await unwrap(
-        client.PATCH("/transactions/{id}", {
-          params: { path: { id }, header: { "X-CSRF-Token": csrf_token } },
-          body: { category_id: categoryId },
-        }),
-      );
-      return transaction;
-    },
-    onSuccess: (changed) => {
+    // One at a time, so an older answer can't overwrite a newer one.
+    scope: { id: "transaction" },
+    mutationFn: async ({ id, changes }: { id: string; changes: TransactionChanges }) =>
+      unwrap(client.PATCH("/transactions/{id}", { params: { path: { id }, header: await csrfHeader() }, body: changes })),
+    onSuccess: (saved) => {
+      const changed = saved.transaction;
+      queryClient.setQueryData(["transaction", changed.id], saved);
       // The row stays where it is, even if it no longer matches the filters,
       // so the list doesn't jump while someone works through it.
-      cache.setQueriesData<TransactionPage>({ queryKey: ["transactions"] }, (page) =>
+      queryClient.setQueriesData<TransactionPage>({ queryKey: ["transactions"] }, (page) =>
         page && {
           ...page,
           transactions: page.transactions.map((row) => (row.id === changed.id ? changed : row)),
         },
       );
-      cache.invalidateQueries({ queryKey: ["transactions"], refetchType: "none" });
-      cache.invalidateQueries({ queryKey: ["dashboard"] });
+      queryClient.invalidateQueries({ queryKey: ["transactions"], refetchType: "none" });
+      queryClient.invalidateQueries({ queryKey: ["dashboard"] });
     },
+  });
+}
+
+export function useDeleteTransaction() {
+  return useMutation({
+    mutationFn: async (id: string) => {
+      const { error, response } = await client.DELETE("/transactions/{id}", { params: { path: { id }, header: await csrfHeader() } });
+      if (!response.ok) await unwrap(Promise.resolve({ error, response }));
+    },
+    onSuccess: refreshLists,
+  });
+}
+
+export function useBulkUpdate() {
+  return useMutation({
+    mutationFn: async (body: BulkChanges) =>
+      unwrap(client.POST("/transactions/bulk_update", { params: { header: await csrfHeader() }, body })),
+    onSuccess: () => {
+      queryClient.removeQueries({ queryKey: ["transaction"] });
+      return refreshLists();
+    },
+  });
+}
+
+export function useBulkDelete() {
+  return useMutation({
+    mutationFn: async (transaction_ids: string[]) =>
+      unwrap(client.POST("/transactions/bulk_delete", { params: { header: await csrfHeader() }, body: { transaction_ids } })),
+    onSuccess: refreshLists,
   });
 }

@@ -61,6 +61,66 @@ class FrontendTest < ApplicationSystemTestCase
     assert_equal @food, @rent.transaction.category
   end
 
+  test "details are saved field by field, and closing saves the last one" do
+    sign_in @user
+    visit "/next/transactions"
+    click_button "Rent"
+
+    within("dialog") do
+      fill_in "Name", with: "Rent for May\n"
+      select merchants(:amazon).name, from: "Merchant"
+      find("summary", text: "Tags").click
+      check tags(:one).name
+      assert_selector "li", text: tags(:one).name
+      find("textarea").click.send_keys("Paid late", :escape)
+    end
+
+    assert_no_selector "dialog"
+    assert_button "Rent for May"
+    wait_until { @rent.reload.notes == "Paid late" }
+    assert_equal [ "Rent for May", "Paid late" ], [ @rent.name, @rent.notes ]
+    assert_equal [ merchants(:amazon), [ tags(:one) ] ], [ @rent.transaction.merchant, @rent.transaction.tags.to_a ]
+  end
+
+  test "a refused change shows why" do
+    sign_in @user
+    visit "/next/transactions?transaction=#{@rent.id}"
+
+    within("dialog") do
+      page.execute_script("arguments[0].value = '1900-01-01'", find("input[type=date]"))
+      find("input[type=date]").send_keys(:enter)
+      assert_selector "[role=alert]"
+    end
+    assert_not_equal Date.new(1900, 1, 1), @rent.reload.date
+  end
+
+  test "a transaction can be deleted" do
+    sign_in @user
+    visit "/next/transactions?transaction=#{@rent.id}"
+
+    accept_confirm { within("dialog") { click_button "Delete" } }
+
+    assert_no_selector "dialog"
+    assert_no_button "Rent"
+    assert_not Entry.exists?(@rent.id)
+  end
+
+  test "selected transactions are changed together" do
+    sign_in @user
+    visit "/next/transactions"
+    [ "Rent", "Groceries" ].each { |name| find("input[aria-label='Select #{name}']").click }
+    within("[role=toolbar]") { click_button "Edit" }
+
+    within("dialog") do
+      select categories(:income).name, from: "Category"
+      click_button "Save"
+    end
+
+    assert_text "Updated 2 transactions."
+    assert_no_selector "[role=toolbar]"
+    assert_equal [ categories(:income) ] * 2, [ @rent, @groceries ].map { |entry| entry.reload.transaction.category }
+  end
+
   test "a visitor without a session is sent to sign in" do
     visit "/next/transactions"
 

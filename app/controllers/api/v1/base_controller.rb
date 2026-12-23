@@ -54,4 +54,16 @@ class Api::V1::BaseController < ActionController::Base
     def category_json(category)
       category.slice(:id, :name, :color, :parent_id).merge(icon: category.lucide_icon)
     end
+
+    def tag_json(tag)
+      { id: tag.id, name: tag.name, color: tag.color || Tag::UNCATEGORIZED_COLOR }
+    end
+
+    def merchant_json(merchant)
+      merchant && {
+        id: merchant.id,
+        name: merchant.name,
+        logo_url: Setting.transform_brand_fetch_url(merchant.logo_url.presence)
+      }
+    end
 end

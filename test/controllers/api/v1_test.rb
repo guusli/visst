@@ -17,7 +17,7 @@ class Api::V1Test < ActionDispatch::IntegrationTest
   test "the contract is valid and lists exactly the API's routes" do
     assert_empty CONTRACT.validate.map { |error| error["error"] }
 
-    documented = SPEC["paths"].flat_map { |path, operations| operations.keys.map { |verb| [ verb.upcase, path ] } }
+    documented = SPEC["paths"].flat_map { |path, operations| (operations.keys - [ "parameters" ]).map { |verb| [ verb.upcase, path ] } }
     routed = Rails.application.routes.routes.filter_map do |route|
       path = route.path.spec.to_s.delete_suffix("(.:format)")
       [ route.verb, path.delete_prefix("/api/v1").gsub(/:(\w+)/, '{\1}') ] if path.start_with?("/api/v1/") && route.verb != "PUT"
@@ -30,7 +30,7 @@ class Api::V1Test < ActionDispatch::IntegrationTest
     delete session_url(Current.session)
     cookies.delete("session_token")
 
-    %w[/me /accounts /categories /dashboard /transactions].each { |path| api_get path, expect: 401 }
+    %w[/me /accounts /categories /merchants /tags /dashboard /transactions].each { |path| api_get path, expect: 401 }
     api_patch @entry, { category_id: nil }, expect: 401
   end
 
@@ -177,6 +177,113 @@ class Api::V1Test < ActionDispatch::IntegrationTest
     api_patch inflow, { category_id: nil }, expect: 422
   end
 
+  test "merchants and tags list the family's own" do
+    foreign = families(:empty).tags.create!(name: "Theirs", color: "#000000")
+
+    assert_includes api_get("/merchants")["merchants"].pluck("id"), merchants(:amazon).id
+    ids = api_get("/tags")["tags"].pluck("id")
+    assert_includes ids, tags(:one).id
+    assert_not_includes ids, foreign.id
+  end
+
+  test "a transaction's fields can be changed one by one" do
+    entry = create_transaction(account: accounts(:depository), amount: 10, date: 5.days.ago.to_date)
+    assert_equal Transaction::UserEdit::FIELDS.map(&:to_s).sort, api_details(entry)["details"]["editable_fields"].sort
+
+    assert_enqueued_with(job: SyncJob) { api_patch entry, { amount: "-25.5", date: "2026-01-31" } }
+    api_patch entry, { name: "Lunch", notes: "with Ada", excluded: true, one_time: true, merchant_id: merchants(:amazon).id }
+    body = api_patch(entry, { add_tag_ids: [ tags(:one).id ] })
+
+    assert_equal [ "Lunch", "2026-01-31", "-25.5000", true ], body["transaction"].values_at("name", "date", "amount", "excluded")
+    assert_equal merchants(:amazon).id, body["transaction"]["merchant"]["id"]
+    assert_equal [ "with Ada", true, [ tags(:one).id ] ], [ *body["details"].values_at("notes", "one_time"), body["details"]["tags"].pluck("id") ]
+    entry.reload
+    assert entry.user_modified?
+    assert entry.locked?(:amount)
+    assert entry.transaction.locked?(:tag_ids)
+
+    body = api_patch(entry, { remove_tag_ids: [ tags(:one).id ], one_time: false })
+    assert_equal [ [], false ], body["details"].values_at("tags", "one_time")
+  end
+
+  test "changing only the category leaves the entry open to bank updates" do
+    api_patch @entry, { category_id: categories(:income).id }
+
+    assert_not @entry.reload.user_modified?
+  end
+
+  test "values that make no sense are refused" do
+    foreign_tag = families(:empty).tags.create!(name: "Theirs", color: "#000000")
+
+    [
+      { name: " " }, { name: nil }, { date: nil }, { date: "2026-02-31" }, { date: "1900-01-01" }, { amount: "abc" }, { amount: "1e9" },
+      { excluded: "yes" }, { notes: nil }, { merchant_id: SecureRandom.uuid }, { add_tag_ids: [ foreign_tag.id ] }, { unknown: 1 }
+    ].each { |body| api_patch @entry, body, expect: 422 }
+  end
+
+  test "a synced transaction keeps the bank's date and amount" do
+    @entry.update!(external_id: "bank-1", source: "enable_banking")
+
+    assert_empty api_details(@entry)["details"]["editable_fields"] & %w[date amount]
+    api_patch @entry, { amount: "1" }, expect: 422
+    api_patch @entry, { name: "Mine" }
+  end
+
+  test "a transfer keeps its amount, kind, merchant and tags" do
+    outflow, _inflow = create_loan_payment
+
+    assert_equal %w[name date notes excluded category_id].sort, api_details(outflow)["details"]["editable_fields"].sort
+    api_patch outflow, { one_time: true }, expect: 422
+  end
+
+  test "what a member may change follows the account's sharing" do
+    hidden = create_transaction(account: accounts(:savings))
+    shared = create_transaction(account: accounts(:depository))
+    read_only = create_transaction(account: accounts(:credit_card))
+    account_shares(:depository_shared_with_member).update!(permission: "read_write")
+    sign_in users(:family_member)
+
+    details = api_details(shared)["details"]
+    assert_equal %w[category_id merchant_id notes tag_ids], details["editable_fields"].sort
+    assert_not details["can_delete"]
+    api_patch shared, { name: "Mine" }, expect: 422
+    api_delete shared, expect: 403
+    assert_empty api_details(read_only)["details"]["editable_fields"]
+    api_details hidden, expect: 404
+    api_delete hidden, expect: 404
+
+    assert_equal 1, api_bulk("bulk_update", [ shared, read_only, hidden ], notes: "seen", name: "Mine")["count"]
+    assert_equal [ "seen", false ], [ shared.reload.notes, shared.name == "Mine" ]
+    assert_equal 0, api_bulk("bulk_delete", [ shared, read_only, hidden ])["count"]
+  end
+
+  test "a transaction can be deleted" do
+    entry = create_transaction(account: accounts(:depository))
+
+    assert_enqueued_with(job: SyncJob) { api_delete entry }
+    assert_not Entry.exists?(entry.id)
+  end
+
+  test "many transactions can be changed and deleted at once" do
+    entries = Array.new(2) { create_transaction(account: accounts(:depository)) }
+
+    assert_equal 2, api_bulk("bulk_update", entries, category_id: categories(:income).id, tag_ids: [ tags(:one).id ])["count"]
+    entries.each { |entry| assert_equal [ categories(:income), [ tags(:one) ] ], [ entry.reload.transaction.category, entry.transaction.tags.to_a ] }
+
+    assert_equal 2, api_bulk("bulk_delete", entries)["count"]
+    assert_empty Entry.where(id: entries.map(&:id))
+  end
+
+  test "bulk changes refuse an empty or unusable request" do
+    api_bulk "bulk_update", [ @entry ], expect: 422
+    api_bulk "bulk_update", [ @entry ], category_id: nil, expect: 422
+    api_bulk "bulk_update", [ @entry ], category_id: SecureRandom.uuid, expect: 422
+    api_bulk "bulk_update", [], notes: "x", expect: 422
+    api_bulk "bulk_delete", [], expect: 422
+    # Only transactions, never another kind of entry.
+    assert_equal 0, api_bulk("bulk_delete", [ entries(:valuation) ])["count"]
+  end
+
   test "a write needs the token from me" do
     with_forgery_protection do
       api_patch @entry, { category_id: nil }, expect: 403
@@ -194,6 +301,16 @@ class Api::V1Test < ActionDispatch::IntegrationTest
       [ outflow, inflow ]
     end
 
+    def api_details(entry, expect: 200)
+      get "/api/v1/transactions/#{entry.id}"
+      assert_contract("get", "/transactions/{id}", expect)
+    end
+
+    def api_bulk(action, entries, expect: 200, **changes)
+      post "/api/v1/transactions/#{action}", params: { transaction_ids: entries.map(&:id), **changes }, as: :json
+      assert_contract("post", "/transactions/#{action}", expect)
+    end
+
     def api_get(path, expect: 200, **params)
       get "/api/v1#{path}", params: params
       assert_contract("get", path, expect)
@@ -202,6 +319,11 @@ class Api::V1Test < ActionDispatch::IntegrationTest
     def api_patch(entry, body, expect: 200, headers: {})
       patch "/api/v1/transactions/#{entry.id}", params: body, headers: headers, as: :json
       assert_contract("patch", "/transactions/{id}", expect)
+    end
+
+    def api_delete(entry, expect: 204)
+      delete "/api/v1/transactions/#{entry.id}"
+      expect == 204 ? assert_response(204) : assert_contract("delete", "/transactions/{id}", expect)
     end
 
     def assert_contract(verb, path, status)

@@ -34,7 +34,7 @@ function App() {
   useTheme(me.data?.theme);
 
   return (
-    <div className="mx-auto max-w-5xl px-4 pb-16">
+    <div className="mx-auto max-w-5xl px-4 pb-24">
       <header className="flex items-center gap-1 py-4">
         <nav aria-label="Main" className="flex gap-1">
           <Link href="/" className={navLink}>

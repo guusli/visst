@@ -6,4 +6,4 @@ en:
       invalid_csrf_token: Your session token is out of date. Reload and try again.
       not_found: Not found.
       invalid_param: "Invalid value for %{param}."
-      not_categorizable: This transaction's category can't be changed.
+      not_editable: "These fields can't be changed on this transaction: %{fields}."

@@ -22,18 +22,49 @@ class Api::V1::TransactionsController < Api::V1::BaseController
     }
   end
 
+  def show
+    render json: details_json
+  end
+
   def update
-    entry = Current.accessible_entries.transactions.find(params[:id])
-    transaction = entry.transaction
     return render_error(:forbidden, t("accounts.not_authorized")) unless AccountPolicy.new(Current.user, entry.account).annotate?
-    return render_error(:unprocessable_entity, t("api.errors.not_categorizable")) unless transaction.category_editable?
 
-    entry.update!(entryable_attributes: { id: transaction.id, category_id: requested_category_id })
-    transaction.record_category_usage!
-    transaction.lock_saved_attributes!
-    entry.lock_saved_attributes!
+    changes = requested_changes(%i[name date amount notes excluded one_time category_id merchant_id])
+    tag_changes = { add_tag_ids: requested_tag_ids(:add_tag_ids), remove_tag_ids: requested_tag_ids(:remove_tag_ids) }
+    fields = changes.keys
+    fields << :tag_ids if tag_changes.values.any?(&:any?)
+    raise InvalidParam, :body if fields.empty?
 
-    render json: { transaction: transaction_json(transaction.reload) }
+    locked = fields - user_edit.editable_fields
+    return render_error(:unprocessable_entity, t("api.errors.not_editable", fields: locked.to_sentence)) if locked.any?
+
+    user_edit.save!(changes, **tag_changes)
+    @entry = nil
+    @user_edit = nil
+    render json: details_json
+  end
+
+  def destroy
+    return render_error(:forbidden, t("accounts.not_authorized")) unless user_edit.deletable?
+
+    entry.destroy!
+    entry.sync_account_later
+    head :no_content
+  end
+
+  def bulk_update
+    changes = requested_changes(%i[name date notes category_id merchant_id])
+    changes[:tag_ids] = requested_tag_ids(:tag_ids) if params.key?(:tag_ids)
+    raise InvalidParam, :body if changes.empty?
+    # Entry.bulk_update! reads an empty value as "leave as it is".
+    empty = changes.except(:tag_ids).find { |_field, value| value.blank? }
+    raise InvalidParam, empty.first if empty
+
+    render json: { count: bulk_edit.update!(changes) }
+  end
+
+  def bulk_delete
+    render json: { count: bulk_edit.destroy! }
   end
 
   private
@@ -80,11 +111,59 @@ class Api::V1::TransactionsController < Api::V1::BaseController
       value
     end
 
-    def requested_category_id
-      raise InvalidParam, :category_id unless params.key?(:category_id)
-      return if params[:category_id].nil?
+    def entry
+      @entry ||= Current.accessible_entries.transactions.find(params[:id])
+    end
 
-      Current.family.categories.find_by(id: params[:category_id].to_s)&.id || raise(InvalidParam, :category_id)
+    def user_edit
+      @user_edit ||= Transaction::UserEdit.new(entry, Current.user)
+    end
+
+    def bulk_edit
+      ids = list_param(:transaction_ids)
+      raise InvalidParam, :transaction_ids unless ids.size.between?(1, User::TRANSACTIONS_PER_PAGE_OPTIONS.max)
+
+      Transaction::BulkEdit.new(Current.user, Current.accessible_entries.transactions.where(id: ids).pluck(:id))
+    end
+
+    # The fields present in the body, checked and cast.
+    def requested_changes(fields)
+      fields.select { |field| params.key?(field) }.index_with { |field| change_param(field) }
+    end
+
+    def change_param(field)
+      value = params[field]
+
+      case field
+      when :category_id then value && (Current.family.categories.find_by(id: value.to_s)&.id || raise(InvalidParam, field))
+      when :merchant_id then value && (Current.family.available_merchants_for(Current.user).find_by(id: value.to_s)&.id || raise(InvalidParam, field))
+      when :date then date_param(field) || raise(InvalidParam, field)
+      when :excluded, :one_time then value.in?([ true, false ]) ? value : raise(InvalidParam, field)
+      when :amount then value.to_s.match?(/\A-?\d{1,15}(\.\d{1,4})?\z/) ? value.to_d : raise(InvalidParam, field)
+      when :name then value.is_a?(String) && value.present? ? value : raise(InvalidParam, field)
+      when :notes then value.is_a?(String) ? value : raise(InvalidParam, field)
+      end
+    end
+
+    def requested_tag_ids(name)
+      ids = list_param(name)
+      raise InvalidParam, name unless Current.family.tags.where(id: ids).count == ids.size
+      ids
+    end
+
+    def details_json
+      transaction = entry.transaction
+
+      {
+        transaction: transaction_json(transaction),
+        details: {
+          notes: entry.notes.to_s,
+          one_time: transaction.one_time?,
+          tags: transaction.tags.sort_by(&:name).map { |tag| tag_json(tag) },
+          editable_fields: user_edit.editable_fields,
+          can_delete: user_edit.deletable?
+        }
+      }
     end
 
     def transaction_json(transaction)
@@ -111,14 +190,6 @@ class Api::V1::TransactionsController < Api::V1::BaseController
       outflow_category = helpers.transfer_outflow_category(transaction, accessible_account_ids: accessible_account_ids)
       category = outflow_category || transaction.category
       category if category&.persisted?
-    end
-
-    def merchant_json(merchant)
-      merchant && {
-        id: merchant.id,
-        name: merchant.name,
-        logo_url: Setting.transform_brand_fetch_url(merchant.logo_url.presence)
-      }
     end
 
     def accessible_account_ids
