@@ -35,6 +35,12 @@ before using one, and compare it with Rails first.
 | `GET /api/v1/accounts/{account_id}/balance_updates` | Paging as for transactions. |
 | `GET /api/v1/accounts/{account_id}/sharing` | |
 | `GET /api/v1/bank_connections` | `callback_url` is built from the request as Rails builds it (`RAILS_ASSUME_SSL`, `X-Forwarded-Host`, `X-Forwarded-Proto`). Rails answers a request with a `Forwarded` header, and sync stats whose errors Go cannot spell as Ruby would. |
+| `PATCH`/`PUT /api/v1/transactions/{id}` | Transaction::UserEdit: field locks with family-zone stamps, `user_modified`, tag add/remove, category usage and AI/Bayes claim supersession, kind from `one_time`, the auto-excluded mark and Rails' dirty-tracking quirks around it. SyncJob when balances change (or joins/flags an existing sync), EntryScheduledSyncJob for a future date. Rails answers: a query string, a non-JSON or malformed body, a `Forwarded` header, an id with a dot, dates not in plain `YYYY-MM-DD` form (Date.iso8601 takes more), details Go does not render (possible duplicate, profile pictures), no `REDIS_URL`, and excluded with an auto-excluded mark plus tags but no entry change (Rails raises a 500 there). |
+| `DELETE /api/v1/transactions/{id}` | Destroys the entry with split parts, taggings, enrichments, rejected and confirmed transfers (releasing the other leg's kind), then syncs the account. Rails answers for transactions with attachments (Active Storage purge) and transfers with a fee transaction. |
+| `POST /api/v1/transactions/bulk_update` | Entry.bulk_update! with Rails' saved-changes quirks: with tags, entry field locks are lost and the category lock goes, as in Rails. Same Rails hand-offs as the single update. |
+| `POST /api/v1/transactions/bulk_delete` | As delete, per entry; one sync per account in Rails' order. |
+| `POST /api/v1/transactions/{id}/unlock` | |
+| All transaction writes | CSRF as Rails checks it (Origin, masked, unmasked and per-form tokens), `_sure_session` re-set when Rails would, 401 with the `session_token` deletion cookie. The expired-session cleanup Rails does on 401 is not ported, and the deletion cookie is not compared by the cases. |
 
 ## Layout
 

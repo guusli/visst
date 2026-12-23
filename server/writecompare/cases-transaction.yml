@@ -1,0 +1,1171 @@
+# Write-compare cases for the transaction writes Go serves: update, destroy,
+# bulk_update, bulk_delete and unlock. See README.md next to this file.
+# Cookie names are given on the command line: -cookie admin=... -cookie member=...
+# Fixtures (visst_spike): the Dylan family; the member has full_control on the
+# checking account, read_only on the credit card and nothing on the connected
+# depository account. Setup SQL builds splits, transfers, syncs, enrichments,
+# provider merchants and read_write shares where a case needs them.
+# Generated lists (101 ids) are written out in full.
+cases:
+  - name: "transaction: update name (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b
+    body: {"name": "Renamed"}
+
+  - name: "transaction: update name (member, full control)"
+    cookie: member
+    method: PATCH
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b
+    body: {"name": "Renamed"}
+
+  - name: "transaction: update via PUT (admin)"
+    cookie: admin
+    method: PUT
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b
+    body: {"notes": "Via PUT"}
+
+  - name: "transaction: update category only, user_modified stays (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b
+    body: {"category_id": "b9e1e220-a3e4-539f-81ee-03ef49f1b64b"}
+
+  - name: "transaction: update category to the same one writes nothing (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b
+    body: {"category_id": "00af9db3-bbd2-5eb6-a7da-8054d96d1b9c"}
+
+  - name: "transaction: clear category (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b
+    body: {"category_id": null}
+
+  - name: "transaction: category supersedes AI and Bayes claims (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b
+    body: {"category_id": "b9e1e220-a3e4-539f-81ee-03ef49f1b64b"}
+    setup_sql: |
+      INSERT INTO data_enrichments (id, attribute_name, created_at, enrichable_id, enrichable_type, metadata, source, updated_at, value) VALUES
+        ('e7a10000-0000-4000-8000-000000000001', 'category_id', now(), 'aa67c98c-d81f-5a9c-b0bc-26caa0051aea', 'Transaction', '{}', 'ai', now(), '"00af9db3-bbd2-5eb6-a7da-8054d96d1b9c"'),
+        ('e7a10000-0000-4000-8000-000000000002', 'category_id', now(), 'aa67c98c-d81f-5a9c-b0bc-26caa0051aea', 'Transaction', NULL, 'bayes', now(), '"00af9db3-bbd2-5eb6-a7da-8054d96d1b9c"'),
+        ('e7a10000-0000-4000-8000-000000000003', 'category_id', now(), 'aa67c98c-d81f-5a9c-b0bc-26caa0051aea', 'Transaction', '{}', 'rule', now(), '"00af9db3-bbd2-5eb6-a7da-8054d96d1b9c"'),
+        ('e7a10000-0000-4000-8000-000000000004', 'name', now(), '95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b', 'Entry', '{}', 'plaid', now(), '"Starbucks"');
+
+  - name: "transaction: update category on uncategorized (member)"
+    cookie: member
+    method: PATCH
+    path: /api/v1/transactions/c0aba60e-5963-4528-b19b-4bcff0a2a048
+    body: {"category_id": "6f2a57a1-2978-5c0c-b454-19cf8c13933c"}
+
+  - name: "transaction: amount and tags, enqueues SyncJob (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b
+    body: {"amount": "12.5", "add_tag_ids": ["b6a70f99-d077-5de1-8522-725ced0fdfbb"], "remove_tag_ids": ["aa67c98c-d81f-5a9c-b0bc-26caa0051aea"]}
+
+  - name: "transaction: amount as a JSON number (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b
+    body: {"amount": 12.25}
+
+  - name: "transaction: amount unchanged in another form (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b
+    body: {"amount": "10.00"}
+
+  - name: "transaction: negative amount (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b
+    body: {"amount": "-3"}
+
+  - name: "transaction: add a tag it already has (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b
+    body: {"add_tag_ids": ["aa67c98c-d81f-5a9c-b0bc-26caa0051aea"]}
+
+  - name: "transaction: remove every tag (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b
+    body: {"remove_tag_ids": ["aa67c98c-d81f-5a9c-b0bc-26caa0051aea", "37f7eeff-831b-5c41-984a-254965f58c0f"]}
+
+  - name: "transaction: add and remove the same tag (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b
+    body: {"add_tag_ids": ["b6a70f99-d077-5de1-8522-725ced0fdfbb"], "remove_tag_ids": ["b6a70f99-d077-5de1-8522-725ced0fdfbb"]}
+
+  - name: "transaction: tags list with nulls dropped (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b
+    body: {"add_tag_ids": [null, "b6a70f99-d077-5de1-8522-725ced0fdfbb", null]}
+
+  - name: "transaction: move to an earlier date, syncs from it (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b
+    body: {"date": "2026-11-02"}
+
+  - name: "transaction: move to a future date, schedules EntryScheduledSyncJob in the family's zone (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b
+    body: {"date": "2027-01-10"}
+    setup_sql: |
+      UPDATE families SET timezone = 'Pacific/Auckland' WHERE id = '0b631e3a-088a-52b3-a227-d61eba1c12fd';
+
+  - name: "transaction: move to a future date in UTC (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b
+    body: {"date": "2027-03-01"}
+
+  - name: "transaction: notes (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b
+    body: {"notes": "Coffee with Ann"}
+
+  - name: "transaction: empty notes (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b
+    body: {"notes": ""}
+
+  - name: "transaction: exclude, enqueues SyncJob (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b
+    body: {"excluded": true}
+
+  - name: "transaction: excluded clears the auto-excluded mark (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b
+    body: {"excluded": false}
+    setup_sql: |
+      UPDATE transactions SET extra = '{"auto_excluded_stale_pending": true, "other": 1}' WHERE id = 'aa67c98c-d81f-5a9c-b0bc-26caa0051aea';
+
+  - name: "transaction: exclude with the auto-excluded mark (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b
+    body: {"excluded": true}
+    setup_sql: |
+      UPDATE transactions SET extra = '{"auto_excluded_stale_pending": true}' WHERE id = 'aa67c98c-d81f-5a9c-b0bc-26caa0051aea';
+
+  - name: "transaction: excluded and a name clear the mark (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b
+    body: {"excluded": false, "name": "Renamed"}
+    setup_sql: |
+      UPDATE transactions SET extra = '{"auto_excluded_stale_pending": true}' WHERE id = 'aa67c98c-d81f-5a9c-b0bc-26caa0051aea';
+
+  - name: "transaction: exclude and a category with the mark lock extra only (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b
+    body: {"excluded": true, "category_id": "b9e1e220-a3e4-539f-81ee-03ef49f1b64b"}
+    setup_sql: |
+      UPDATE transactions SET extra = '{"auto_excluded_stale_pending": true}' WHERE id = 'aa67c98c-d81f-5a9c-b0bc-26caa0051aea';
+
+  - name: "transaction: excluded and the mark on a user-modified entry (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b
+    body: {"excluded": false}
+    setup_sql: |
+      UPDATE transactions SET extra = '{"auto_excluded_stale_pending": true}' WHERE id = 'aa67c98c-d81f-5a9c-b0bc-26caa0051aea'; UPDATE entries SET user_modified = true WHERE id = '95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b';
+
+  - name: "transaction: excluded, a name and tags clear the mark (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b
+    body: {"excluded": false, "name": "Renamed", "add_tag_ids": ["b6a70f99-d077-5de1-8522-725ced0fdfbb"]}
+    setup_sql: |
+      UPDATE transactions SET extra = '{"auto_excluded_stale_pending": true}' WHERE id = 'aa67c98c-d81f-5a9c-b0bc-26caa0051aea';
+
+  - name: "transaction: excluded and a category clear the mark (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b
+    body: {"excluded": false, "category_id": "b9e1e220-a3e4-539f-81ee-03ef49f1b64b"}
+    setup_sql: |
+      UPDATE transactions SET extra = '{"auto_excluded_stale_pending": true}' WHERE id = 'aa67c98c-d81f-5a9c-b0bc-26caa0051aea';
+
+  - name: "transaction: excluded and the same category clear the mark (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b
+    body: {"excluded": false, "category_id": "00af9db3-bbd2-5eb6-a7da-8054d96d1b9c"}
+    setup_sql: |
+      UPDATE transactions SET extra = '{"auto_excluded_stale_pending": true}' WHERE id = 'aa67c98c-d81f-5a9c-b0bc-26caa0051aea';
+
+  - name: "transaction: bulk excluded clears the mark (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/transactions/bulk_update
+    body: {"transaction_ids": ["95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b"], "excluded": false}
+    setup_sql: |
+      UPDATE transactions SET extra = '{"auto_excluded_stale_pending": true}' WHERE id = 'aa67c98c-d81f-5a9c-b0bc-26caa0051aea';
+
+  - name: "transaction: bulk excluded and a tag clear the mark (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/transactions/bulk_update
+    body: {"transaction_ids": ["95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b"], "excluded": false, "tag_ids": ["b6a70f99-d077-5de1-8522-725ced0fdfbb"]}
+    setup_sql: |
+      UPDATE transactions SET extra = '{"auto_excluded_stale_pending": true}' WHERE id = 'aa67c98c-d81f-5a9c-b0bc-26caa0051aea';
+
+  - name: "transaction: one time and no merchant (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b
+    body: {"one_time": true, "merchant_id": null}
+
+  - name: "transaction: one time false on a standard transaction (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b
+    body: {"one_time": false}
+
+  - name: "transaction: merchant (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b
+    body: {"merchant_id": "7994fbef-1110-5334-b430-6385a5315894"}
+
+  - name: "transaction: merchant false clears it (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b
+    body: {"merchant_id": false}
+
+  - name: "transaction: provider merchant drops its unlink record (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b
+    body: {"merchant_id": "9F0C0000-0000-4000-8000-000000000001"}
+    setup_sql: |
+      INSERT INTO merchants (id, name, type, created_at, updated_at) VALUES ('9f0c0000-0000-4000-8000-000000000001', 'Provider Shop', 'ProviderMerchant', now(), now());
+      UPDATE transactions SET merchant_id = '9f0c0000-0000-4000-8000-000000000001' WHERE id = '96594fb5-fe30-479a-bfeb-738dc507aa9a';
+      INSERT INTO family_merchant_associations (id, family_id, merchant_id, created_at, updated_at) VALUES
+        ('9f0c0000-0000-4000-8000-0000000000a1', '0b631e3a-088a-52b3-a227-d61eba1c12fd', '9f0c0000-0000-4000-8000-000000000001', now(), now());
+
+  - name: "transaction: several fields at once (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b
+    body: {"name": "Lunch", "notes": "n", "category_id": "b9e1e220-a3e4-539f-81ee-03ef49f1b64b", "merchant_id": "7994fbef-1110-5334-b430-6385a5315894", "excluded": true, "one_time": true, "date": "2026-12-10", "amount": "11"}
+
+  - name: "transaction: joins a pending sync and widens its window (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b
+    body: {"date": "2026-12-01"}
+    setup_sql: |
+      INSERT INTO syncs (id, syncable_type, syncable_id, status, window_start_date, created_at, updated_at) VALUES
+        ('5c0c0000-0000-4000-8000-000000000001', 'Account', '720db67d-edd7-5941-9160-d7f03e14fdac', 'pending', '2026-12-20', now(), now());
+
+  - name: "transaction: joins a pending full sync (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b
+    body: {"amount": "3"}
+    setup_sql: |
+      INSERT INTO syncs (id, syncable_type, syncable_id, status, window_start_date, created_at, updated_at) VALUES
+        ('5c0c0000-0000-4000-8000-000000000001', 'Account', '720db67d-edd7-5941-9160-d7f03e14fdac', 'pending', NULL, now(), now());
+
+  - name: "transaction: running sync is asked for a full resync (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b
+    body: {"amount": "3"}
+    setup_sql: |
+      INSERT INTO syncs (id, syncable_type, syncable_id, status, window_start_date, created_at, updated_at) VALUES
+        ('5c0c0000-0000-4000-8000-000000000001', 'Account', '720db67d-edd7-5941-9160-d7f03e14fdac', 'syncing', '2026-12-20', now(), now());
+
+  - name: "transaction: read_write share annotates (member)"
+    cookie: member
+    method: PATCH
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b
+    body: {"notes": "From member", "category_id": "b9e1e220-a3e4-539f-81ee-03ef49f1b64b", "add_tag_ids": ["b6a70f99-d077-5de1-8522-725ced0fdfbb"]}
+    setup_sql: |
+      UPDATE account_shares SET permission = 'read_write' WHERE user_id = 'd89a82f3-8140-56df-95b8-e286c0cf8e8e' AND account_id = '720db67d-edd7-5941-9160-d7f03e14fdac';
+
+  - name: "transaction: read_write share may not change owner fields (member)"
+    cookie: member
+    method: PATCH
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b
+    body: {"name": "x", "amount": 3, "date": "2026-12-01", "notes": "y"}
+    setup_sql: |
+      UPDATE account_shares SET permission = 'read_write' WHERE user_id = 'd89a82f3-8140-56df-95b8-e286c0cf8e8e' AND account_id = '720db67d-edd7-5941-9160-d7f03e14fdac';
+
+  - name: "transaction: read-only share (member)"
+    cookie: member
+    method: PATCH
+    path: /api/v1/transactions/156a6d2f-fed5-5696-b557-6c0fbc85d437
+    body: {"notes": "x"}
+
+  - name: "transaction: unshared account (member)"
+    cookie: member
+    method: PATCH
+    path: /api/v1/transactions/2fcc84e4-db17-412a-b215-d533ce64dc13
+    body: {"notes": "x"}
+
+  - name: "transaction: split part keeps its date (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/transactions/5b1e0000-0000-4000-8000-0000000000e1
+    body: {"date": "2026-12-01"}
+    setup_sql: |
+      INSERT INTO transactions (id, kind, created_at, updated_at) VALUES
+        ('5b1e0000-0000-4000-8000-000000000001', 'standard', now(), now()),
+        ('5b1e0000-0000-4000-8000-000000000002', 'standard', now(), now());
+      INSERT INTO entries (id, account_id, amount, currency, date, entryable_id, entryable_type, name, parent_entry_id, created_at, updated_at) VALUES
+        ('5b1e0000-0000-4000-8000-0000000000e1', '720db67d-edd7-5941-9160-d7f03e14fdac', 100, 'USD', '2026-12-22', '5b1e0000-0000-4000-8000-000000000001', 'Transaction', 'Part one', 'c0aba60e-5963-4528-b19b-4bcff0a2a048', now(), now()),
+        ('5b1e0000-0000-4000-8000-0000000000e2', '720db67d-edd7-5941-9160-d7f03e14fdac', 150, 'USD', '2026-12-22', '5b1e0000-0000-4000-8000-000000000002', 'Transaction', 'Part two', 'c0aba60e-5963-4528-b19b-4bcff0a2a048', now(), now());
+      INSERT INTO taggings (id, tag_id, taggable_id, taggable_type, created_at, updated_at) VALUES
+        ('5b1e0000-0000-4000-8000-0000000000a1', 'b6a70f99-d077-5de1-8522-725ced0fdfbb', '5b1e0000-0000-4000-8000-000000000001', 'Transaction', now(), now());
+      UPDATE entries SET excluded = true WHERE id = 'c0aba60e-5963-4528-b19b-4bcff0a2a048';
+
+  - name: "transaction: split part notes (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/transactions/5b1e0000-0000-4000-8000-0000000000e1
+    body: {"notes": "part"}
+    setup_sql: |
+      INSERT INTO transactions (id, kind, created_at, updated_at) VALUES
+        ('5b1e0000-0000-4000-8000-000000000001', 'standard', now(), now()),
+        ('5b1e0000-0000-4000-8000-000000000002', 'standard', now(), now());
+      INSERT INTO entries (id, account_id, amount, currency, date, entryable_id, entryable_type, name, parent_entry_id, created_at, updated_at) VALUES
+        ('5b1e0000-0000-4000-8000-0000000000e1', '720db67d-edd7-5941-9160-d7f03e14fdac', 100, 'USD', '2026-12-22', '5b1e0000-0000-4000-8000-000000000001', 'Transaction', 'Part one', 'c0aba60e-5963-4528-b19b-4bcff0a2a048', now(), now()),
+        ('5b1e0000-0000-4000-8000-0000000000e2', '720db67d-edd7-5941-9160-d7f03e14fdac', 150, 'USD', '2026-12-22', '5b1e0000-0000-4000-8000-000000000002', 'Transaction', 'Part two', 'c0aba60e-5963-4528-b19b-4bcff0a2a048', now(), now());
+      INSERT INTO taggings (id, tag_id, taggable_id, taggable_type, created_at, updated_at) VALUES
+        ('5b1e0000-0000-4000-8000-0000000000a1', 'b6a70f99-d077-5de1-8522-725ced0fdfbb', '5b1e0000-0000-4000-8000-000000000001', 'Transaction', now(), now());
+      UPDATE entries SET excluded = true WHERE id = 'c0aba60e-5963-4528-b19b-4bcff0a2a048';
+
+  - name: "transaction: split parent may not be re-included (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/transactions/c0aba60e-5963-4528-b19b-4bcff0a2a048
+    body: {"excluded": false}
+    setup_sql: |
+      INSERT INTO transactions (id, kind, created_at, updated_at) VALUES
+        ('5b1e0000-0000-4000-8000-000000000001', 'standard', now(), now()),
+        ('5b1e0000-0000-4000-8000-000000000002', 'standard', now(), now());
+      INSERT INTO entries (id, account_id, amount, currency, date, entryable_id, entryable_type, name, parent_entry_id, created_at, updated_at) VALUES
+        ('5b1e0000-0000-4000-8000-0000000000e1', '720db67d-edd7-5941-9160-d7f03e14fdac', 100, 'USD', '2026-12-22', '5b1e0000-0000-4000-8000-000000000001', 'Transaction', 'Part one', 'c0aba60e-5963-4528-b19b-4bcff0a2a048', now(), now()),
+        ('5b1e0000-0000-4000-8000-0000000000e2', '720db67d-edd7-5941-9160-d7f03e14fdac', 150, 'USD', '2026-12-22', '5b1e0000-0000-4000-8000-000000000002', 'Transaction', 'Part two', 'c0aba60e-5963-4528-b19b-4bcff0a2a048', now(), now());
+      INSERT INTO taggings (id, tag_id, taggable_id, taggable_type, created_at, updated_at) VALUES
+        ('5b1e0000-0000-4000-8000-0000000000a1', 'b6a70f99-d077-5de1-8522-725ced0fdfbb', '5b1e0000-0000-4000-8000-000000000001', 'Transaction', now(), now());
+      UPDATE entries SET excluded = true WHERE id = 'c0aba60e-5963-4528-b19b-4bcff0a2a048';
+
+  - name: "transaction: transfer leg has no merchant (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/transactions/c0aba60e-5963-4528-b19b-4bcff0a2a048
+    body: {"merchant_id": "7994fbef-1110-5334-b430-6385a5315894"}
+    setup_sql: |
+      INSERT INTO transactions (id, kind, created_at, updated_at) VALUES ('7a4f0000-0000-4000-8000-000000000001', 'funds_movement', now(), now());
+      INSERT INTO entries (id, account_id, amount, currency, date, entryable_id, entryable_type, name, idempotency_key, created_at, updated_at) VALUES
+        ('7a4f0000-0000-4000-8000-0000000000e1', 'e78f39ef-f10d-543b-bcb0-783bc9c18cd9', -250, 'USD', '2026-12-22', '7a4f0000-0000-4000-8000-000000000001', 'Transaction', 'From checking', 'key-1', now(), now());
+      UPDATE transactions SET kind = 'funds_movement' WHERE id = '5dfe284c-efc2-4dad-86b3-92d892275506';
+      UPDATE entries SET idempotency_key = 'key-2' WHERE id = 'c0aba60e-5963-4528-b19b-4bcff0a2a048';
+      INSERT INTO transfers (id, inflow_transaction_id, outflow_transaction_id, status, created_at, updated_at) VALUES
+        ('7a4f0000-0000-4000-8000-0000000000f1', '7a4f0000-0000-4000-8000-000000000001', '5dfe284c-efc2-4dad-86b3-92d892275506', 'confirmed', now(), now());
+
+  - name: "transaction: transfer outflow category (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/transactions/c0aba60e-5963-4528-b19b-4bcff0a2a048
+    body: {"category_id": "b9e1e220-a3e4-539f-81ee-03ef49f1b64b"}
+    setup_sql: |
+      INSERT INTO transactions (id, kind, created_at, updated_at) VALUES ('7a4f0000-0000-4000-8000-000000000001', 'funds_movement', now(), now());
+      INSERT INTO entries (id, account_id, amount, currency, date, entryable_id, entryable_type, name, idempotency_key, created_at, updated_at) VALUES
+        ('7a4f0000-0000-4000-8000-0000000000e1', 'e78f39ef-f10d-543b-bcb0-783bc9c18cd9', -250, 'USD', '2026-12-22', '7a4f0000-0000-4000-8000-000000000001', 'Transaction', 'From checking', 'key-1', now(), now());
+      UPDATE transactions SET kind = 'funds_movement' WHERE id = '5dfe284c-efc2-4dad-86b3-92d892275506';
+      UPDATE entries SET idempotency_key = 'key-2' WHERE id = 'c0aba60e-5963-4528-b19b-4bcff0a2a048';
+      INSERT INTO transfers (id, inflow_transaction_id, outflow_transaction_id, status, created_at, updated_at) VALUES
+        ('7a4f0000-0000-4000-8000-0000000000f1', '7a4f0000-0000-4000-8000-000000000001', '5dfe284c-efc2-4dad-86b3-92d892275506', 'confirmed', now(), now());
+
+  - name: "transaction: update not found (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/transactions/0e9b2c5a-1111-4222-8333-444455556666
+    body: {"name": "x"}
+
+  - name: "transaction: update malformed id (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/transactions/not-a-uuid
+    body: {"name": "x"}
+
+  - name: "transaction: update a valuation entry (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/transactions/1932a610-0e46-5df3-813e-93f969818a38
+    body: {"name": "x"}
+
+  - name: "transaction: update an upper-case id (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/transactions/95BD23E2-D6B8-5FF8-8F8C-E4BDB366A28B
+    body: {"notes": "upper"}
+
+  - name: "transaction: update refuses an empty body (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b
+    body: {}
+
+  - name: "transaction: update refuses unknown fields only (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b
+    body: {"foo": 1}
+
+  - name: "transaction: update refuses a blank name (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b
+    body: {"name": "  "}
+
+  - name: "transaction: update refuses a name that is a number (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b
+    body: {"name": 5}
+
+  - name: "transaction: update refuses a null name (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b
+    body: {"name": null}
+
+  - name: "transaction: update refuses null notes (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b
+    body: {"notes": null}
+
+  - name: "transaction: update refuses a date that does not exist (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b
+    body: {"date": "2026-02-30"}
+
+  - name: "transaction: update refuses a date as a number (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b
+    body: {"date": 20261201}
+
+  - name: "transaction: update refuses an empty date (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b
+    body: {"date": ""}
+
+  - name: "transaction: update refuses a false date (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b
+    body: {"date": false}
+
+  - name: "transaction: update refuses an amount that is text (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b
+    body: {"amount": "abc"}
+
+  - name: "transaction: update refuses an amount with five decimals (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b
+    body: {"amount": "1.23456"}
+
+  - name: "transaction: update refuses an amount with sixteen digits (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b
+    body: {"amount": "1234567890123456"}
+
+  - name: "transaction: update refuses an amount with a plus sign (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b
+    body: {"amount": "+3"}
+
+  - name: "transaction: update refuses a null amount (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b
+    body: {"amount": null}
+
+  - name: "transaction: update refuses an amount as a big float (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b
+    body: {"amount": 1e+20}
+
+  - name: "transaction: update refuses excluded as a string (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b
+    body: {"excluded": "true"}
+
+  - name: "transaction: update refuses one_time as a number (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b
+    body: {"one_time": 1}
+
+  - name: "transaction: update refuses an unknown category (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b
+    body: {"category_id": "0e9b2c5a-1111-4222-8333-444455556666"}
+
+  - name: "transaction: update refuses a category that is no id (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b
+    body: {"category_id": "groceries"}
+
+  - name: "transaction: update refuses a category as a number (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b
+    body: {"category_id": 5}
+
+  - name: "transaction: update refuses an unknown merchant (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b
+    body: {"merchant_id": "0e9b2c5a-1111-4222-8333-444455556666"}
+
+  - name: "transaction: update refuses a merchant true (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b
+    body: {"merchant_id": true}
+
+  - name: "transaction: update refuses add_tag_ids that is no list (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b
+    body: {"add_tag_ids": "b6a70f99-d077-5de1-8522-725ced0fdfbb"}
+
+  - name: "transaction: update refuses an unknown tag (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b
+    body: {"add_tag_ids": ["0e9b2c5a-1111-4222-8333-444455556666"]}
+
+  - name: "transaction: update refuses a tag id that is a number (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b
+    body: {"remove_tag_ids": [1]}
+
+  - name: "transaction: update refuses one tag in two cases (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b
+    body: {"add_tag_ids": ["b6a70f99-d077-5de1-8522-725ced0fdfbb", "B6A70F99-D077-5DE1-8522-725CED0FDFBB"]}
+
+  - name: "transaction: update refuses two bad fields, the first one named (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b
+    body: {"amount": "x", "name": ""}
+
+  - name: "transaction: update refuses a date older than 30 years (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b
+    body: {"date": "1990-01-01"}
+
+  - name: "transaction: authenticity_token in the body is checked too (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b
+    body: {"notes": "x", "authenticity_token": "bogus"}
+    headers: {"X-CSRF-Token": ""}
+
+  - name: "transaction: update without a CSRF token (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b
+    body: {"name": "x"}
+    headers: {"X-CSRF-Token": ""}
+
+  - name: "transaction: update with a wrong CSRF token (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b
+    body: {"name": "x"}
+    headers: {"X-CSRF-Token": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}
+
+  - name: "transaction: update from another origin (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b
+    body: {"name": "x"}
+    headers: {"Origin": "http://evil.example"}
+
+  - name: "transaction: update without a session (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b
+    body: {"name": "x"}
+    drop_cookies: ["session_token"]
+
+  - name: "transaction: update without any cookie (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b
+    body: {"name": "x"}
+    drop_cookies: ["session_token", "_sure_session"]
+
+  - name: "transaction: delete, enqueues SyncJob (member)"
+    cookie: member
+    method: DELETE
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b
+
+  - name: "transaction: delete with enrichments and a rejected transfer (admin)"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b
+    setup_sql: |
+      INSERT INTO data_enrichments (id, attribute_name, created_at, enrichable_id, enrichable_type, metadata, source, updated_at, value) VALUES
+        ('e7a10000-0000-4000-8000-000000000001', 'category_id', now(), 'aa67c98c-d81f-5a9c-b0bc-26caa0051aea', 'Transaction', '{}', 'ai', now(), '"00af9db3-bbd2-5eb6-a7da-8054d96d1b9c"'),
+        ('e7a10000-0000-4000-8000-000000000002', 'category_id', now(), 'aa67c98c-d81f-5a9c-b0bc-26caa0051aea', 'Transaction', NULL, 'bayes', now(), '"00af9db3-bbd2-5eb6-a7da-8054d96d1b9c"'),
+        ('e7a10000-0000-4000-8000-000000000003', 'category_id', now(), 'aa67c98c-d81f-5a9c-b0bc-26caa0051aea', 'Transaction', '{}', 'rule', now(), '"00af9db3-bbd2-5eb6-a7da-8054d96d1b9c"'),
+        ('e7a10000-0000-4000-8000-000000000004', 'name', now(), '95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b', 'Entry', '{}', 'plaid', now(), '"Starbucks"');
+      INSERT INTO rejected_transfers (id, inflow_transaction_id, outflow_transaction_id, created_at, updated_at) VALUES ('7e10000a-0000-4000-8000-000000000001', '96594fb5-fe30-479a-bfeb-738dc507aa9a', 'aa67c98c-d81f-5a9c-b0bc-26caa0051aea', now(), now());
+
+  - name: "transaction: delete a split parent with its parts (admin)"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/transactions/c0aba60e-5963-4528-b19b-4bcff0a2a048
+    setup_sql: |
+      INSERT INTO transactions (id, kind, created_at, updated_at) VALUES
+        ('5b1e0000-0000-4000-8000-000000000001', 'standard', now(), now()),
+        ('5b1e0000-0000-4000-8000-000000000002', 'standard', now(), now());
+      INSERT INTO entries (id, account_id, amount, currency, date, entryable_id, entryable_type, name, parent_entry_id, created_at, updated_at) VALUES
+        ('5b1e0000-0000-4000-8000-0000000000e1', '720db67d-edd7-5941-9160-d7f03e14fdac', 100, 'USD', '2026-12-22', '5b1e0000-0000-4000-8000-000000000001', 'Transaction', 'Part one', 'c0aba60e-5963-4528-b19b-4bcff0a2a048', now(), now()),
+        ('5b1e0000-0000-4000-8000-0000000000e2', '720db67d-edd7-5941-9160-d7f03e14fdac', 150, 'USD', '2026-12-22', '5b1e0000-0000-4000-8000-000000000002', 'Transaction', 'Part two', 'c0aba60e-5963-4528-b19b-4bcff0a2a048', now(), now());
+      INSERT INTO taggings (id, tag_id, taggable_id, taggable_type, created_at, updated_at) VALUES
+        ('5b1e0000-0000-4000-8000-0000000000a1', 'b6a70f99-d077-5de1-8522-725ced0fdfbb', '5b1e0000-0000-4000-8000-000000000001', 'Transaction', now(), now());
+      UPDATE entries SET excluded = true WHERE id = 'c0aba60e-5963-4528-b19b-4bcff0a2a048';
+
+  - name: "transaction: delete a split part is refused (admin)"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/transactions/5b1e0000-0000-4000-8000-0000000000e1
+    setup_sql: |
+      INSERT INTO transactions (id, kind, created_at, updated_at) VALUES
+        ('5b1e0000-0000-4000-8000-000000000001', 'standard', now(), now()),
+        ('5b1e0000-0000-4000-8000-000000000002', 'standard', now(), now());
+      INSERT INTO entries (id, account_id, amount, currency, date, entryable_id, entryable_type, name, parent_entry_id, created_at, updated_at) VALUES
+        ('5b1e0000-0000-4000-8000-0000000000e1', '720db67d-edd7-5941-9160-d7f03e14fdac', 100, 'USD', '2026-12-22', '5b1e0000-0000-4000-8000-000000000001', 'Transaction', 'Part one', 'c0aba60e-5963-4528-b19b-4bcff0a2a048', now(), now()),
+        ('5b1e0000-0000-4000-8000-0000000000e2', '720db67d-edd7-5941-9160-d7f03e14fdac', 150, 'USD', '2026-12-22', '5b1e0000-0000-4000-8000-000000000002', 'Transaction', 'Part two', 'c0aba60e-5963-4528-b19b-4bcff0a2a048', now(), now());
+      INSERT INTO taggings (id, tag_id, taggable_id, taggable_type, created_at, updated_at) VALUES
+        ('5b1e0000-0000-4000-8000-0000000000a1', 'b6a70f99-d077-5de1-8522-725ced0fdfbb', '5b1e0000-0000-4000-8000-000000000001', 'Transaction', now(), now());
+      UPDATE entries SET excluded = true WHERE id = 'c0aba60e-5963-4528-b19b-4bcff0a2a048';
+
+  - name: "transaction: delete a confirmed transfer leg releases the other (admin)"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/transactions/c0aba60e-5963-4528-b19b-4bcff0a2a048
+    setup_sql: |
+      INSERT INTO transactions (id, kind, created_at, updated_at) VALUES ('7a4f0000-0000-4000-8000-000000000001', 'funds_movement', now(), now());
+      INSERT INTO entries (id, account_id, amount, currency, date, entryable_id, entryable_type, name, idempotency_key, created_at, updated_at) VALUES
+        ('7a4f0000-0000-4000-8000-0000000000e1', 'e78f39ef-f10d-543b-bcb0-783bc9c18cd9', -250, 'USD', '2026-12-22', '7a4f0000-0000-4000-8000-000000000001', 'Transaction', 'From checking', 'key-1', now(), now());
+      UPDATE transactions SET kind = 'funds_movement' WHERE id = '5dfe284c-efc2-4dad-86b3-92d892275506';
+      UPDATE entries SET idempotency_key = 'key-2' WHERE id = 'c0aba60e-5963-4528-b19b-4bcff0a2a048';
+      INSERT INTO transfers (id, inflow_transaction_id, outflow_transaction_id, status, created_at, updated_at) VALUES
+        ('7a4f0000-0000-4000-8000-0000000000f1', '7a4f0000-0000-4000-8000-000000000001', '5dfe284c-efc2-4dad-86b3-92d892275506', 'confirmed', now(), now());
+
+  - name: "transaction: delete a pending transfer leg (admin)"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/transactions/c0aba60e-5963-4528-b19b-4bcff0a2a048
+    setup_sql: |
+      INSERT INTO transactions (id, kind, created_at, updated_at) VALUES ('7a4f0000-0000-4000-8000-000000000001', 'funds_movement', now(), now());
+      INSERT INTO entries (id, account_id, amount, currency, date, entryable_id, entryable_type, name, idempotency_key, created_at, updated_at) VALUES
+        ('7a4f0000-0000-4000-8000-0000000000e1', 'e78f39ef-f10d-543b-bcb0-783bc9c18cd9', -250, 'USD', '2026-12-22', '7a4f0000-0000-4000-8000-000000000001', 'Transaction', 'From checking', 'key-1', now(), now());
+      UPDATE transactions SET kind = 'funds_movement' WHERE id = '5dfe284c-efc2-4dad-86b3-92d892275506';
+      UPDATE entries SET idempotency_key = 'key-2' WHERE id = 'c0aba60e-5963-4528-b19b-4bcff0a2a048';
+      INSERT INTO transfers (id, inflow_transaction_id, outflow_transaction_id, status, created_at, updated_at) VALUES
+        ('7a4f0000-0000-4000-8000-0000000000f1', '7a4f0000-0000-4000-8000-000000000001', '5dfe284c-efc2-4dad-86b3-92d892275506', 'pending', now(), now());
+
+  - name: "transaction: delete joins a pending sync (admin)"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b
+    setup_sql: |
+      INSERT INTO syncs (id, syncable_type, syncable_id, status, window_start_date, created_at, updated_at) VALUES
+        ('5c0c0000-0000-4000-8000-000000000001', 'Account', '720db67d-edd7-5941-9160-d7f03e14fdac', 'pending', '2026-12-20', now(), now());
+
+  - name: "transaction: delete flags a running sync (admin)"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b
+    setup_sql: |
+      INSERT INTO syncs (id, syncable_type, syncable_id, status, window_start_date, created_at, updated_at) VALUES
+        ('5c0c0000-0000-4000-8000-000000000001', 'Account', '720db67d-edd7-5941-9160-d7f03e14fdac', 'syncing', NULL, now(), now());
+
+  - name: "transaction: delete on a read-only share (member)"
+    cookie: member
+    method: DELETE
+    path: /api/v1/transactions/156a6d2f-fed5-5696-b557-6c0fbc85d437
+
+  - name: "transaction: delete on a read_write share (member)"
+    cookie: member
+    method: DELETE
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b
+    setup_sql: |
+      UPDATE account_shares SET permission = 'read_write' WHERE user_id = 'd89a82f3-8140-56df-95b8-e286c0cf8e8e' AND account_id = '720db67d-edd7-5941-9160-d7f03e14fdac';
+
+  - name: "transaction: delete on an unshared account (member)"
+    cookie: member
+    method: DELETE
+    path: /api/v1/transactions/2fcc84e4-db17-412a-b215-d533ce64dc13
+
+  - name: "transaction: delete not found (admin)"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/transactions/0e9b2c5a-1111-4222-8333-444455556666
+
+  - name: "transaction: delete without a CSRF token (admin)"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b
+    headers: {"X-CSRF-Token": ""}
+
+  - name: "transaction: delete without a session (member)"
+    cookie: member
+    method: DELETE
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b
+    drop_cookies: ["session_token"]
+
+  - name: "transaction: bulk date and tags (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/transactions/bulk_update
+    body: {"transaction_ids": ["95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b", "c0aba60e-5963-4528-b19b-4bcff0a2a048"], "date": "2026-12-01", "tag_ids": ["b6a70f99-d077-5de1-8522-725ced0fdfbb"]}
+
+  - name: "transaction: bulk category and tags loses the category lock as Rails does (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/transactions/bulk_update
+    body: {"transaction_ids": ["c0aba60e-5963-4528-b19b-4bcff0a2a048"], "category_id": "b9e1e220-a3e4-539f-81ee-03ef49f1b64b", "tag_ids": ["b6a70f99-d077-5de1-8522-725ced0fdfbb"]}
+
+  - name: "transaction: bulk date and no tags (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/transactions/bulk_update
+    body: {"transaction_ids": ["95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b"], "date": "2026-12-01", "tag_ids": []}
+
+  - name: "transaction: bulk category and notes (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/transactions/bulk_update
+    body: {"transaction_ids": ["95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b", "c0aba60e-5963-4528-b19b-4bcff0a2a048", "2fcc84e4-db17-412a-b215-d533ce64dc13"], "category_id": "b9e1e220-a3e4-539f-81ee-03ef49f1b64b", "notes": "hi"}
+
+  - name: "transaction: bulk name and merchant (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/transactions/bulk_update
+    body: {"transaction_ids": ["95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b", "c0aba60e-5963-4528-b19b-4bcff0a2a048"], "name": "Same", "merchant_id": "7994fbef-1110-5334-b430-6385a5315894"}
+
+  - name: "transaction: bulk unchanged values still count (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/transactions/bulk_update
+    body: {"transaction_ids": ["95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b"], "name": "Starbucks"}
+
+  - name: "transaction: bulk dates across accounts (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/transactions/bulk_update
+    body: {"transaction_ids": ["95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b", "2fcc84e4-db17-412a-b215-d533ce64dc13"], "date": "2026-11-30"}
+
+  - name: "transaction: bulk future date schedules syncs in the family's zone (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/transactions/bulk_update
+    body: {"transaction_ids": ["95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b", "c0aba60e-5963-4528-b19b-4bcff0a2a048"], "date": "2027-01-05"}
+    setup_sql: |
+      UPDATE families SET timezone = 'Pacific/Auckland' WHERE id = '0b631e3a-088a-52b3-a227-d61eba1c12fd';
+
+  - name: "transaction: bulk member changes full control, leaves read-only and unshared (member)"
+    cookie: member
+    method: POST
+    path: /api/v1/transactions/bulk_update
+    body: {"transaction_ids": ["95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b", "2fcc84e4-db17-412a-b215-d533ce64dc13", "156a6d2f-fed5-5696-b557-6c0fbc85d437"], "name": "Member"}
+
+  - name: "transaction: bulk read_write share only annotates (member)"
+    cookie: member
+    method: POST
+    path: /api/v1/transactions/bulk_update
+    body: {"transaction_ids": ["95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b", "c0aba60e-5963-4528-b19b-4bcff0a2a048"], "date": "2026-12-01", "notes": "n", "category_id": "b9e1e220-a3e4-539f-81ee-03ef49f1b64b"}
+    setup_sql: |
+      UPDATE account_shares SET permission = 'read_write' WHERE user_id = 'd89a82f3-8140-56df-95b8-e286c0cf8e8e' AND account_id = '720db67d-edd7-5941-9160-d7f03e14fdac';
+
+  - name: "transaction: bulk read_write share with only a name changes nothing (member)"
+    cookie: member
+    method: POST
+    path: /api/v1/transactions/bulk_update
+    body: {"transaction_ids": ["95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b"], "name": "x"}
+    setup_sql: |
+      UPDATE account_shares SET permission = 'read_write' WHERE user_id = 'd89a82f3-8140-56df-95b8-e286c0cf8e8e' AND account_id = '720db67d-edd7-5941-9160-d7f03e14fdac';
+
+  - name: "transaction: bulk skips the split parent and keeps the part's date (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/transactions/bulk_update
+    body: {"transaction_ids": ["c0aba60e-5963-4528-b19b-4bcff0a2a048", "5b1e0000-0000-4000-8000-0000000000e1"], "date": "2026-12-01", "notes": "n"}
+    setup_sql: |
+      INSERT INTO transactions (id, kind, created_at, updated_at) VALUES
+        ('5b1e0000-0000-4000-8000-000000000001', 'standard', now(), now()),
+        ('5b1e0000-0000-4000-8000-000000000002', 'standard', now(), now());
+      INSERT INTO entries (id, account_id, amount, currency, date, entryable_id, entryable_type, name, parent_entry_id, created_at, updated_at) VALUES
+        ('5b1e0000-0000-4000-8000-0000000000e1', '720db67d-edd7-5941-9160-d7f03e14fdac', 100, 'USD', '2026-12-22', '5b1e0000-0000-4000-8000-000000000001', 'Transaction', 'Part one', 'c0aba60e-5963-4528-b19b-4bcff0a2a048', now(), now()),
+        ('5b1e0000-0000-4000-8000-0000000000e2', '720db67d-edd7-5941-9160-d7f03e14fdac', 150, 'USD', '2026-12-22', '5b1e0000-0000-4000-8000-000000000002', 'Transaction', 'Part two', 'c0aba60e-5963-4528-b19b-4bcff0a2a048', now(), now());
+      INSERT INTO taggings (id, tag_id, taggable_id, taggable_type, created_at, updated_at) VALUES
+        ('5b1e0000-0000-4000-8000-0000000000a1', 'b6a70f99-d077-5de1-8522-725ced0fdfbb', '5b1e0000-0000-4000-8000-000000000001', 'Transaction', now(), now());
+      UPDATE entries SET excluded = true WHERE id = 'c0aba60e-5963-4528-b19b-4bcff0a2a048';
+
+  - name: "transaction: bulk transfer leg keeps its date and takes the category (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/transactions/bulk_update
+    body: {"transaction_ids": ["95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b", "c0aba60e-5963-4528-b19b-4bcff0a2a048"], "date": "2026-12-01", "category_id": "b9e1e220-a3e4-539f-81ee-03ef49f1b64b", "merchant_id": "7994fbef-1110-5334-b430-6385a5315894"}
+    setup_sql: |
+      INSERT INTO transactions (id, kind, created_at, updated_at) VALUES ('7a4f0000-0000-4000-8000-000000000001', 'funds_movement', now(), now());
+      INSERT INTO entries (id, account_id, amount, currency, date, entryable_id, entryable_type, name, idempotency_key, created_at, updated_at) VALUES
+        ('7a4f0000-0000-4000-8000-0000000000e1', 'e78f39ef-f10d-543b-bcb0-783bc9c18cd9', -250, 'USD', '2026-12-22', '7a4f0000-0000-4000-8000-000000000001', 'Transaction', 'From checking', 'key-1', now(), now());
+      UPDATE transactions SET kind = 'funds_movement' WHERE id = '5dfe284c-efc2-4dad-86b3-92d892275506';
+      UPDATE entries SET idempotency_key = 'key-2' WHERE id = 'c0aba60e-5963-4528-b19b-4bcff0a2a048';
+      INSERT INTO transfers (id, inflow_transaction_id, outflow_transaction_id, status, created_at, updated_at) VALUES
+        ('7a4f0000-0000-4000-8000-0000000000f1', '7a4f0000-0000-4000-8000-000000000001', '5dfe284c-efc2-4dad-86b3-92d892275506', 'confirmed', now(), now());
+
+  - name: "transaction: bulk transfer leg ignores a merchant (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/transactions/bulk_update
+    body: {"transaction_ids": ["c0aba60e-5963-4528-b19b-4bcff0a2a048"], "merchant_id": "7994fbef-1110-5334-b430-6385a5315894"}
+    setup_sql: |
+      INSERT INTO transactions (id, kind, created_at, updated_at) VALUES ('7a4f0000-0000-4000-8000-000000000001', 'funds_movement', now(), now());
+      INSERT INTO entries (id, account_id, amount, currency, date, entryable_id, entryable_type, name, idempotency_key, created_at, updated_at) VALUES
+        ('7a4f0000-0000-4000-8000-0000000000e1', 'e78f39ef-f10d-543b-bcb0-783bc9c18cd9', -250, 'USD', '2026-12-22', '7a4f0000-0000-4000-8000-000000000001', 'Transaction', 'From checking', 'key-1', now(), now());
+      UPDATE transactions SET kind = 'funds_movement' WHERE id = '5dfe284c-efc2-4dad-86b3-92d892275506';
+      UPDATE entries SET idempotency_key = 'key-2' WHERE id = 'c0aba60e-5963-4528-b19b-4bcff0a2a048';
+      INSERT INTO transfers (id, inflow_transaction_id, outflow_transaction_id, status, created_at, updated_at) VALUES
+        ('7a4f0000-0000-4000-8000-0000000000f1', '7a4f0000-0000-4000-8000-000000000001', '5dfe284c-efc2-4dad-86b3-92d892275506', 'confirmed', now(), now());
+
+  - name: "transaction: bulk joins a pending sync (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/transactions/bulk_update
+    body: {"transaction_ids": ["95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b"], "date": "2026-12-01"}
+    setup_sql: |
+      INSERT INTO syncs (id, syncable_type, syncable_id, status, window_start_date, created_at, updated_at) VALUES
+        ('5c0c0000-0000-4000-8000-000000000001', 'Account', '720db67d-edd7-5941-9160-d7f03e14fdac', 'pending', '2026-12-20', now(), now());
+
+  - name: "transaction: bulk unknown and malformed ids are ignored (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/transactions/bulk_update
+    body: {"transaction_ids": ["0e9b2c5a-1111-4222-8333-444455556666", "nope", "95BD23E2-D6B8-5FF8-8F8C-E4BDB366A28B"], "notes": "n"}
+
+  - name: "transaction: bulk with no accessible ids (member)"
+    cookie: member
+    method: POST
+    path: /api/v1/transactions/bulk_update
+    body: {"transaction_ids": ["2fcc84e4-db17-412a-b215-d533ce64dc13"], "notes": "n"}
+
+  - name: "transaction: bulk 100 ids (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/transactions/bulk_update
+    body: {"transaction_ids": ["95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b", "00000000-0000-4000-8000-000000000000", "00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002", "00000000-0000-4000-8000-000000000003", "00000000-0000-4000-8000-000000000004", "00000000-0000-4000-8000-000000000005", "00000000-0000-4000-8000-000000000006", "00000000-0000-4000-8000-000000000007", "00000000-0000-4000-8000-000000000008", "00000000-0000-4000-8000-000000000009", "00000000-0000-4000-8000-000000000010", "00000000-0000-4000-8000-000000000011", "00000000-0000-4000-8000-000000000012", "00000000-0000-4000-8000-000000000013", "00000000-0000-4000-8000-000000000014", "00000000-0000-4000-8000-000000000015", "00000000-0000-4000-8000-000000000016", "00000000-0000-4000-8000-000000000017", "00000000-0000-4000-8000-000000000018", "00000000-0000-4000-8000-000000000019", "00000000-0000-4000-8000-000000000020", "00000000-0000-4000-8000-000000000021", "00000000-0000-4000-8000-000000000022", "00000000-0000-4000-8000-000000000023", "00000000-0000-4000-8000-000000000024", "00000000-0000-4000-8000-000000000025", "00000000-0000-4000-8000-000000000026", "00000000-0000-4000-8000-000000000027", "00000000-0000-4000-8000-000000000028", "00000000-0000-4000-8000-000000000029", "00000000-0000-4000-8000-000000000030", "00000000-0000-4000-8000-000000000031", "00000000-0000-4000-8000-000000000032", "00000000-0000-4000-8000-000000000033", "00000000-0000-4000-8000-000000000034", "00000000-0000-4000-8000-000000000035", "00000000-0000-4000-8000-000000000036", "00000000-0000-4000-8000-000000000037", "00000000-0000-4000-8000-000000000038", "00000000-0000-4000-8000-000000000039", "00000000-0000-4000-8000-000000000040", "00000000-0000-4000-8000-000000000041", "00000000-0000-4000-8000-000000000042", "00000000-0000-4000-8000-000000000043", "00000000-0000-4000-8000-000000000044", "00000000-0000-4000-8000-000000000045", "00000000-0000-4000-8000-000000000046", "00000000-0000-4000-8000-000000000047", "00000000-0000-4000-8000-000000000048", "00000000-0000-4000-8000-000000000049", "00000000-0000-4000-8000-000000000050", "00000000-0000-4000-8000-000000000051", "00000000-0000-4000-8000-000000000052", "00000000-0000-4000-8000-000000000053", "00000000-0000-4000-8000-000000000054", "00000000-0000-4000-8000-000000000055", "00000000-0000-4000-8000-000000000056", "00000000-0000-4000-8000-000000000057", "00000000-0000-4000-8000-000000000058", "00000000-0000-4000-8000-000000000059", "00000000-0000-4000-8000-000000000060", "00000000-0000-4000-8000-000000000061", "00000000-0000-4000-8000-000000000062", "00000000-0000-4000-8000-000000000063", "00000000-0000-4000-8000-000000000064", "00000000-0000-4000-8000-000000000065", "00000000-0000-4000-8000-000000000066", "00000000-0000-4000-8000-000000000067", "00000000-0000-4000-8000-000000000068", "00000000-0000-4000-8000-000000000069", "00000000-0000-4000-8000-000000000070", "00000000-0000-4000-8000-000000000071", "00000000-0000-4000-8000-000000000072", "00000000-0000-4000-8000-000000000073", "00000000-0000-4000-8000-000000000074", "00000000-0000-4000-8000-000000000075", "00000000-0000-4000-8000-000000000076", "00000000-0000-4000-8000-000000000077", "00000000-0000-4000-8000-000000000078", "00000000-0000-4000-8000-000000000079", "00000000-0000-4000-8000-000000000080", "00000000-0000-4000-8000-000000000081", "00000000-0000-4000-8000-000000000082", "00000000-0000-4000-8000-000000000083", "00000000-0000-4000-8000-000000000084", "00000000-0000-4000-8000-000000000085", "00000000-0000-4000-8000-000000000086", "00000000-0000-4000-8000-000000000087", "00000000-0000-4000-8000-000000000088", "00000000-0000-4000-8000-000000000089", "00000000-0000-4000-8000-000000000090", "00000000-0000-4000-8000-000000000091", "00000000-0000-4000-8000-000000000092", "00000000-0000-4000-8000-000000000093", "00000000-0000-4000-8000-000000000094", "00000000-0000-4000-8000-000000000095", "00000000-0000-4000-8000-000000000096", "00000000-0000-4000-8000-000000000097", "00000000-0000-4000-8000-000000000098"], "notes": "n"}
+
+  - name: "transaction: bulk refuses no changes (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/transactions/bulk_update
+    body: {"transaction_ids": ["95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b"]}
+
+  - name: "transaction: bulk refuses blank notes (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/transactions/bulk_update
+    body: {"transaction_ids": ["95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b"], "notes": " "}
+
+  - name: "transaction: bulk refuses a null category (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/transactions/bulk_update
+    body: {"transaction_ids": ["95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b"], "category_id": null}
+
+  - name: "transaction: bulk refuses a false merchant (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/transactions/bulk_update
+    body: {"transaction_ids": ["95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b"], "merchant_id": false}
+
+  - name: "transaction: bulk refuses no ids (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/transactions/bulk_update
+    body: {"notes": "n"}
+
+  - name: "transaction: bulk refuses an empty id list (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/transactions/bulk_update
+    body: {"transaction_ids": [], "notes": "n"}
+
+  - name: "transaction: bulk refuses ids that are no list (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/transactions/bulk_update
+    body: {"transaction_ids": "95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b", "notes": "n"}
+
+  - name: "transaction: bulk refuses 101 ids (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/transactions/bulk_update
+    body: {"transaction_ids": ["00000000-0000-4000-8000-000000000000", "00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002", "00000000-0000-4000-8000-000000000003", "00000000-0000-4000-8000-000000000004", "00000000-0000-4000-8000-000000000005", "00000000-0000-4000-8000-000000000006", "00000000-0000-4000-8000-000000000007", "00000000-0000-4000-8000-000000000008", "00000000-0000-4000-8000-000000000009", "00000000-0000-4000-8000-000000000010", "00000000-0000-4000-8000-000000000011", "00000000-0000-4000-8000-000000000012", "00000000-0000-4000-8000-000000000013", "00000000-0000-4000-8000-000000000014", "00000000-0000-4000-8000-000000000015", "00000000-0000-4000-8000-000000000016", "00000000-0000-4000-8000-000000000017", "00000000-0000-4000-8000-000000000018", "00000000-0000-4000-8000-000000000019", "00000000-0000-4000-8000-000000000020", "00000000-0000-4000-8000-000000000021", "00000000-0000-4000-8000-000000000022", "00000000-0000-4000-8000-000000000023", "00000000-0000-4000-8000-000000000024", "00000000-0000-4000-8000-000000000025", "00000000-0000-4000-8000-000000000026", "00000000-0000-4000-8000-000000000027", "00000000-0000-4000-8000-000000000028", "00000000-0000-4000-8000-000000000029", "00000000-0000-4000-8000-000000000030", "00000000-0000-4000-8000-000000000031", "00000000-0000-4000-8000-000000000032", "00000000-0000-4000-8000-000000000033", "00000000-0000-4000-8000-000000000034", "00000000-0000-4000-8000-000000000035", "00000000-0000-4000-8000-000000000036", "00000000-0000-4000-8000-000000000037", "00000000-0000-4000-8000-000000000038", "00000000-0000-4000-8000-000000000039", "00000000-0000-4000-8000-000000000040", "00000000-0000-4000-8000-000000000041", "00000000-0000-4000-8000-000000000042", "00000000-0000-4000-8000-000000000043", "00000000-0000-4000-8000-000000000044", "00000000-0000-4000-8000-000000000045", "00000000-0000-4000-8000-000000000046", "00000000-0000-4000-8000-000000000047", "00000000-0000-4000-8000-000000000048", "00000000-0000-4000-8000-000000000049", "00000000-0000-4000-8000-000000000050", "00000000-0000-4000-8000-000000000051", "00000000-0000-4000-8000-000000000052", "00000000-0000-4000-8000-000000000053", "00000000-0000-4000-8000-000000000054", "00000000-0000-4000-8000-000000000055", "00000000-0000-4000-8000-000000000056", "00000000-0000-4000-8000-000000000057", "00000000-0000-4000-8000-000000000058", "00000000-0000-4000-8000-000000000059", "00000000-0000-4000-8000-000000000060", "00000000-0000-4000-8000-000000000061", "00000000-0000-4000-8000-000000000062", "00000000-0000-4000-8000-000000000063", "00000000-0000-4000-8000-000000000064", "00000000-0000-4000-8000-000000000065", "00000000-0000-4000-8000-000000000066", "00000000-0000-4000-8000-000000000067", "00000000-0000-4000-8000-000000000068", "00000000-0000-4000-8000-000000000069", "00000000-0000-4000-8000-000000000070", "00000000-0000-4000-8000-000000000071", "00000000-0000-4000-8000-000000000072", "00000000-0000-4000-8000-000000000073", "00000000-0000-4000-8000-000000000074", "00000000-0000-4000-8000-000000000075", "00000000-0000-4000-8000-000000000076", "00000000-0000-4000-8000-000000000077", "00000000-0000-4000-8000-000000000078", "00000000-0000-4000-8000-000000000079", "00000000-0000-4000-8000-000000000080", "00000000-0000-4000-8000-000000000081", "00000000-0000-4000-8000-000000000082", "00000000-0000-4000-8000-000000000083", "00000000-0000-4000-8000-000000000084", "00000000-0000-4000-8000-000000000085", "00000000-0000-4000-8000-000000000086", "00000000-0000-4000-8000-000000000087", "00000000-0000-4000-8000-000000000088", "00000000-0000-4000-8000-000000000089", "00000000-0000-4000-8000-000000000090", "00000000-0000-4000-8000-000000000091", "00000000-0000-4000-8000-000000000092", "00000000-0000-4000-8000-000000000093", "00000000-0000-4000-8000-000000000094", "00000000-0000-4000-8000-000000000095", "00000000-0000-4000-8000-000000000096", "00000000-0000-4000-8000-000000000097", "00000000-0000-4000-8000-000000000098", "00000000-0000-4000-8000-000000000099", "00000000-0000-4000-8000-000000000100"], "notes": "n"}
+
+  - name: "transaction: bulk refuses an unknown tag (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/transactions/bulk_update
+    body: {"transaction_ids": ["95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b"], "tag_ids": ["0e9b2c5a-1111-4222-8333-444455556666"]}
+
+  - name: "transaction: bulk refuses a bad date (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/transactions/bulk_update
+    body: {"transaction_ids": ["95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b"], "date": "x"}
+
+  - name: "transaction: bulk refuses a date older than 30 years (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/transactions/bulk_update
+    body: {"transaction_ids": ["95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b"], "date": "1980-05-05"}
+
+  - name: "transaction: bulk refuses an amount, which bulk does not change (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/transactions/bulk_update
+    body: {"transaction_ids": ["95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b"], "amount": "3"}
+
+  - name: "transaction: bulk without a CSRF token (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/transactions/bulk_update
+    body: {"transaction_ids": ["95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b"], "notes": "n"}
+    headers: {"X-CSRF-Token": ""}
+
+  - name: "transaction: bulk without a session (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/transactions/bulk_update
+    body: {"transaction_ids": ["95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b"], "notes": "n"}
+    drop_cookies: ["session_token"]
+
+  - name: "transaction: bulk delete two entries of one account (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/transactions/bulk_delete
+    body: {"transaction_ids": ["95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b", "c0aba60e-5963-4528-b19b-4bcff0a2a048"]}
+
+  - name: "transaction: bulk delete across accounts (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/transactions/bulk_delete
+    body: {"transaction_ids": ["95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b", "2fcc84e4-db17-412a-b215-d533ce64dc13", "156a6d2f-fed5-5696-b557-6c0fbc85d437"]}
+
+  - name: "transaction: bulk delete as member leaves read-only and unshared (member)"
+    cookie: member
+    method: POST
+    path: /api/v1/transactions/bulk_delete
+    body: {"transaction_ids": ["95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b", "2fcc84e4-db17-412a-b215-d533ce64dc13", "156a6d2f-fed5-5696-b557-6c0fbc85d437"]}
+
+  - name: "transaction: bulk delete on a read_write share (member)"
+    cookie: member
+    method: POST
+    path: /api/v1/transactions/bulk_delete
+    body: {"transaction_ids": ["95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b"]}
+    setup_sql: |
+      UPDATE account_shares SET permission = 'read_write' WHERE user_id = 'd89a82f3-8140-56df-95b8-e286c0cf8e8e' AND account_id = '720db67d-edd7-5941-9160-d7f03e14fdac';
+
+  - name: "transaction: bulk delete skips split parts (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/transactions/bulk_delete
+    body: {"transaction_ids": ["5b1e0000-0000-4000-8000-0000000000e1"]}
+    setup_sql: |
+      INSERT INTO transactions (id, kind, created_at, updated_at) VALUES
+        ('5b1e0000-0000-4000-8000-000000000001', 'standard', now(), now()),
+        ('5b1e0000-0000-4000-8000-000000000002', 'standard', now(), now());
+      INSERT INTO entries (id, account_id, amount, currency, date, entryable_id, entryable_type, name, parent_entry_id, created_at, updated_at) VALUES
+        ('5b1e0000-0000-4000-8000-0000000000e1', '720db67d-edd7-5941-9160-d7f03e14fdac', 100, 'USD', '2026-12-22', '5b1e0000-0000-4000-8000-000000000001', 'Transaction', 'Part one', 'c0aba60e-5963-4528-b19b-4bcff0a2a048', now(), now()),
+        ('5b1e0000-0000-4000-8000-0000000000e2', '720db67d-edd7-5941-9160-d7f03e14fdac', 150, 'USD', '2026-12-22', '5b1e0000-0000-4000-8000-000000000002', 'Transaction', 'Part two', 'c0aba60e-5963-4528-b19b-4bcff0a2a048', now(), now());
+      INSERT INTO taggings (id, tag_id, taggable_id, taggable_type, created_at, updated_at) VALUES
+        ('5b1e0000-0000-4000-8000-0000000000a1', 'b6a70f99-d077-5de1-8522-725ced0fdfbb', '5b1e0000-0000-4000-8000-000000000001', 'Transaction', now(), now());
+      UPDATE entries SET excluded = true WHERE id = 'c0aba60e-5963-4528-b19b-4bcff0a2a048';
+
+  - name: "transaction: bulk delete a split parent (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/transactions/bulk_delete
+    body: {"transaction_ids": ["c0aba60e-5963-4528-b19b-4bcff0a2a048"]}
+    setup_sql: |
+      INSERT INTO transactions (id, kind, created_at, updated_at) VALUES
+        ('5b1e0000-0000-4000-8000-000000000001', 'standard', now(), now()),
+        ('5b1e0000-0000-4000-8000-000000000002', 'standard', now(), now());
+      INSERT INTO entries (id, account_id, amount, currency, date, entryable_id, entryable_type, name, parent_entry_id, created_at, updated_at) VALUES
+        ('5b1e0000-0000-4000-8000-0000000000e1', '720db67d-edd7-5941-9160-d7f03e14fdac', 100, 'USD', '2026-12-22', '5b1e0000-0000-4000-8000-000000000001', 'Transaction', 'Part one', 'c0aba60e-5963-4528-b19b-4bcff0a2a048', now(), now()),
+        ('5b1e0000-0000-4000-8000-0000000000e2', '720db67d-edd7-5941-9160-d7f03e14fdac', 150, 'USD', '2026-12-22', '5b1e0000-0000-4000-8000-000000000002', 'Transaction', 'Part two', 'c0aba60e-5963-4528-b19b-4bcff0a2a048', now(), now());
+      INSERT INTO taggings (id, tag_id, taggable_id, taggable_type, created_at, updated_at) VALUES
+        ('5b1e0000-0000-4000-8000-0000000000a1', 'b6a70f99-d077-5de1-8522-725ced0fdfbb', '5b1e0000-0000-4000-8000-000000000001', 'Transaction', now(), now());
+      UPDATE entries SET excluded = true WHERE id = 'c0aba60e-5963-4528-b19b-4bcff0a2a048';
+
+  - name: "transaction: bulk delete both transfer legs (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/transactions/bulk_delete
+    body: {"transaction_ids": ["c0aba60e-5963-4528-b19b-4bcff0a2a048", "7a4f0000-0000-4000-8000-0000000000e1"]}
+    setup_sql: |
+      INSERT INTO transactions (id, kind, created_at, updated_at) VALUES ('7a4f0000-0000-4000-8000-000000000001', 'funds_movement', now(), now());
+      INSERT INTO entries (id, account_id, amount, currency, date, entryable_id, entryable_type, name, idempotency_key, created_at, updated_at) VALUES
+        ('7a4f0000-0000-4000-8000-0000000000e1', 'e78f39ef-f10d-543b-bcb0-783bc9c18cd9', -250, 'USD', '2026-12-22', '7a4f0000-0000-4000-8000-000000000001', 'Transaction', 'From checking', 'key-1', now(), now());
+      UPDATE transactions SET kind = 'funds_movement' WHERE id = '5dfe284c-efc2-4dad-86b3-92d892275506';
+      UPDATE entries SET idempotency_key = 'key-2' WHERE id = 'c0aba60e-5963-4528-b19b-4bcff0a2a048';
+      INSERT INTO transfers (id, inflow_transaction_id, outflow_transaction_id, status, created_at, updated_at) VALUES
+        ('7a4f0000-0000-4000-8000-0000000000f1', '7a4f0000-0000-4000-8000-000000000001', '5dfe284c-efc2-4dad-86b3-92d892275506', 'confirmed', now(), now());
+
+  - name: "transaction: bulk delete joins a running sync with a window (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/transactions/bulk_delete
+    body: {"transaction_ids": ["95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b"]}
+    setup_sql: |
+      INSERT INTO syncs (id, syncable_type, syncable_id, status, window_start_date, created_at, updated_at) VALUES
+        ('5c0c0000-0000-4000-8000-000000000001', 'Account', '720db67d-edd7-5941-9160-d7f03e14fdac', 'syncing', '2026-12-20', now(), now());
+
+  - name: "transaction: bulk delete joins a running full sync (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/transactions/bulk_delete
+    body: {"transaction_ids": ["95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b"]}
+    setup_sql: |
+      INSERT INTO syncs (id, syncable_type, syncable_id, status, window_start_date, created_at, updated_at) VALUES
+        ('5c0c0000-0000-4000-8000-000000000001', 'Account', '720db67d-edd7-5941-9160-d7f03e14fdac', 'syncing', NULL, now(), now());
+
+  - name: "transaction: bulk delete nothing found (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/transactions/bulk_delete
+    body: {"transaction_ids": ["0e9b2c5a-1111-4222-8333-444455556666"]}
+
+  - name: "transaction: bulk delete refuses no ids (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/transactions/bulk_delete
+    body: {}
+
+  - name: "transaction: bulk delete refuses ids that are numbers (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/transactions/bulk_delete
+    body: {"transaction_ids": [1, 2]}
+
+  - name: "transaction: bulk delete without a CSRF token (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/transactions/bulk_delete
+    body: {"transaction_ids": ["95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b"]}
+    headers: {"X-CSRF-Token": ""}
+
+  - name: "transaction: unlock (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/transactions/c0aba60e-5963-4528-b19b-4bcff0a2a048/unlock
+    setup_sql: |
+      UPDATE entries SET user_modified = true, import_locked = true, locked_attributes = '{"name": "2026-12-01T00:00:00.000Z"}' WHERE id = 'c0aba60e-5963-4528-b19b-4bcff0a2a048';
+      UPDATE transactions SET locked_attributes = '{"category_id": "2026-12-01T00:00:00.000Z", "tag_ids": "2026-12-01T00:00:00.000Z"}' WHERE id = '5dfe284c-efc2-4dad-86b3-92d892275506';
+
+  - name: "transaction: unlock with nothing locked writes nothing (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/transactions/c0aba60e-5963-4528-b19b-4bcff0a2a048/unlock
+
+  - name: "transaction: unlock a transaction lock only (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b/unlock
+
+  - name: "transaction: unlock on a full_control share (member)"
+    cookie: member
+    method: POST
+    path: /api/v1/transactions/c0aba60e-5963-4528-b19b-4bcff0a2a048/unlock
+    setup_sql: |
+      UPDATE entries SET user_modified = true, import_locked = true, locked_attributes = '{"name": "2026-12-01T00:00:00.000Z"}' WHERE id = 'c0aba60e-5963-4528-b19b-4bcff0a2a048';
+      UPDATE transactions SET locked_attributes = '{"category_id": "2026-12-01T00:00:00.000Z", "tag_ids": "2026-12-01T00:00:00.000Z"}' WHERE id = '5dfe284c-efc2-4dad-86b3-92d892275506';
+
+  - name: "transaction: unlock on a read_write share (member)"
+    cookie: member
+    method: POST
+    path: /api/v1/transactions/c0aba60e-5963-4528-b19b-4bcff0a2a048/unlock
+    setup_sql: |
+      UPDATE account_shares SET permission = 'read_write' WHERE user_id = 'd89a82f3-8140-56df-95b8-e286c0cf8e8e' AND account_id = '720db67d-edd7-5941-9160-d7f03e14fdac';
+      UPDATE entries SET user_modified = true, import_locked = true, locked_attributes = '{"name": "2026-12-01T00:00:00.000Z"}' WHERE id = 'c0aba60e-5963-4528-b19b-4bcff0a2a048';
+      UPDATE transactions SET locked_attributes = '{"category_id": "2026-12-01T00:00:00.000Z", "tag_ids": "2026-12-01T00:00:00.000Z"}' WHERE id = '5dfe284c-efc2-4dad-86b3-92d892275506';
+
+  - name: "transaction: unlock on a read-only share (member)"
+    cookie: member
+    method: POST
+    path: /api/v1/transactions/156a6d2f-fed5-5696-b557-6c0fbc85d437/unlock
+
+  - name: "transaction: unlock on an unshared account (member)"
+    cookie: member
+    method: POST
+    path: /api/v1/transactions/2fcc84e4-db17-412a-b215-d533ce64dc13/unlock
+
+  - name: "transaction: unlock not found (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/transactions/0e9b2c5a-1111-4222-8333-444455556666/unlock
+
+  - name: "transaction: unlock null locked_attributes (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/transactions/c0aba60e-5963-4528-b19b-4bcff0a2a048/unlock
+    setup_sql: |
+      UPDATE entries SET locked_attributes = NULL WHERE id = 'c0aba60e-5963-4528-b19b-4bcff0a2a048';
+      UPDATE transactions SET locked_attributes = NULL WHERE id = '5dfe284c-efc2-4dad-86b3-92d892275506';
+
+  - name: "transaction: unlock without a CSRF token (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/transactions/c0aba60e-5963-4528-b19b-4bcff0a2a048/unlock
+    headers: {"X-CSRF-Token": ""}
