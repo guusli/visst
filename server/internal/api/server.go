@@ -97,6 +97,16 @@ func (s *Server) Handler(rails http.Handler) http.Handler {
 	mux.Handle("POST /api/v1/accounts/{account_id}/balance_updates", s.writeRoute(s.createBalanceUpdate))
 	mux.Handle("PATCH /api/v1/balance_updates/{id}", s.writeRoute(s.updateBalanceUpdate))
 	mux.Handle("DELETE /api/v1/balance_updates/{id}", s.writeRoute(s.destroyBalanceUpdate))
+	// household writes
+	mux.Handle("PATCH /api/v1/me", s.writeRoute(s.updateMe))
+	mux.Handle("PATCH /api/v1/family", s.writeRoute(s.updateFamily))
+	mux.Handle("DELETE /api/v1/family/members/{id}", s.writeRoute(s.destroyMember))
+	mux.Handle("POST /api/v1/family/invitations", s.writeRoute(s.createInvitation))
+	mux.Handle("DELETE /api/v1/family/invitations/{id}", s.writeRoute(s.destroyInvitation))
+	mux.Handle("POST /api/v1/family/clear_cache", s.writeRoute(s.clearCache))
+	mux.Handle("PATCH /api/v1/server_settings", s.writeRoute(s.updateServerSettings))
+	mux.Handle("POST /api/v1/sync", s.writeRoute(s.createSync))
+	mux.Handle("DELETE /api/v1/sync", s.writeRoute(s.destroySync))
 	return mux
 }
 

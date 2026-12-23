@@ -1,0 +1,835 @@
+# Household writes: /me, /family (members, invitations, cache), server
+# settings and the family sync. See README.md next to this file.
+# Fixture ids (visst_spike): the Dylan family 0b631e3a-…; admin Bob Dylan
+# e9de5199-…; member Jakob Dylan d89a82f3-…; another family e399eaed-… with
+# its own users and the only super admin aa15c1ed-….
+#
+# Every response with csrf_token (PATCH /me) masks it with a random pad in
+# Rails too, so that field is left out.
+cases:
+  # ---------------------------------------------------------------- PATCH /me
+  - name: "me: names (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/me
+    body: { first_name: "  Robert ", last_name: "Zimmerman" }
+    ignore_body: [csrf_token]
+
+  - name: "me: theme, ai, period (member)"
+    cookie: member
+    method: PATCH
+    path: /api/v1/me
+    body: { theme: dark, ai_enabled: false, default_period: last_7_days }
+    ignore_body: [csrf_token]
+
+  - name: "me: blank names become null (member)"
+    cookie: member
+    method: PATCH
+    path: /api/v1/me
+    body: { first_name: "   ", last_name: "" }
+    ignore_body: [csrf_token]
+
+  - name: "me: same values change nothing (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/me
+    body: { first_name: Bob, last_name: Dylan, theme: system, ai_enabled: true, default_period: last_30_days }
+    ignore_body: [csrf_token]
+
+  - name: "me: empty body (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/me
+    ignore_body: [csrf_token]
+
+  - name: "me: same email in other case and spaces is no change (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/me
+    body: { email: "  BOB@BobDylan.com ", theme: light }
+    ignore_body: [csrf_token]
+
+  - name: "me: invalid email (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/me
+    body: { email: "not an email" }
+
+  - name: "me: email not text (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/me
+    body: { email: 5 }
+
+  - name: "me: first_name not text (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/me
+    body: { first_name: 5, theme: blue }
+
+  - name: "me: first_name null (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/me
+    body: { first_name: null }
+
+  - name: "me: theme not offered (member)"
+    cookie: member
+    method: PATCH
+    path: /api/v1/me
+    body: { theme: blue }
+
+  - name: "me: ai_enabled as text (member)"
+    cookie: member
+    method: PATCH
+    path: /api/v1/me
+    body: { ai_enabled: "true" }
+
+  - name: "me: default_period not text (member)"
+    cookie: member
+    method: PATCH
+    path: /api/v1/me
+    body: { default_period: 7 }
+
+  - name: "me: unknown default_period fails validation (member)"
+    cookie: member
+    method: PATCH
+    path: /api/v1/me
+    body: { default_period: forever, first_name: Jake }
+
+  - name: "me: params checked before the email (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/me
+    body: { email: "nope", theme: blue }
+
+  - name: "me: without CSRF token (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/me
+    body: { first_name: Robert }
+    headers: { X-CSRF-Token: "" }
+
+  - name: "me: bad CSRF token (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/me
+    body: { first_name: Robert }
+    headers: { X-CSRF-Token: "c29tZXRoaW5nIGVsc2UgZW50aXJlbHkgZGlmZmVyZW50IGZyb20gdGhlIHRva2Vu" }
+
+  - name: "me: other Origin (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/me
+    body: { first_name: Robert }
+    headers: { Origin: "http://evil.example" }
+
+  - name: "me: null Origin (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/me
+    body: { first_name: Robert }
+    headers: { Origin: "null" }
+
+  - name: "me: empty Origin header (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/me
+    body: { first_name: Robert }
+    headers: { Origin: "" }
+
+  - name: "me: CSRF token of the wrong length (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/me
+    body: { first_name: Robert }
+    headers: { X-CSRF-Token: "abc" }
+
+  - name: "me: CSRF token of the right length but wrong (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/me
+    body: { first_name: Robert }
+    headers: { X-CSRF-Token: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" }
+
+  - name: "me: token as authenticity_token param (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/me
+    body: { last_name: Zimmerman, authenticity_token: "wrong" }
+    ignore_body: [csrf_token]
+
+  - name: "me: not signed in (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/me
+    body: { first_name: Robert }
+    drop_cookies: [session_token]
+
+  - name: "me: no session cookie at all fails CSRF first (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/me
+    body: { first_name: Robert }
+    drop_cookies: [session_token, _sure_session]
+
+  # ------------------------------------------------------------ PATCH /family
+  - name: "family: every field (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/family
+    body:
+      name: "Dylans"
+      default_account_sharing: private
+      timezone: "  Europe/Stockholm "
+      auto_generate_transaction_names: true
+      month_start_day: 15
+      country: SE
+
+  - name: "family: Rails zone name is stored as IANA (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/family
+    body: { timezone: "Pacific Time (US & Canada)" }
+
+  - name: "family: blank zone becomes null (member)"
+    cookie: member
+    method: PATCH
+    path: /api/v1/family
+    body: { timezone: "  " }
+    setup_sql: UPDATE families SET timezone = 'Europe/Stockholm' WHERE id = '0b631e3a-088a-52b3-a227-d61eba1c12fd';
+
+  - name: "family: member may change zone, month start and country (member)"
+    cookie: member
+    method: PATCH
+    path: /api/v1/family
+    body: { timezone: "America/New_York", month_start_day: 28, country: CA }
+
+  - name: "family: invitations keep the old zone in the response (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/family
+    body: { timezone: "Asia/Tokyo" }
+    setup_sql: UPDATE families SET timezone = 'Europe/Stockholm' WHERE id = '0b631e3a-088a-52b3-a227-d61eba1c12fd';
+
+  - name: "family: fractional month start keeps the whole day (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/family
+    body: { month_start_day: 5.7 }
+
+  - name: "family: month start 0 (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/family
+    body: { month_start_day: 0 }
+
+  - name: "family: month start 29 (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/family
+    body: { month_start_day: 29 }
+
+  - name: "family: month start as text (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/family
+    body: { month_start_day: "5" }
+
+  - name: "family: unknown country (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/family
+    body: { country: XX }
+
+  - name: "family: name not text (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/family
+    body: { name: 5, country: XX }
+
+  - name: "family: timezone not text (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/family
+    body: { timezone: null }
+
+  - name: "family: auto names as text (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/family
+    body: { auto_generate_transaction_names: "yes" }
+
+  - name: "family: unknown sharing default fails validation (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/family
+    body: { default_account_sharing: everyone, name: "Kept?" }
+
+  - name: "family: a bad saved date format fails every save (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/family
+    body: { name: "Renamed", default_account_sharing: everyone }
+    setup_sql: UPDATE families SET date_format = 'bogus' WHERE id = '0b631e3a-088a-52b3-a227-d61eba1c12fd';
+
+  - name: "family: same values change nothing (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/family
+    body: { name: "The Dylan Family", month_start_day: 1, country: US, default_account_sharing: shared }
+
+  - name: "family: admin field as member (member)"
+    cookie: member
+    method: PATCH
+    path: /api/v1/family
+    body: { auto_generate_transaction_names: true }
+
+  - name: "family: guest (member made guest)"
+    cookie: member
+    method: PATCH
+    path: /api/v1/family
+    body: { timezone: "Europe/Stockholm" }
+    setup_sql: UPDATE users SET role = 'guest' WHERE id = 'd89a82f3-8140-56df-95b8-e286c0cf8e8e';
+
+  - name: "family: without CSRF token (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/family
+    body: { name: "No" }
+    headers: { X-CSRF-Token: "" }
+
+  - name: "family: not signed in (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/family
+    body: { name: "No" }
+    drop_cookies: [session_token]
+
+  # ------------------------------------------- DELETE /family/members/{id}
+  - name: "members: remove a member with shares and a session (admin)"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/family/members/d89a82f3-8140-56df-95b8-e286c0cf8e8e
+
+  - name: "members: id in upper case without hyphens (admin)"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/family/members/D89A82F3814056DF95B8E286C0CF8E8E
+
+  - name: "members: accounts go to the admin, whose shares of them go (admin)"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/family/members/d89a82f3-8140-56df-95b8-e286c0cf8e8e
+    setup_sql: |
+      UPDATE accounts SET owner_id = 'd89a82f3-8140-56df-95b8-e286c0cf8e8e'
+      WHERE id IN ('720db67d-edd7-5941-9160-d7f03e14fdac', '11dfb81d-1a81-52ef-a94f-2fffd93f8e25');
+      INSERT INTO account_shares (id, account_id, user_id, permission, include_in_finances, created_at, updated_at)
+      VALUES ('a1a1a1a1-0000-4000-8000-000000000001', '11dfb81d-1a81-52ef-a94f-2fffd93f8e25',
+              'e9de5199-45cd-5b37-9e49-6ee5cd75a55b', 'read_only', true, now(), now());
+
+  - name: "members: their invitation and the ones they sent go too (admin)"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/family/members/d89a82f3-8140-56df-95b8-e286c0cf8e8e
+    setup_sql: |
+      INSERT INTO invitations (id, email, role, token, family_id, inviter_id, expires_at, accepted_at, created_at, updated_at)
+      VALUES ('b1b1b1b1-0000-4000-8000-000000000001', 'jakobdylan@yahoo.com', 'member', 'tok-jakob',
+              '0b631e3a-088a-52b3-a227-d61eba1c12fd', 'e9de5199-45cd-5b37-9e49-6ee5cd75a55b', now() + interval '1 day', now(), now(), now()),
+             ('b1b1b1b1-0000-4000-8000-000000000002', 'friend@example.com', 'guest', 'tok-friend',
+              '0b631e3a-088a-52b3-a227-d61eba1c12fd', 'd89a82f3-8140-56df-95b8-e286c0cf8e8e', now() + interval '1 day', NULL, now(), now());
+
+  - name: "members: an inactive member (admin)"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/family/members/a2a2a2a2-0000-4000-8000-000000000001
+    setup_sql: |
+      INSERT INTO users (id, family_id, email, first_name, role, active, created_at, updated_at)
+      VALUES ('a2a2a2a2-0000-4000-8000-000000000001', '0b631e3a-088a-52b3-a227-d61eba1c12fd',
+              'gone@example.com', 'Gone', 'member', false, now(), now());
+
+  - name: "members: remove yourself (admin)"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/family/members/e9de5199-45cd-5b37-9e49-6ee5cd75a55b
+
+  - name: "members: still owns accounts in another household (admin)"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/family/members/d89a82f3-8140-56df-95b8-e286c0cf8e8e
+    setup_sql: |
+      UPDATE accounts SET owner_id = 'd89a82f3-8140-56df-95b8-e286c0cf8e8e', family_id = 'e399eaed-c2b1-5fd8-848f-7700a53754dc'
+      WHERE id = 'e78f39ef-f10d-543b-bcb0-783bc9c18cd9';
+
+  - name: "members: the last super admin stays (admin)"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/family/members/d89a82f3-8140-56df-95b8-e286c0cf8e8e
+    setup_sql: |
+      UPDATE users SET role = 'super_admin' WHERE id = 'd89a82f3-8140-56df-95b8-e286c0cf8e8e';
+      UPDATE users SET active = false WHERE id = 'aa15c1ed-1d58-5577-a6cb-caf5ff1fa5e1';
+
+  - name: "members: a super admin while another is left (admin)"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/family/members/d89a82f3-8140-56df-95b8-e286c0cf8e8e
+    setup_sql: UPDATE users SET role = 'super_admin' WHERE id = 'd89a82f3-8140-56df-95b8-e286c0cf8e8e';
+
+  - name: "members: someone in another family (admin)"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/family/members/f05acd7b-15d6-5e2b-8431-58abb673d1dd
+
+  - name: "members: malformed id (admin)"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/family/members/not-a-uuid
+
+  - name: "members: as member (member)"
+    cookie: member
+    method: DELETE
+    path: /api/v1/family/members/e9de5199-45cd-5b37-9e49-6ee5cd75a55b
+
+  - name: "members: without CSRF token (admin)"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/family/members/d89a82f3-8140-56df-95b8-e286c0cf8e8e
+    headers: { X-CSRF-Token: "" }
+
+  - name: "members: not signed in (admin)"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/family/members/d89a82f3-8140-56df-95b8-e286c0cf8e8e
+    drop_cookies: [session_token]
+
+  # --------------------------------------------- POST /family/invitations
+  # The token is SecureRandom.hex(32) in Rails, so it and the link carrying
+  # it are left out; the email is encrypted deterministically and compared.
+  - name: "invitations: create (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/family/invitations
+    body: { email: "  New.Person@Example.com ", role: member }
+    ignore_columns: [invitations.token]
+    ignore_body: [url]
+
+  - name: "invitations: create a guest in a family with a zone (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/family/invitations
+    body: { email: "guest@example.com", role: guest }
+    ignore_columns: [invitations.token]
+    ignore_body: [url]
+    setup_sql: UPDATE families SET timezone = 'America/New_York' WHERE id = '0b631e3a-088a-52b3-a227-d61eba1c12fd';
+
+  - name: "invitations: an expired one for the address is replaced (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/family/invitations
+    body: { email: "old@example.com", role: admin }
+    ignore_columns: [invitations.token]
+    ignore_body: [url]
+    setup_sql: |
+      INSERT INTO invitations (id, email, role, token, family_id, inviter_id, expires_at, created_at, updated_at)
+      VALUES ('c1c1c1c1-0000-4000-8000-000000000001', 'old@example.com', 'member', 'tok-old',
+              '0b631e3a-088a-52b3-a227-d61eba1c12fd', 'e9de5199-45cd-5b37-9e49-6ee5cd75a55b',
+              date_trunc('hour', now()) - interval '1 day', date_trunc('hour', now()) - interval '4 days', date_trunc('hour', now()) - interval '4 days');
+
+  - name: "invitations: already invited here (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/family/invitations
+    body: { email: "Test@Example.com", role: member }
+
+  - name: "invitations: pending in another family (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/family/invitations
+    body: { email: "other@example.com", role: member }
+
+  - name: "invitations: own address (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/family/invitations
+    body: { email: "bob@bobdylan.com", role: member }
+
+  - name: "invitations: blank email and role (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/family/invitations
+    body: { email: "  ", role: "" }
+
+  - name: "invitations: bad email, unknown role (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/family/invitations
+    body: { email: "nobody", role: owner }
+
+  - name: "invitations: email not text (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/family/invitations
+    body: { email: 5, role: member }
+
+  - name: "invitations: role missing (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/family/invitations
+    body: { email: "x@example.com" }
+
+  - name: "invitations: as member (member)"
+    cookie: member
+    method: POST
+    path: /api/v1/family/invitations
+    body: { email: "x@example.com", role: member }
+
+  - name: "invitations: without CSRF token (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/family/invitations
+    body: { email: "x@example.com", role: member }
+    headers: { X-CSRF-Token: "" }
+
+  - name: "invitations: not signed in (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/family/invitations
+    body: { email: "x@example.com", role: member }
+    drop_cookies: [session_token]
+
+  # ------------------------------------- DELETE /family/invitations/{id}
+  - name: "invitations: delete (admin)"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/family/invitations/aa67c98c-d81f-5a9c-b0bc-26caa0051aea
+
+  - name: "invitations: delete an accepted one (admin)"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/family/invitations/37f7eeff-831b-5c41-984a-254965f58c0f
+    setup_sql: UPDATE invitations SET accepted_at = now() WHERE id = '37f7eeff-831b-5c41-984a-254965f58c0f';
+
+  - name: "invitations: delete another family's (admin)"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/family/invitations/8f7a5a0e-9e37-555c-adaf-a73ce70296df
+
+  - name: "invitations: delete, malformed id (admin)"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/family/invitations/123
+
+  - name: "invitations: delete as member (member)"
+    cookie: member
+    method: DELETE
+    path: /api/v1/family/invitations/aa67c98c-d81f-5a9c-b0bc-26caa0051aea
+
+  - name: "invitations: delete without CSRF token (admin)"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/family/invitations/aa67c98c-d81f-5a9c-b0bc-26caa0051aea
+    headers: { X-CSRF-Token: "" }
+
+  # ------------------------------------------- POST /family/clear_cache
+  - name: "family: clear cache as member (member)"
+    cookie: member
+    method: POST
+    path: /api/v1/family/clear_cache
+
+  - name: "family: clear cache without CSRF token (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/family/clear_cache
+    headers: { X-CSRF-Token: "" }
+
+  - name: "family: clear cache not signed in (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/family/clear_cache
+    drop_cookies: [session_token]
+
+  # --------------------------------------------- PATCH /server_settings
+  # Bob manages the server only as a super admin: there are three families.
+  - name: "server settings: admin of one of several families (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/server_settings
+    body: { brand_fetch_high_res_logos: true }
+
+  - name: "server settings: member (member)"
+    cookie: member
+    method: PATCH
+    path: /api/v1/server_settings
+    body: { brand_fetch_high_res_logos: true }
+
+  - name: "server settings: new rows (super admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/server_settings
+    body:
+      brand_fetch_high_res_logos: true
+      require_email_confirmation: false
+      openai_uri_base: "https://api.openai.com/v1"
+      openai_model: " gpt-4o-mini "
+      brand_fetch_client_id: "abc123"
+      llm_max_items_per_call: 20
+      openai_request_timeout: 60
+      openai_json_mode: json_object
+      onboarding_state: invite_only
+    setup_sql: &superadmin UPDATE users SET role = 'super_admin' WHERE id = 'e9de5199-45cd-5b37-9e49-6ee5cd75a55b';
+
+  - name: "server settings: saved rows change, equal ones stay (super admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/server_settings
+    body: { brand_fetch_high_res_logos: false, openai_model: "gpt-4o-mini", onboarding_state: closed, openai_json_mode: null, llm_max_items_per_call: null }
+    setup_sql: |
+      UPDATE users SET role = 'super_admin' WHERE id = 'e9de5199-45cd-5b37-9e49-6ee5cd75a55b';
+      INSERT INTO settings (var, value, created_at, updated_at) VALUES
+        ('brand_fetch_high_res_logos', E'--- true\n', '2026-01-01 10:00:00', '2026-01-01 10:00:00'),
+        ('openai_model', E'--- gpt-4o-mini\n', '2026-01-01 10:00:00', '2026-01-01 10:00:00'),
+        ('openai_json_mode', E'--- strict\n', '2026-01-01 10:00:00', '2026-01-01 10:00:00'),
+        ('llm_max_items_per_call', E'--- 5\n', '2026-01-01 10:00:00', '2026-01-01 10:00:00'),
+        ('require_invite_for_signup', E'--- true\n', '2026-01-01 10:00:00', '2026-01-01 10:00:00');
+
+  - name: "server settings: blank texts are null (super admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/server_settings
+    body: { openai_model: "  ", brand_fetch_client_id: null, openai_access_token: null, openai_uri_base: "" }
+    setup_sql: *superadmin
+
+  - name: "server settings: custom endpoint needs a model (super admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/server_settings
+    body: { openai_uri_base: "http://localhost:11434/v1" }
+    setup_sql: *superadmin
+
+  - name: "server settings: custom endpoint with a saved model (super admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/server_settings
+    body: { openai_uri_base: "http://localhost:11434/v1" }
+    setup_sql: |
+      UPDATE users SET role = 'super_admin' WHERE id = 'e9de5199-45cd-5b37-9e49-6ee5cd75a55b';
+      INSERT INTO settings (var, value, created_at, updated_at) VALUES ('openai_model', E'--- llama3\n', now(), now());
+
+  - name: "server settings: clearing the model of a custom endpoint (super admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/server_settings
+    body: { openai_model: null }
+    setup_sql: |
+      UPDATE users SET role = 'super_admin' WHERE id = 'e9de5199-45cd-5b37-9e49-6ee5cd75a55b';
+      INSERT INTO settings (var, value, created_at, updated_at) VALUES
+        ('openai_model', E'--- llama3\n', now(), now()),
+        ('openai_uri_base', E'--- http://localhost:11434/v1\n', now(), now());
+
+  - name: "server settings: boolean as text (super admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/server_settings
+    body: { brand_fetch_high_res_logos: "true", llm_max_items_per_call: 0 }
+    setup_sql: *superadmin
+
+  - name: "server settings: number below the minimum (super admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/server_settings
+    body: { llm_max_items_per_call: 0 }
+    setup_sql: *superadmin
+
+  - name: "server settings: number with a fraction (super admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/server_settings
+    body: { openai_request_timeout: 1.5 }
+    setup_sql: *superadmin
+
+  - name: "server settings: number as text (super admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/server_settings
+    body: { openai_request_timeout: "60" }
+    setup_sql: *superadmin
+
+  - name: "server settings: number too large (super admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/server_settings
+    body: { llm_max_items_per_call: 1000001 }
+    setup_sql: *superadmin
+
+  - name: "server settings: unknown JSON mode (super admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/server_settings
+    body: { openai_json_mode: bogus }
+    setup_sql: *superadmin
+
+  - name: "server settings: unknown onboarding state (super admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/server_settings
+    body: { onboarding_state: bogus }
+    setup_sql: *superadmin
+
+  - name: "server settings: text not text (super admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/server_settings
+    body: { openai_model: 5 }
+    setup_sql: *superadmin
+
+  - name: "server settings: nothing to change (super admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/server_settings
+    setup_sql: *superadmin
+
+  - name: "server settings: without CSRF token (super admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/server_settings
+    body: { brand_fetch_high_res_logos: true }
+    headers: { X-CSRF-Token: "" }
+    setup_sql: *superadmin
+
+  - name: "server settings: not signed in (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/server_settings
+    body: { brand_fetch_high_res_logos: true }
+    drop_cookies: [session_token]
+
+  # ---------------------------------------------------- POST/DELETE /sync
+  - name: "sync: start, enqueues SyncJob (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/sync
+
+  - name: "sync: start, enqueues SyncJob (member)"
+    cookie: member
+    method: POST
+    path: /api/v1/sync
+
+  - name: "sync: already showing a sync (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/sync
+    setup_sql: |
+      INSERT INTO syncs (id, syncable_type, syncable_id, status, created_at, updated_at)
+      VALUES ('d1d1d1d1-0000-4000-8000-000000000001', 'Family', '0b631e3a-088a-52b3-a227-d61eba1c12fd', 'pending', now(), now());
+
+  - name: "sync: joins a waiting sync and widens its window (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/sync
+    setup_sql: |
+      INSERT INTO syncs (id, syncable_type, syncable_id, status, window_start_date, last_attempted_at, created_at, updated_at)
+      VALUES ('d1d1d1d1-0000-4000-8000-000000000002', 'Family', '0b631e3a-088a-52b3-a227-d61eba1c12fd', 'pending',
+              '2026-01-01', date_trunc('minute', now()) - interval '1 minute', date_trunc('hour', now()) - interval '1 hour', date_trunc('hour', now()) - interval '1 hour');
+
+  - name: "sync: joins a waiting sync with the whole window (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/sync
+    setup_sql: |
+      INSERT INTO syncs (id, syncable_type, syncable_id, status, last_attempted_at, created_at, updated_at)
+      VALUES ('d1d1d1d1-0000-4000-8000-000000000003', 'Family', '0b631e3a-088a-52b3-a227-d61eba1c12fd', 'pending',
+              date_trunc('minute', now()) - interval '1 minute', date_trunc('hour', now()) - interval '1 hour', date_trunc('hour', now()) - interval '1 hour');
+
+  - name: "sync: a lost waiting sync is not joined (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/sync
+    setup_sql: |
+      INSERT INTO syncs (id, syncable_type, syncable_id, status, last_attempted_at, created_at, updated_at)
+      VALUES ('d1d1d1d1-0000-4000-8000-000000000004', 'Family', '0b631e3a-088a-52b3-a227-d61eba1c12fd', 'pending',
+              date_trunc('minute', now()) - interval '10 minutes', date_trunc('hour', now()) - interval '1 hour', date_trunc('hour', now()) - interval '1 hour');
+
+  - name: "sync: a balances-only waiting sync is not joined (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/sync
+    setup_sql: |
+      INSERT INTO syncs (id, syncable_type, syncable_id, status, data, last_attempted_at, created_at, updated_at)
+      VALUES ('d1d1d1d1-0000-4000-8000-000000000005', 'Family', '0b631e3a-088a-52b3-a227-d61eba1c12fd', 'pending',
+              '{"balances_only": true}', date_trunc('minute', now()) - interval '1 minute', date_trunc('hour', now()) - interval '1 hour', date_trunc('hour', now()) - interval '1 hour');
+
+  - name: "sync: start without CSRF token (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/sync
+    headers: { X-CSRF-Token: "" }
+
+  - name: "sync: start not signed in (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/sync
+    drop_cookies: [session_token]
+
+  - name: "sync: cancel with nothing running (admin)"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/sync
+
+  - name: "sync: cancel a pending sync and its pending children (member)"
+    cookie: member
+    method: DELETE
+    path: /api/v1/sync
+    setup_sql: |
+      INSERT INTO syncs (id, syncable_type, syncable_id, status, parent_id, created_at, updated_at) VALUES
+        ('d2d2d2d2-0000-4000-8000-000000000001', 'Family', '0b631e3a-088a-52b3-a227-d61eba1c12fd', 'pending', NULL, now(), now()),
+        ('d2d2d2d2-0000-4000-8000-000000000002', 'Account', '720db67d-edd7-5941-9160-d7f03e14fdac', 'pending',
+         'd2d2d2d2-0000-4000-8000-000000000001', now(), now()),
+        ('d2d2d2d2-0000-4000-8000-000000000003', 'EnableBankingItem', 'aa67c98c-d81f-5a9c-b0bc-26caa0051aea', 'completed',
+         'd2d2d2d2-0000-4000-8000-000000000001', now(), now()),
+        ('d2d2d2d2-0000-4000-8000-000000000004', 'Account', '11dfb81d-1a81-52ef-a94f-2fffd93f8e25', 'pending',
+         'd2d2d2d2-0000-4000-8000-000000000003', now(), now());
+
+  - name: "sync: cancel a running sync with nothing running below (admin)"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/sync
+    setup_sql: |
+      INSERT INTO syncs (id, syncable_type, syncable_id, status, parent_id, syncing_at, created_at, updated_at) VALUES
+        ('d3d3d3d3-0000-4000-8000-000000000001', 'Family', '0b631e3a-088a-52b3-a227-d61eba1c12fd', 'syncing', NULL, now(), now(), now()),
+        ('d3d3d3d3-0000-4000-8000-000000000002', 'Account', '720db67d-edd7-5941-9160-d7f03e14fdac', 'pending',
+         'd3d3d3d3-0000-4000-8000-000000000001', NULL, now(), now()),
+        ('d3d3d3d3-0000-4000-8000-000000000003', 'Account', 'd39209a6-df5b-5a21-aab2-21641a771c60', 'completed',
+         'd3d3d3d3-0000-4000-8000-000000000001', NULL, now(), now());
+
+  - name: "sync: cancel a running sync whose child still runs (admin)"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/sync
+    setup_sql: |
+      INSERT INTO syncs (id, syncable_type, syncable_id, status, parent_id, created_at, updated_at) VALUES
+        ('d4d4d4d4-0000-4000-8000-000000000001', 'Family', '0b631e3a-088a-52b3-a227-d61eba1c12fd', 'syncing', NULL, now(), now()),
+        ('d4d4d4d4-0000-4000-8000-000000000002', 'EnableBankingItem', 'aa67c98c-d81f-5a9c-b0bc-26caa0051aea', 'syncing',
+         'd4d4d4d4-0000-4000-8000-000000000001', now(), now()),
+        ('d4d4d4d4-0000-4000-8000-000000000003', 'Account', '11dfb81d-1a81-52ef-a94f-2fffd93f8e25', 'pending',
+         'd4d4d4d4-0000-4000-8000-000000000002', now(), now());
+
+  - name: "sync: an old sync is no longer showing and stays (admin)"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/sync
+    setup_sql: |
+      INSERT INTO syncs (id, syncable_type, syncable_id, status, created_at, updated_at)
+      VALUES ('d5d5d5d5-0000-4000-8000-000000000001', 'Family', '0b631e3a-088a-52b3-a227-d61eba1c12fd', 'pending',
+              date_trunc('minute', now()) - interval '10 minutes', date_trunc('minute', now()) - interval '10 minutes');
+
+  - name: "sync: cancel without CSRF token (admin)"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/sync
+    headers: { X-CSRF-Token: "" }
+
+  - name: "sync: cancel not signed in (member)"
+    cookie: member
+    method: DELETE
+    path: /api/v1/sync
+    drop_cookies: [session_token]
