@@ -1,6 +1,6 @@
 import { ArrowRightLeft, ChevronDown } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { useSearchParams } from "wouter";
+import { Link, useSearchParams } from "wouter";
 import {
   type Category,
   type Transaction,
@@ -30,7 +30,12 @@ export function TransactionsPage() {
   return (
     <div className="space-y-4">
       <title>Transactions | visst</title>
-      <h1 className="font-medium text-xl lg:text-3xl">Transactions</h1>
+      <div className="flex items-center justify-between gap-4">
+        <h1 className="font-medium text-xl lg:text-3xl">Transactions</h1>
+        <Link href="/categorize" className="control flex items-center">
+          Categorize
+        </Link>
+      </div>
       <Transactions />
     </div>
   );

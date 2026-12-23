@@ -124,6 +124,7 @@ Rails.application.routes.draw do
   # The new frontend. Its files are under public/next, its pages are in frontend/src/main.tsx.
   get "next", to: "frontend#show"
   get "next/transactions", to: "frontend#show"
+  get "next/categorize", to: "frontend#show"
   get "next/accounts(/:id)", to: "frontend#show"
 
   # JSON API, described in docs/api/openapi.yml
@@ -140,12 +141,17 @@ Rails.application.routes.draw do
       resource :dashboard, only: :show, controller: :dashboard
       resources :transactions, only: %i[index show update destroy] do
         collection do
+          get :uncategorized, to: "uncategorized_transactions#show"
+          post :auto_categorize, to: "uncategorized_transactions#auto_categorize"
           post :bulk_update
           post :bulk_delete
         end
         member do
           put :split
           delete :split, action: :unsplit
+          post :attachments, to: "transaction_attachments#create"
+          get "attachments/:attachment_id", to: "transaction_attachments#show"
+          delete "attachments/:attachment_id", to: "transaction_attachments#destroy"
           get :transfer_candidates, to: "transaction_transfers#index"
           put :transfer, to: "transaction_transfers#create"
           delete :transfer, to: "transaction_transfers#destroy"

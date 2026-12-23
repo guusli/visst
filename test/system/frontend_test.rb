@@ -146,6 +146,50 @@ class FrontendTest < ApplicationSystemTestCase
     assert_not Entry.exists?(pending.id)
   end
 
+  test "a receipt is attached and deleted" do
+    sign_in @user
+    visit "/next/transactions"
+    click_button "Rent", exact: true
+
+    within("dialog") do
+      attach_file "Add images or PDFs", file_fixture("profile_image.png"), make_visible: true
+      assert_link "profile_image.png"
+    end
+    assert_equal [ "profile_image.png" ], @rent.transaction.reload.attachments.map { |file| file.filename.to_s }
+
+    accept_confirm { within("dialog") { find("button[aria-label='Delete profile_image.png']").click } }
+    within("dialog") { assert_no_link "profile_image.png" }
+    assert_empty @rent.transaction.reload.attachments
+  end
+
+  test "transactions are categorized a group at a time" do
+    @user.family.transactions.where(category_id: nil).update_all(category_id: @food.id)
+    cafes = [ 3, 4, 5 ].map { |amount| create_transaction(account: accounts(:depository), name: "Cafe", amount: amount) }
+    bus = create_transaction(account: accounts(:depository), name: "Bus", amount: 2)
+    sign_in @user
+    visit "/next/transactions"
+    click_link "Categorize"
+
+    assert_text "4 left"
+    assert_selector "h2", text: "Cafe"
+    first("input[type=checkbox]").uncheck
+    click_button @food.name, exact: true
+    assert_text "2 transactions set to #{@food.name}."
+    assert_text "2 left"
+
+    click_button "Skip"
+    click_button "Skip"
+    assert_text "That was the last group"
+    click_button "Start over"
+    2.times do |index|
+      assert_text "#{2 - index} left"
+      find("input[type=checkbox]").check
+      click_button @food.name, exact: true
+    end
+    assert_text "Everything has a category."
+    assert_equal [ @food.id ], [ *cafes, bus ].map { |entry| entry.transaction.reload.category_id }.uniq
+  end
+
   test "an account's page shows its own transactions, and edits are saved" do
     account = accounts(:savings)
     sign_in @user

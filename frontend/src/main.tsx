@@ -5,6 +5,7 @@ import { Link, Redirect, Route, Router, Switch, useRoute } from "wouter";
 import { queryClient, useMe } from "./api";
 import { AccountPage } from "./account";
 import { AccountsPage } from "./accounts";
+import { CategorizePage } from "./categorize";
 import { DashboardPage } from "./dashboard";
 import { TransactionsPage } from "./transactions";
 import "./style.css";
@@ -58,6 +59,7 @@ function App() {
         <Switch>
           <Route path="/" component={DashboardPage} />
           <Route path="/transactions" component={TransactionsPage} />
+          <Route path="/categorize" component={CategorizePage} />
           <Route path="/accounts" component={AccountsPage} />
           <Route path="/accounts/:id">{({ id }) => <AccountPage key={id} id={id} />}</Route>
           <Route>

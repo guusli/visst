@@ -16,6 +16,10 @@ module Api::V1::TransactionJson
       @entry ||= Current.accessible_entries.transactions.find(params[:id])
     end
 
+    def account_policy
+      AccountPolicy.new(Current.user, entry.account)
+    end
+
     def user_edit
       @user_edit ||= Transaction::UserEdit.new(entry, Current.user)
     end
@@ -26,7 +30,7 @@ module Api::V1::TransactionJson
 
     # Merging deletes the pending copy.
     def mergeable?
-      entry.transaction.pending? && !entry.split_child? && AccountPolicy.new(Current.user, entry.account).update?
+      entry.transaction.pending? && !entry.split_child? && account_policy.update?
     end
 
     # The details of the same or another transaction, read again after a change.
@@ -48,11 +52,14 @@ module Api::V1::TransactionJson
           tags: transaction.tags.sort_by(&:name).map { |tag| tag_json(tag) },
           editable_fields: user_edit.editable_fields,
           can_delete: user_edit.deletable?,
-          can_split: AccountPolicy.new(Current.user, entry.account).update? && split.possible?,
+          can_split: account_policy.update? && split.possible?,
           split: split.exists? ? split_json(split) : nil,
           can_link_transfer: transfer_link.linkable?,
           transfer_hint: transfer_link.hinted?,
           transfer: transaction.transfer ? transfer_json(transaction.transfer) : nil,
+          attachments: transaction.attachments_attachments.includes(:blob).order(:created_at, :id).map { |attachment| attachment_json(attachment) },
+          can_attach: account_policy.annotate?,
+          can_delete_attachments: account_policy.update?,
           can_merge: mergeable?,
           possible_duplicate: mergeable? && transaction.potential_duplicate_entry ? transaction_json(transaction.potential_duplicate_entry.transaction) : nil
         }
@@ -69,6 +76,10 @@ module Api::V1::TransactionJson
         can_confirm: transfer_link.confirmable?,
         can_unlink: transfer_link.unlinkable?
       }
+    end
+
+    def attachment_json(attachment)
+      { id: attachment.id, filename: attachment.filename.to_s, content_type: attachment.content_type, byte_size: attachment.byte_size }
     end
 
     def split_json(split)

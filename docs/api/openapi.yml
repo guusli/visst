@@ -771,6 +771,129 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
+  /transactions/{id}/attachments:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      operationId: addAttachments
+      summary: Attach receipts or other files
+      description: >-
+        Images (JPEG, PNG, GIF, WebP) and PDFs up to 10 MB each, at most 10 on a
+        transaction. A file that is already attached isn't added again.
+      parameters:
+        - { $ref: "#/components/parameters/CsrfToken" }
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: ["attachments[]"]
+              properties:
+                "attachments[]":
+                  type: array
+                  minItems: 1
+                  items: { type: string, format: binary }
+      responses:
+        "200":
+          description: The transaction with its details
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TransactionDetails" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /transactions/{id}/attachments/{attachment_id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+      - name: attachment_id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      operationId: getAttachment
+      summary: Open or download an attached file
+      parameters:
+        - name: download
+          in: query
+          schema: { type: boolean, default: false }
+      responses:
+        "302":
+          description: Redirects to the file
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+    delete:
+      operationId: deleteAttachment
+      summary: Delete an attached file
+      parameters:
+        - { $ref: "#/components/parameters/CsrfToken" }
+      responses:
+        "200":
+          description: The transaction with its details
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TransactionDetails" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /transactions/uncategorized:
+    get:
+      operationId: getUncategorized
+      summary: A group of alike transactions without a category
+      description: >-
+        For categorizing one group at a time, the largest first. Set the category
+        with POST /transactions/bulk_update, then ask again for the next group.
+      parameters:
+        - name: skip
+          in: query
+          description: How many groups to pass over
+          schema: { type: integer, minimum: 0, default: 0 }
+      responses:
+        "200":
+          description: The group and how much is left
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [remaining, can_auto_categorize, group]
+                properties:
+                  remaining: { type: integer, minimum: 0, description: Transactions without a category that this user may categorize }
+                  can_auto_categorize: { type: boolean, description: AI is set up and turned on for this user }
+                  group:
+                    description: Null when there are no more groups
+                    oneOf:
+                      - $ref: "#/components/schemas/UncategorizedGroup"
+                      - type: "null"
+        "401": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /transactions/auto_categorize:
+    post:
+      operationId: autoCategorize
+      summary: Let AI categorize everything without a category
+      parameters:
+        - { $ref: "#/components/parameters/CsrfToken" }
+      responses:
+        "202":
+          description: Started. The categories appear as it goes.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [count]
+                properties:
+                  count: { type: integer, minimum: 0, description: How many it will look at }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
   /transactions/bulk_update:
     post:
       operationId: bulkUpdateTransactions
@@ -987,7 +1110,7 @@ components:
         details:
           type: object
           additionalProperties: false
-          required: [notes, one_time, tags, editable_fields, can_delete, can_split, split, can_link_transfer, transfer_hint, transfer, can_merge, possible_duplicate]
+          required: [notes, one_time, tags, editable_fields, can_delete, can_split, split, can_link_transfer, transfer_hint, transfer, attachments, can_attach, can_delete_attachments, can_merge, possible_duplicate]
           properties:
             notes: { type: string }
             one_time: { type: boolean, description: Left out of income and spending }
@@ -1015,12 +1138,38 @@ components:
               oneOf:
                 - $ref: "#/components/schemas/Transfer"
                 - type: "null"
+            attachments:
+              type: array
+              items: { $ref: "#/components/schemas/Attachment" }
+            can_attach: { type: boolean }
+            can_delete_attachments: { type: boolean }
             can_merge: { type: boolean, description: Pending and may be merged into its booked copy }
             possible_duplicate:
               description: The booked transaction this pending one may be a copy of
               oneOf:
                 - $ref: "#/components/schemas/Transaction"
                 - type: "null"
+    Attachment:
+      type: object
+      additionalProperties: false
+      required: [id, filename, content_type, byte_size]
+      properties:
+        id: { type: string, format: uuid }
+        filename: { type: string }
+        content_type: { type: string }
+        byte_size: { type: integer }
+    UncategorizedGroup:
+      type: object
+      additionalProperties: false
+      required: [name, type, count, transactions]
+      properties:
+        name: { type: string, description: The merchant or name they share }
+        type: { type: string, enum: [income, expense] }
+        count: { type: integer, minimum: 1 }
+        transactions:
+          description: Newest first. Up to what one bulk update takes; the rest come in a later group.
+          type: array
+          items: { $ref: "#/components/schemas/Transaction" }
     Transfer:
       type: object
       additionalProperties: false

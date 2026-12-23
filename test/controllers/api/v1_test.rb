@@ -656,7 +656,120 @@ class Api::V1Test < ActionDispatch::IntegrationTest
     assert_not pending.transaction.reload.has_potential_duplicate?
   end
 
+  test "files are attached, opened and deleted" do
+    body = api_attach(@entry, "profile_image.png", "square-placeholder.png")
+    attachments = body["details"]["attachments"]
+    assert_equal [ %w[profile_image.png image/png], %w[square-placeholder.png image/png] ], attachments.map { |file| file.values_at("filename", "content_type") }
+
+    # The same file again changes nothing.
+    assert_equal 2, api_attach(@entry, "profile_image.png")["details"]["attachments"].size
+
+    path = "/api/v1/transactions/#{@entry.id}/attachments/#{attachments.first["id"]}"
+    get path, params: { download: true }
+    assert_response :found
+    assert_includes response.location, "disposition=attachment"
+    get path
+    assert_includes response.location, "disposition=inline"
+
+    delete path
+    body = assert_contract("delete", "/transactions/{id}/attachments/{attachment_id}", 200)
+    assert_equal [ "square-placeholder.png" ], body["details"]["attachments"].pluck("filename")
+    delete path
+    assert_contract("delete", "/transactions/{id}/attachments/{attachment_id}", 404)
+  end
+
+  test "files of the wrong type, none and too many are refused" do
+    assert_match "unsupported format", api_attach(@entry, "test.txt", expect: 422)["error"]
+    api_attach(@entry, expect: 422)
+    post "/api/v1/transactions/#{@entry.id}/attachments", params: { attachments: [ "text" ] }
+    assert_contract("post", "/transactions/{id}/attachments", 422)
+
+    api_attach(@entry, *Array.new(21, "profile_image.png"), expect: 422)
+    assert_empty api_details(@entry)["details"]["attachments"]
+  end
+
+  test "attachments follow what the user may do on the account" do
+    id = api_attach(@entry, "profile_image.png")["details"]["attachments"].first["id"]
+    elsewhere = create_transaction(account: accounts(:savings), amount: 5)
+    hidden_id = api_attach(elsewhere, "profile_image.png")["details"]["attachments"].first["id"]
+    path = "/transactions/{id}/attachments/{attachment_id}"
+    sign_in users(:family_member)
+
+    share(accounts(:depository), "read_only")
+    details = api_details(@entry)["details"]
+    assert_equal [ 1, false, false ], [ details["attachments"].size, details["can_attach"], details["can_delete_attachments"] ]
+    api_attach(@entry, "square-placeholder.png", expect: 403)
+    get "/api/v1/transactions/#{@entry.id}/attachments/#{id}"
+    assert_response :found
+
+    share(accounts(:depository), "read_write")
+    api_attach(@entry, "square-placeholder.png")
+    delete "/api/v1/transactions/#{@entry.id}/attachments/#{id}"
+    assert_contract("delete", path, 403)
+
+    [ elsewhere, @entry ].each do |entry|
+      get "/api/v1/transactions/#{entry.id}/attachments/#{hidden_id}"
+      assert_contract("get", path, 404)
+    end
+  end
+
+  test "uncategorized transactions come in groups, the largest first" do
+    categorize_everything
+    cafe = [ 3, 4 ].map { |amount| create_transaction(account: accounts(:depository), name: "Cafe", amount: amount) }
+    refund = create_transaction(account: accounts(:depository), name: "Cafe", amount: -3)
+
+    body = api_get("/transactions/uncategorized")
+    assert_equal [ 3, "Cafe", "expense", 2 ], [ body["remaining"], *body["group"].values_at("name", "type", "count") ]
+    assert_equal cafe.map(&:id).sort, body["group"]["transactions"].pluck("id").sort
+    assert_equal [ refund.id ], api_get("/transactions/uncategorized", skip: 1)["group"]["transactions"].pluck("id")
+    assert_nil api_get("/transactions/uncategorized", skip: 2)["group"]
+    api_get("/transactions/uncategorized", skip: "-1", expect: 422)
+
+    api_bulk(:bulk_update, cafe, category_id: categories(:food_and_drink).id)
+    body = api_get("/transactions/uncategorized", skip: 0)
+    assert_equal [ 1, "income" ], [ body["remaining"], body["group"]["type"] ]
+  end
+
+  test "only transactions the user may categorize are offered" do
+    categorize_everything
+    create_transaction(account: accounts(:depository), name: "Cafe", amount: 3)
+    sign_in users(:family_member)
+
+    share(accounts(:depository), "read_only")
+    assert_equal [ 0, nil ], api_get("/transactions/uncategorized").values_at("remaining", "group")
+    share(accounts(:depository), "read_write")
+    assert_equal 1, api_get("/transactions/uncategorized")["remaining"]
+  end
+
+  test "AI is started only when it's set up and turned on" do
+    categorize_everything
+    create_transaction(account: accounts(:depository), name: "Cafe", amount: 3)
+    start = ->(expect) { api_request(:post, "/transactions/auto_categorize", nil, expect, {}) }
+
+    Provider::Openai.stubs(:configured?).returns(false)
+    assert_not api_get("/transactions/uncategorized")["can_auto_categorize"]
+    assert_no_enqueued_jobs(only: AutoCategorizeJob) { start.call(422) }
+
+    Provider::Openai.stubs(:configured?).returns(true)
+    @admin.update!(ai_enabled: false)
+    start.call(422)
+
+    @admin.update!(ai_enabled: true)
+    assert api_get("/transactions/uncategorized")["can_auto_categorize"]
+    assert_enqueued_with(job: AutoCategorizeJob) { assert_equal 1, start.call(202)["count"] }
+  end
+
   private
+    def categorize_everything
+      @admin.family.transactions.update_all(category_id: categories(:food_and_drink).id)
+    end
+
+    def api_attach(entry, *filenames, expect: 200)
+      files = filenames.map { |filename| fixture_file_upload(filename) }
+      post "/api/v1/transactions/#{entry.id}/attachments", params: { attachments: files }
+      assert_contract("post", "/transactions/{id}/attachments", expect)
+    end
+
     # Money moved from checking to savings.
     def create_sides
       [
@@ -739,7 +852,7 @@ class Api::V1Test < ActionDispatch::IntegrationTest
 
     def api_request(verb, path, id, expect, body)
       options = verb == :get ? {} : { params: body, as: :json }
-      public_send(verb, "/api/v1#{path.sub(/\{\w+\}/, id)}", **options)
+      public_send(verb, "/api/v1#{path.sub(/\{\w+\}/, id.to_s)}", **options)
       expect == 204 ? assert_response(204) : assert_contract(verb.to_s, path, expect)
     end
 

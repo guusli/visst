@@ -117,6 +117,21 @@ export const useTransactions = (query: TransactionQuery) =>
     placeholderData: keepPreviousData,
   });
 
+export const useUncategorized = (skip: number) =>
+  useQuery({
+    queryKey: ["uncategorized", skip],
+    queryFn: () => unwrap(client.GET("/transactions/uncategorized", { params: { query: { skip } } })),
+    placeholderData: keepPreviousData,
+    // Bank sync and edits elsewhere change it.
+    staleTime: 0,
+  });
+
+export function useAutoCategorize() {
+  return useMutation({
+    mutationFn: async () => unwrap(client.POST("/transactions/auto_categorize", { params: { header: await csrfHeader() } })),
+  });
+}
+
 export const useMerchants = () =>
   useQuery({ queryKey: ["merchants"], queryFn: async () => (await unwrap(client.GET("/merchants"))).merchants });
 
@@ -131,7 +146,7 @@ export const useTransaction = (id: string) =>
 const csrfHeader = async () => ({ "X-CSRF-Token": (await queryClient.ensureQueryData(meQuery)).csrf_token });
 
 const refreshLists = () =>
-  Promise.all(["transactions", "dashboard", "accounts", "account"].map((key) => queryClient.invalidateQueries({ queryKey: [key] })));
+  Promise.all(["transactions", "uncategorized", "dashboard", "accounts", "account"].map((key) => queryClient.invalidateQueries({ queryKey: [key] })));
 
 export function useUpdateTransaction() {
   return useMutation({
@@ -202,6 +217,34 @@ export function useTransfer(id: string) {
         : unwrap(client.DELETE("/transactions/{id}/transfer", { params }));
     },
     onSuccess: showSaved,
+  });
+}
+
+export const attachmentUrl = (transactionId: string, attachmentId: string) =>
+  `/api/v1/transactions/${transactionId}/attachments/${attachmentId}`;
+
+export function useAttach(id: string) {
+  return useMutation({
+    mutationFn: async (files: File[]) => {
+      const form = new FormData();
+      for (const file of files) form.append("attachments[]", file);
+      return unwrap(
+        client.POST("/transactions/{id}/attachments", {
+          params: { path: { id }, header: await csrfHeader() },
+          body: { "attachments[]": [] },
+          bodySerializer: () => form,
+        }),
+      );
+    },
+    onSuccess: (saved) => queryClient.setQueryData(["transaction", id], saved),
+  });
+}
+
+export function useDeleteAttachment(id: string) {
+  return useMutation({
+    mutationFn: async (attachment_id: string) =>
+      unwrap(client.DELETE("/transactions/{id}/attachments/{attachment_id}", { params: { path: { id, attachment_id }, header: await csrfHeader() } })),
+    onSuccess: (saved) => queryClient.setQueryData(["transaction", id], saved),
   });
 }
 

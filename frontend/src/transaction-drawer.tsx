@@ -8,6 +8,7 @@ import {
   useTags,
   useTransaction,
 } from "./api";
+import { Attachments } from "./attachments";
 import { Duplicate, MergeForm } from "./duplicate";
 import { amountInput, formatDate, formatMoney } from "./format";
 import { SplitForm, SplitParts } from "./split";
@@ -204,6 +205,8 @@ function Details({
         <SavedNotes value={details.notes} disabled={locked("notes")} onSave={(notes) => onSave({ notes })} />
       </Field>
 
+      <Attachments transactionId={id} details={details} />
+
       <Toggle
         label="Exclude"
         checked={transaction.excluded}
@@ -218,7 +221,7 @@ function Details({
 
       <div className="flex items-center justify-between gap-4 border-secondary border-t pt-4 text-sm">
         <a href={`/transactions/${id}`} className="text-secondary underline">
-          Attachments, transfer fees and more in the full app
+          Transfer fees and more in the full app
         </a>
         {details.can_delete && (
           <button
