@@ -29,7 +29,7 @@ before using one, and compare it with Rails first.
 | `GET /api/v1/transactions/{id}` | The details, with split, transfer, tags, attachments (metadata only) and possible duplicate. An id with a format suffix (`.json`) goes to Rails. |
 | `GET /api/v1/transactions/{id}/duplicate_candidates` | |
 | `GET /api/v1/transactions/{id}/transfer_candidates` | The dialog's matching SQL is `internal/api/transfer_match_candidates.sql`. |
-| `GET /api/v1/transactions/uncategorized` | A `skip` too big for a 64-bit integer goes to Rails, which fails on it. |
+| `GET /api/v1/transactions/uncategorized` | Transactions on the same date are ordered newest-created first; Rails leaves their order to Postgres. So in a group of more than 100, which same-day transactions at the cut-off fall in the first 100 can differ from Rails; the rest come in the next request either way. A `skip` too big for a 64-bit integer goes to Rails, which fails on it. |
 | `GET /api/v1/accounts/{id}` | An id with a dot (`/accounts/{id}.json`) goes to Rails, which reads the dot as a format. |
 | `GET /api/v1/accounts/{id}/balances` | Every period preset and custom ranges, daily, weekly or monthly as Rails picks. |
 | `GET /api/v1/accounts/{account_id}/balance_updates` | Paging as for transactions. |

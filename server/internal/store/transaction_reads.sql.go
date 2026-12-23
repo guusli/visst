@@ -640,7 +640,7 @@ WHERE a.family_id = $1
   AND t.category_id IS NULL
   AND t.kind NOT IN ('funds_movement', 'cc_payment')
   AND e.excluded = false
-ORDER BY e.date DESC
+ORDER BY e.date DESC, e.created_at DESC, e.id DESC
 `
 
 type UncategorizedEntriesParams struct {
@@ -659,6 +659,8 @@ type UncategorizedEntriesRow struct {
 
 // Current.annotatable_entries.excluding_split_parents.uncategorized_transactions,
 // newest first, with what Transaction::Grouper::ByMerchantOrName groups by.
+// Rails orders by date alone, so same-day rows come in whatever order
+// Postgres yields. Go breaks the tie as the transaction list does.
 func (q *Queries) UncategorizedEntries(ctx context.Context, arg UncategorizedEntriesParams) ([]UncategorizedEntriesRow, error) {
 	rows, err := q.db.Query(ctx, uncategorizedEntries, arg.FamilyID, arg.UserID)
 	if err != nil {

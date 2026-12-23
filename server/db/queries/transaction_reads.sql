@@ -198,7 +198,9 @@ WHERE a.family_id = @family_id
   AND t.category_id IS NULL
   AND t.kind NOT IN ('funds_movement', 'cc_payment')
   AND e.excluded = false
-ORDER BY e.date DESC;
+-- Rails orders by date alone, so same-day rows come in whatever order
+-- Postgres yields. Go breaks the tie as the transaction list does.
+ORDER BY e.date DESC, e.created_at DESC, e.id DESC;
 
 -- name: FamilyHasCategories :one
 SELECT EXISTS (SELECT 1 FROM categories WHERE family_id = @family_id)::boolean;
