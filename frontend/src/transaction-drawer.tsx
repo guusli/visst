@@ -13,6 +13,7 @@ import { Duplicate, MergeForm } from "./duplicate";
 import { amountInput, formatDate, formatMoney } from "./format";
 import { SplitForm, SplitParts } from "./split";
 import { Transfer, TransferForm } from "./transfer";
+import { shownColor } from "./palette";
 import { Drawer, ErrorMessage, Field, Message, MultiSelect, SavedInput, SavedNotes, Toggle, categoryLabel } from "./ui";
 
 const TITLES = { details: "Transaction", split: "Split transaction", transfer: "Link as a transfer", merge: "Merge with the booked copy" };
@@ -193,7 +194,7 @@ function Details({
               <li
                 key={tag.id}
                 className="rounded-full px-2 py-0.5 text-xs"
-                style={{ backgroundColor: `color-mix(in oklab, ${tag.color} 20%, transparent)` }}
+                style={{ backgroundColor: `color-mix(in oklab, ${shownColor(tag.color)} 40%, transparent)` }}
               >
                 {tag.name}
               </li>

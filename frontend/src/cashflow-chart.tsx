@@ -7,6 +7,7 @@ import { Link } from "wouter";
 import type { Dashboard } from "./api";
 import { transactionsPath } from "./dashboard";
 import { formatMoney } from "./format";
+import { shownColor } from "./palette";
 import { useWidth } from "./ui";
 
 type Cashflow = Dashboard["cashflow"];
@@ -69,8 +70,8 @@ export function CashflowChart({ dashboard: { cashflow, currency, period } }: { d
             return (
               // biome-ignore lint/suspicious/noArrayIndexKey: a link is only known by its position
               <linearGradient key={index} id={`${gradientId}${index}`} gradientUnits="userSpaceOnUse" x1={source.x1} x2={target.x0}>
-                <stop offset="0%" stopColor={source.color} stopOpacity={0.15} />
-                <stop offset="100%" stopColor={target.color} stopOpacity={0.15} />
+                <stop offset="0%" stopColor={shownColor(source.color)} stopOpacity={0.3} />
+                <stop offset="100%" stopColor={shownColor(target.color)} stopOpacity={0.3} />
               </linearGradient>
             );
           })}
@@ -100,7 +101,7 @@ export function CashflowChart({ dashboard: { cashflow, currency, period } }: { d
               onPointerLeave={() => setActive(undefined)}
             >
               <title>{`${node.name}: ${amount} (${node.percentage}%)`}</title>
-              <rect x={x0} y={y0} width={x1 - x0} height={Math.max(1, y1 - y0)} rx={Math.min(4, (y1 - y0) / 2)} fill={node.color} />
+              <rect x={x0} y={y0} width={x1 - x0} height={Math.max(1, y1 - y0)} rx={Math.min(4, (y1 - y0) / 2)} fill={shownColor(node.color)} />
               {(!hidden.has(node.index) || active === node.id) && (
                 <text
                   y={(y0 + y1) / 2}

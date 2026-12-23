@@ -3,11 +3,11 @@ import { type InputHTMLAttributes, type ReactNode, useEffect, useLayoutEffect, u
 import { useSearchParams } from "wouter";
 import { type Category, type PeriodKey, useMe } from "./api";
 import { CATEGORY_ICONS } from "./icons";
+import { shownColor } from "./palette";
 
-// A highlighted card is dark in both themes.
-export function Card({ title, highlighted, children }: { title?: string; highlighted?: boolean; children: ReactNode }) {
+export function Card({ title, children }: { title?: string; children: ReactNode }) {
   return (
-    <section data-theme={highlighted ? "dark" : undefined} className="rounded-3xl bg-container p-4 text-primary sm:p-6">
+    <section className="rounded-3xl bg-container p-4 sm:p-6">
       {title && <h2 className="mb-4 font-semibold text-xl tracking-tight">{title}</h2>}
       {children}
     </section>
@@ -35,15 +35,15 @@ export function CategoryIcon({ icon, color, large }: { icon: string; color: stri
   const Icon = CATEGORY_ICONS[icon as keyof typeof CATEGORY_ICONS] ?? CATEGORY_ICONS.shapes;
   return (
     <span
-      className={`flex shrink-0 items-center justify-center ${large ? "size-11 rounded-2xl" : "size-7 rounded-full"}`}
-      style={{ color, backgroundColor: `color-mix(in oklab, ${color} 20%, var(--color-container))` }}
+      className={`flex shrink-0 items-center justify-center text-ink ${large ? "size-11 rounded-2xl" : "size-7 rounded-full"}`}
+      style={{ backgroundColor: shownColor(color) }}
     >
       <Icon className={large ? "size-5" : "size-4"} aria-hidden />
     </span>
   );
 }
 
-const TILE_COLORS = ["bg-lime", "bg-lilac", "bg-butter", "bg-rose", "bg-sky"];
+const TILE_COLORS = ["bg-accent", "bg-lilac", "bg-mint", "bg-rose", "bg-sky"];
 
 // The first letter of a name, on a color that stays the same for that name.
 export function LetterTile({ name }: { name: string }) {

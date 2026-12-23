@@ -4,6 +4,7 @@ import { Link } from "wouter";
 import { type Dashboard, useDashboard } from "./api";
 import { CashflowChart } from "./cashflow-chart";
 import { formatMoney } from "./format";
+import { shownColor } from "./palette";
 import { BigMoney, Card, CategoryIcon, ErrorMessage, Message, PeriodSelect, usePeriod } from "./ui";
 
 export const transactionsPath = (categoryId: string, { start_date, end_date }: Dashboard["period"]) =>
@@ -47,13 +48,13 @@ function Totals({ dashboard: { cashflow, outflows, currency } }: { dashboard: Da
 
   return (
     <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-      <section data-theme="dark" className="col-span-2 flex flex-col justify-between gap-6 rounded-3xl bg-container p-5 text-primary sm:col-span-1">
+      <section className="col-span-2 flex flex-col justify-between gap-6 rounded-3xl bg-container p-5 sm:col-span-1">
         <h2 className="text-secondary text-sm">{left < 0 ? "Spent more than came in" : "Left over"}</h2>
         <p className="text-4xl">
           <BigMoney amount={Math.abs(left)} currency={currency} />
         </p>
       </section>
-      <Total label="Spent" amount={outflows.total} share={outflows.total / most} currency={currency} className="bg-lime" />
+      <Total label="Spent" amount={outflows.total} share={outflows.total / most} currency={currency} className="bg-accent" />
       <Total label="Earned" amount={income} share={income / most} currency={currency} className="bg-lilac" />
     </div>
   );
@@ -104,7 +105,7 @@ function Outflows({ dashboard: { outflows, currency, period } }: { dashboard: Da
                 <path
                   key={category.category_id}
                   d={slicePath(slice) ?? undefined}
-                  fill={`color-mix(in oklab, ${category.color} 65%, white)`}
+                  fill={shownColor(category.color)}
                   className="transition-opacity"
                   opacity={active && active !== category ? 0.2 : 1}
                   onPointerEnter={() => setActiveId(category.category_id)}
@@ -128,7 +129,7 @@ function Outflows({ dashboard: { outflows, currency, period } }: { dashboard: Da
           <li key={category.category_id}>
             <Link
               href={transactionsPath(category.category_id, period)}
-              className={`flex items-center gap-3 rounded-3xl p-2 pr-4 text-sm transition-colors focus-ring ${active === category ? "bg-lime text-ink" : "bg-container-inset"}`}
+              className={`flex items-center gap-3 rounded-3xl p-2 pr-4 text-sm transition-colors focus-ring ${active === category ? "bg-accent text-ink" : "bg-container-inset"}`}
               onPointerEnter={() => setActiveId(category.category_id)}
               onPointerLeave={() => setActiveId(undefined)}
               onFocus={() => setActiveId(category.category_id)}

@@ -52,7 +52,7 @@ function NavLink({ href, label, Icon }: (typeof PAGES)[number]) {
       href={href}
       aria-current={active ? "page" : undefined}
       className={`flex h-12 items-center gap-2 rounded-full font-medium text-sm focus-ring sm:h-10 sm:px-4 ${
-        active ? "bg-lime px-5 text-ink" : "w-12 justify-center text-white/80 hover:bg-white/15 sm:w-auto"
+        active ? "bg-accent px-5 text-ink" : "w-12 justify-center text-secondary hover:bg-surface-hover sm:w-auto"
       }`}
     >
       <Icon className="size-5 shrink-0 sm:size-4" aria-hidden />
@@ -72,7 +72,6 @@ function App() {
       <header className="flex items-center justify-between py-4">
         <nav
           aria-label="Main"
-          data-theme="dark"
           className="z-20 flex gap-1 rounded-full bg-container p-1.5 max-sm:fixed max-sm:bottom-[max(1rem,env(safe-area-inset-bottom))] max-sm:left-1/2 max-sm:-translate-x-1/2 max-sm:shadow-border-lg"
         >
           {PAGES.map((page) => (

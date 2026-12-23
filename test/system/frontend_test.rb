@@ -360,12 +360,12 @@ class FrontendTest < ApplicationSystemTestCase
     within("dialog") do
       assert_no_field "Part of"
       fill_in "Name", with: "Eating"
-      find("input[aria-label='#4da568']").click
+      find("input[aria-label='#7fcb7f']").click
       find("input[aria-label='pizza']", visible: :all).find(:xpath, "..").click
       click_button "Save"
     end
     assert_button "Eating"
-    assert_equal [ "Eating", "#4da568", "pizza" ], [ @food.reload.name, @food.color, @food.lucide_icon ]
+    assert_equal [ "Eating", "#7fcb7f", "pizza" ], [ @food.reload.name, @food.color, @food.lucide_icon ]
 
     click_button "Eating"
     accept_confirm do

@@ -5,24 +5,30 @@
 /* Colors the API sends or inline styles use, which Tailwind would leave out. */
 @source inline("text-success text-destructive text-gray-500");
 
-/* Greyer than the Rails pages' blacks. The tile colors stay the same in both
-   themes, always with text-ink on them. */
+/* Tiles keep these in both themes, always with text-ink on them. */
 @theme {
-  --color-black: #2b2d33;
-  --color-gray-900: #3a3c44;
-  --color-gray-800: #474a53;
-  --color-gray-700: #565963;
-  --color-ink: #33353c;
-  --color-lime: #e0f0b4;
+  --color-ink: #0b0b0b;
+  --color-accent: #ff9b85;
   --color-lilac: #d8d0f3;
-  --color-butter: #fdeea6;
+  --color-mint: #c3f0d5;
   --color-rose: #f9d5dc;
   --color-sky: #d6e8f8;
 }
 
+/* Main buttons and the selected tab. */
+:root {
+  --utility-bg-inverse: var(--color-accent);
+  --utility-button-bg-primary: var(--color-accent);
+  --utility-button-bg-primary-hover: color-mix(in oklab, var(--color-accent) 88%, black);
+  --utility-text-inverse: var(--color-ink);
+}
+
 :root:not([data-theme="dark"]) {
-  --color-surface: #f3f4fa;
-  --color-container-inset: #f3f4fa;
+  --color-surface: white;
+  --color-surface-hover: #e8ecf2;
+  --color-container: #f5f7fa;
+  --color-container-inset: white;
+  --utility-text-secondary: #666a73;
 }
 
 @font-face {
@@ -43,7 +49,7 @@
 }
 
 @utility control {
-  @apply h-10 rounded-full border border-secondary bg-container px-4 text-sm text-primary outline-2 outline-transparent focus-visible:outline-(--color-focus-ring);
+  @apply h-10 rounded-full border border-secondary bg-container-inset px-4 text-sm text-primary outline-2 outline-transparent focus-visible:outline-(--color-focus-ring);
 
   &:is(textarea) {
     @apply rounded-2xl;

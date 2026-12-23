@@ -85,7 +85,7 @@ function Balance({ account, details }: AccountDetails) {
   const { data, error, refetch, isPlaceholderData } = useBalances(account.id, usePeriod());
 
   return (
-    <Card highlighted>
+    <Card>
       <div className="mb-4 flex items-start justify-between gap-4">
         <div>
           <p className="text-secondary text-sm">{account.classification === "asset" ? "Balance" : "Owed"}</p>

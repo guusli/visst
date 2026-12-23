@@ -2,9 +2,9 @@ import { type FormEvent, useState } from "react";
 import { type Label, LogoError, useDeleteLabel, useMergeLabels, useSaveLabel } from "./api";
 import { CATEGORY_ICONS } from "./icons";
 import { type LabelItem, SINGULAR } from "./labels";
+import { COLORS, shownColor } from "./palette";
 import { Drawer, ErrorMessage, Field, categoryLabel } from "./ui";
 
-const COLORS = ["#e99537", "#4da568", "#6471eb", "#db5a54", "#df4e92", "#c44fe9", "#eb5429", "#61c9ea", "#805dee", "#6ad28a"];
 // Used for transfers and for no category.
 const { "arrow-right-left": _transfer, "circle-dashed": _none, ...PICKABLE_ICONS } = CATEGORY_ICONS as Record<string, (typeof CATEGORY_ICONS)["shapes"]>;
 
@@ -16,7 +16,7 @@ export function LabelDrawer({ kind, item, items, onClose }: { kind: Label; item?
   const merchant = item && "own" in item ? item : undefined;
 
   const [name, setName] = useState(item?.name ?? "");
-  const [color, setColor] = useState(item?.color ?? COLORS[Math.floor(Math.random() * COLORS.length)] ?? "#6471eb");
+  const [color, setColor] = useState(item?.color ?? COLORS[Math.floor(Math.random() * COLORS.length)] ?? "#7c8cf8");
   const [icon, setIcon] = useState(category?.icon ?? "");
   const [parentId, setParentId] = useState(category?.parent_id ?? "");
   const [website, setWebsite] = useState(merchant?.website_url ?? "");
@@ -108,7 +108,7 @@ export function LabelDrawer({ kind, item, items, onClose }: { kind: Label; item?
                     type="radio"
                     name="color"
                     aria-label={preset}
-                    checked={color.toLowerCase() === preset}
+                    checked={shownColor(color) === preset}
                     onChange={() => setColor(preset)}
                     className="size-7 cursor-pointer appearance-none rounded-full checked:outline-2 checked:outline-current checked:outline-offset-2 focus-visible:outline-2 focus-visible:outline-(--color-focus-ring) focus-visible:outline-offset-2"
                     style={{ backgroundColor: preset }}

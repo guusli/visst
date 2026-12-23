@@ -296,7 +296,7 @@ function TransactionRow({
           <CategoryPicker transaction={transaction} categories={categories} />
         </div>
         <span className="privacy-sensitive shrink-0 text-right font-medium text-sm tabular-nums sm:w-32">
-          <span className={amount > 0 ? "rounded-full bg-lime px-2.5 py-1 text-ink" : ""}>
+          <span className={amount > 0 ? "rounded-full bg-mint px-2.5 py-1 text-ink" : ""}>
             {amount > 0 && "+"}
             {formatMoney(amount, currency)}
           </span>

@@ -14,6 +14,7 @@ import {
   useTags,
 } from "./api";
 import { LabelDrawer, MergeDrawer } from "./label-drawer";
+import { shownColor } from "./palette";
 import { Card, CategoryIcon, ErrorMessage, Message, pill } from "./ui";
 
 export type LabelItem = Category | Tag | Merchant;
@@ -140,7 +141,7 @@ function LabelName({ item }: { item: LabelItem }) {
         <img src={item.logo_url} alt="" loading="lazy" className="size-7 shrink-0 rounded-full border border-secondary" />
       )}
       {!("icon" in item) && !("logo_url" in item && item.logo_url) && (
-        <span className="mx-1.5 size-4 shrink-0 rounded-full" style={{ backgroundColor: item.color ?? "var(--color-gray-400)" }} />
+        <span className="mx-1.5 size-4 shrink-0 rounded-full" style={{ backgroundColor: shownColor(item.color ?? "var(--color-gray-500)") }} />
       )}
       <span className="min-w-0 truncate text-sm">{item.name}</span>
     </>
