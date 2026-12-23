@@ -34,6 +34,7 @@ type transactionJSON struct {
 	CanCategorize     bool          `json:"can_categorize"`
 	transactionID     string
 	hasTransferRecord bool
+	categoryEditable  bool
 }
 
 type accountRef struct {
@@ -261,6 +262,7 @@ func newTransactionJSON(row store.SearchTransactionsPageRow, accessible []string
 		CanCategorize:     categoryEditable && row.Annotatable,
 		transactionID:     row.TransactionID,
 		hasTransferRecord: hasInflowTransfer || hasOutflowTransfer,
+		categoryEditable:  categoryEditable,
 	}
 }
 

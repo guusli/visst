@@ -26,6 +26,10 @@ before using one, and compare it with Rails first.
 | `GET /api/v1/family` | Invitation links are built from the request's host the way Rails does. Rails answers when a member has a profile picture, when the family's time zone is not in the usual list, when `SMTP_ADDRESS` is set on a self-hosted server (whether invitations are emailed) and for a request with a `Forwarded` header. The time zone list is Rails' for its image's tzdata: regenerate `internal/api/family_options.go` from Rails' answer when that changes. |
 | `GET /api/v1/server_settings` | Reads the settings table as rails-settings-cached does, with the same environment overrides. |
 | `GET /api/v1/sync` | The family's sync. Rails answers with `account_id` or `bank_connection_id`, and when AutoSync would start a sync first. |
+| `GET /api/v1/transactions/{id}` | The details, with split, transfer, tags, attachments (metadata only) and possible duplicate. An id with a format suffix (`.json`) goes to Rails. |
+| `GET /api/v1/transactions/{id}/duplicate_candidates` | |
+| `GET /api/v1/transactions/{id}/transfer_candidates` | The dialog's matching SQL is `internal/api/transfer_match_candidates.sql`. |
+| `GET /api/v1/transactions/uncategorized` | A `skip` too big for a 64-bit integer goes to Rails, which fails on it. |
 
 ## Layout
 
