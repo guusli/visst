@@ -232,14 +232,14 @@ func groupSkipParam(query url.Values) (int, error) {
 
 const rubyWhitespace = "\x00\t\n\v\f\r "
 
-var rubyIntegerPattern = regexp.MustCompile(`^[+-]?(?:0[dD])?[0-9]+(?:_[0-9]+)*$`)
+var skipIntegerPattern = regexp.MustCompile(`^[+-]?(?:0[dD])?[0-9]+(?:_[0-9]+)*$`)
 
 // rubyInteger is Integer(value, 10): surrounding whitespace, a sign, a 0d
 // prefix and single underscores between digits are allowed. A number too
 // big for an int saturates.
 func rubyInteger(value string) (int, bool) {
 	trimmed := strings.Trim(value, "\t\n\v\f\r ")
-	if !rubyIntegerPattern.MatchString(trimmed) {
+	if !skipIntegerPattern.MatchString(trimmed) {
 		return 0, false
 	}
 	negative := strings.HasPrefix(trimmed, "-")

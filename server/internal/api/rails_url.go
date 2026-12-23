@@ -50,6 +50,9 @@ func railsBaseURL(r *http.Request) (string, error) {
 func rawHostWithPort(r *http.Request) string {
 	if forwarded := headerValue(r, "X-Forwarded-Host"); !rubyBlank(forwarded) {
 		hosts := forwardedHostSplit.Split(forwarded, -1)
+		for len(hosts) > 1 && hosts[len(hosts)-1] == "" {
+			hosts = hosts[:len(hosts)-1]
+		}
 		return hosts[len(hosts)-1]
 	}
 	return r.Host

@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"reflect"
 	"slices"
@@ -25,6 +26,8 @@ var ignoredKeys = map[string]bool{"csrf_token": true}
 type target struct {
 	name    string
 	baseURL string
+	// host overrides the Host header.
+	host string
 }
 
 type result struct {
@@ -60,7 +63,13 @@ func run(railsURL, goURL, cookieFile, pathsFile string, repeat int) error {
 	if err != nil {
 		return err
 	}
-	rails, golang := target{"rails", railsURL}, target{"go", goURL}
+	// Go gets the Host of the Rails address, as Rails gets Go's Host when Go
+	// passes a request on, so URLs built from it agree.
+	railsHost, err := url.Parse(railsURL)
+	if err != nil {
+		return fmt.Errorf("rails URL: %w", err)
+	}
+	rails, golang := target{name: "rails", baseURL: railsURL}, target{name: "go", baseURL: goURL, host: railsHost.Host}
 	client := &http.Client{Timeout: 60 * time.Second}
 
 	mismatches := 0
@@ -109,6 +118,9 @@ func fetch(client *http.Client, t target, path, cookie string) (result, error) {
 	req, err := http.NewRequest(http.MethodGet, t.baseURL+path, nil)
 	if err != nil {
 		return result{}, fmt.Errorf("%s %s: %w", t.name, path, err)
+	}
+	if t.host != "" {
+		req.Host = t.host
 	}
 	req.Header.Set("Cookie", cookie)
 	req.Header.Set("Accept", "application/json")

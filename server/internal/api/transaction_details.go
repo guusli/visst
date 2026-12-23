@@ -22,7 +22,7 @@ type transactionDetailsJSON struct {
 type detailsJSON struct {
 	Notes                string               `json:"notes"`
 	OneTime              bool                 `json:"one_time"`
-	Tags                 []transactionTagJSON            `json:"tags"`
+	Tags                 []transactionTagJSON `json:"tags"`
 	EditableFields       []string             `json:"editable_fields"`
 	CanDelete            bool                 `json:"can_delete"`
 	CanUnlock            bool                 `json:"can_unlock"`

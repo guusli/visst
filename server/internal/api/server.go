@@ -16,6 +16,8 @@ type Config struct {
 	SelfHosted bool
 	// The session cookie is only marked Secure when Rails would, behind SSL.
 	SecureCookies bool
+	// Rails' config.assume_ssl: every request counts as HTTPS in the URLs it builds.
+	AssumeSSL bool
 }
 
 type Server struct {
@@ -57,6 +59,12 @@ func (s *Server) Handler(rails http.Handler) http.Handler {
 	mux.Handle("GET /api/v1/transactions/{id}", s.entryRoute(s.getTransaction))
 	mux.Handle("GET /api/v1/transactions/{id}/duplicate_candidates", s.entryRoute(s.listDuplicateCandidates))
 	mux.Handle("GET /api/v1/transactions/{id}/transfer_candidates", s.entryRoute(s.listTransferCandidates))
+	// account reads
+	mux.Handle("GET /api/v1/accounts/{id}", s.authenticated(s.getAccount))
+	mux.Handle("GET /api/v1/accounts/{id}/balances", s.authenticated(s.getAccountBalances))
+	mux.Handle("GET /api/v1/accounts/{account_id}/balance_updates", s.authenticated(s.listBalanceUpdates))
+	mux.Handle("GET /api/v1/accounts/{account_id}/sharing", s.authenticated(s.getAccountSharing))
+	mux.Handle("GET /api/v1/bank_connections", s.authenticated(s.listBankConnections))
 	return mux
 }
 

@@ -30,6 +30,11 @@ before using one, and compare it with Rails first.
 | `GET /api/v1/transactions/{id}/duplicate_candidates` | |
 | `GET /api/v1/transactions/{id}/transfer_candidates` | The dialog's matching SQL is `internal/api/transfer_match_candidates.sql`. |
 | `GET /api/v1/transactions/uncategorized` | A `skip` too big for a 64-bit integer goes to Rails, which fails on it. |
+| `GET /api/v1/accounts/{id}` | An id with a dot (`/accounts/{id}.json`) goes to Rails, which reads the dot as a format. |
+| `GET /api/v1/accounts/{id}/balances` | Every period preset and custom ranges, daily, weekly or monthly as Rails picks. |
+| `GET /api/v1/accounts/{account_id}/balance_updates` | Paging as for transactions. |
+| `GET /api/v1/accounts/{account_id}/sharing` | |
+| `GET /api/v1/bank_connections` | `callback_url` is built from the request as Rails builds it (`RAILS_ASSUME_SSL`, `X-Forwarded-Host`, `X-Forwarded-Proto`). Rails answers a request with a `Forwarded` header, and sync stats whose errors Go cannot spell as Ruby would. |
 
 ## Layout
 
@@ -66,6 +71,7 @@ go run ./cmd/compare -rails http://localhost:3000 -go http://localhost:3001 \
 ```
 
 Numbers compare by value (Ruby's `10.0` equals Go's `10`). `csrf_token` is skipped, because it is random on every request. Add `-host localhost:3001` (Go's address) so both backends build invitation links on `/family` from the same host.
+Numbers compare by value (Ruby's `10.0` equals Go's `10`). `csrf_token` is skipped, because it is random on every request. Go gets the Host of the Rails address, as Rails does when Go passes a request on, so URLs built from it agree.
 
 ## Not ported, or different on purpose
 
