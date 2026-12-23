@@ -1,0 +1,1091 @@
+# Write-compare cases for account writes: see README.md next to this file.
+# Fixtures (visst_spike), the Dylan family 0b631e3a-…:
+#   admin   e9de5199-… owns every account below
+#   member  d89a82f3-… full_control on Checking, read_only on Credit Card,
+#           nothing on Savings, Mortgage and the connected account
+#   Checking  720db67d-… (Depository, manual, a balance update on 2026-12-19: 1932a610-…)
+#   Connected 11dfb81d-… (Depository, linked to a bank)
+#   Credit Card d39209a6-…, Mortgage Loan 31c59c3c-…, Savings e78f39ef-… (Depository, no valuations)
+cases:
+  # ---------------------------------------------------------------- PATCH /accounts/{id}
+  - name: "account update: rename (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/accounts/720db67d-edd7-5941-9160-d7f03e14fdac
+    body: { name: "  Everyday  " }
+
+  - name: "account update: rename on a full_control share (member)"
+    cookie: member
+    method: PATCH
+    path: /api/v1/accounts/720db67d-edd7-5941-9160-d7f03e14fdac
+    body: { name: "Shared checking" }
+
+  - name: "account update: rename on a read_only share is forbidden (member)"
+    cookie: member
+    method: PATCH
+    path: /api/v1/accounts/d39209a6-df5b-5a21-aab2-21641a771c60
+    body: { name: "Mine now" }
+
+  - name: "account update: account not shared is not found (member)"
+    cookie: member
+    method: PATCH
+    path: /api/v1/accounts/e78f39ef-f10d-543b-bcb0-783bc9c18cd9
+    body: { name: "Mine now" }
+
+  - name: "account update: unknown id (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/accounts/00000000-0000-4000-8000-000000000000
+    body: { name: "X" }
+
+  - name: "account update: malformed id (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/accounts/not-a-uuid
+    body: { name: "X" }
+
+  - name: "account update: pending deletion is not found (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/accounts/e78f39ef-f10d-543b-bcb0-783bc9c18cd9
+    body: { name: "X" }
+    setup_sql: UPDATE accounts SET status = 'pending_deletion' WHERE id = 'e78f39ef-f10d-543b-bcb0-783bc9c18cd9'
+
+  - name: "account update: include_in_finances on a read_only share (member)"
+    cookie: member
+    method: PATCH
+    path: /api/v1/accounts/d39209a6-df5b-5a21-aab2-21641a771c60
+    body: { include_in_finances: false }
+
+  - name: "account update: include_in_finances not a boolean (member)"
+    cookie: member
+    method: PATCH
+    path: /api/v1/accounts/d39209a6-df5b-5a21-aab2-21641a771c60
+    body: { include_in_finances: "no" }
+
+  - name: "account update: include_in_finances with a rename on a read_only share (member)"
+    cookie: member
+    method: PATCH
+    path: /api/v1/accounts/d39209a6-df5b-5a21-aab2-21641a771c60
+    body: { include_in_finances: false, name: "X" }
+
+  - name: "account update: include_in_finances on an own account is no change (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/accounts/720db67d-edd7-5941-9160-d7f03e14fdac
+    body: { include_in_finances: false }
+
+  - name: "account update: empty body (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/accounts/720db67d-edd7-5941-9160-d7f03e14fdac
+
+  - name: "account update: unknown fields only (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/accounts/720db67d-edd7-5941-9160-d7f03e14fdac
+    body: { currency: "EUR" }
+
+  - name: "account update: blank name (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/accounts/720db67d-edd7-5941-9160-d7f03e14fdac
+    body: { name: "   " }
+
+  - name: "account update: name not a string (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/accounts/720db67d-edd7-5941-9160-d7f03e14fdac
+    body: { name: 12 }
+
+  - name: "account update: notes null (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/accounts/720db67d-edd7-5941-9160-d7f03e14fdac
+    body: { notes: null }
+
+  - name: "account update: first bad text field wins (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/accounts/720db67d-edd7-5941-9160-d7f03e14fdac
+    body: { notes: 1, institution_name: 2 }
+
+  - name: "account update: text fields, notes and institution (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/accounts/720db67d-edd7-5941-9160-d7f03e14fdac
+    body: { notes: "  Joint account\n", institution_name: "Big Bank", name: "Checking Account" }
+
+  - name: "account update: clear notes with blank (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/accounts/720db67d-edd7-5941-9160-d7f03e14fdac
+    body: { notes: " " }
+    setup_sql: UPDATE accounts SET notes = 'old notes' WHERE id = '720db67d-edd7-5941-9160-d7f03e14fdac'
+
+  - name: "account update: same name changes nothing but updated_at (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/accounts/720db67d-edd7-5941-9160-d7f03e14fdac
+    body: { name: "Checking Account" }
+
+  - name: "account update: institution_domain cleared while already empty (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/accounts/720db67d-edd7-5941-9160-d7f03e14fdac
+    body: { institution_domain: "" }
+
+  - name: "account update: institution_domain not a string (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/accounts/720db67d-edd7-5941-9160-d7f03e14fdac
+    body: { institution_domain: false }
+
+  - name: "account update: subtype (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/accounts/e78f39ef-f10d-543b-bcb0-783bc9c18cd9
+    body: { subtype: "money_market" }
+
+  - name: "account update: subtype on a loan (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/accounts/31c59c3c-28bf-5aad-8fd6-6f8e79e846c7
+    body: { subtype: "mortgage" }
+
+  - name: "account update: subtype cleared with blank (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/accounts/e78f39ef-f10d-543b-bcb0-783bc9c18cd9
+    body: { subtype: "" }
+
+  - name: "account update: unknown subtype (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/accounts/720db67d-edd7-5941-9160-d7f03e14fdac
+    body: { subtype: "mortgage" }
+
+  - name: "account update: disable (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/accounts/720db67d-edd7-5941-9160-d7f03e14fdac
+    body: { active: false }
+
+  - name: "account update: enable a disabled account (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/accounts/720db67d-edd7-5941-9160-d7f03e14fdac
+    body: { active: true }
+    setup_sql: UPDATE accounts SET status = 'disabled', disabled_at = '2026-12-01 10:00:00' WHERE id = '720db67d-edd7-5941-9160-d7f03e14fdac'
+
+  - name: "account update: disable an already disabled account (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/accounts/720db67d-edd7-5941-9160-d7f03e14fdac
+    body: { active: false, exclude_from_reports: true }
+    setup_sql: UPDATE accounts SET status = 'disabled', disabled_at = '2026-12-01 10:00:00' WHERE id = '720db67d-edd7-5941-9160-d7f03e14fdac'
+
+  - name: "account update: active on a draft account (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/accounts/720db67d-edd7-5941-9160-d7f03e14fdac
+    body: { active: true }
+    setup_sql: UPDATE accounts SET status = 'draft' WHERE id = '720db67d-edd7-5941-9160-d7f03e14fdac'
+
+  - name: "account update: active not a boolean (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/accounts/720db67d-edd7-5941-9160-d7f03e14fdac
+    body: { active: "false" }
+
+  - name: "account update: exclude_from_reports (member)"
+    cookie: member
+    method: PATCH
+    path: /api/v1/accounts/720db67d-edd7-5941-9160-d7f03e14fdac
+    body: { exclude_from_reports: true }
+
+  - name: "account update: exclude_from_reports not a boolean (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/accounts/720db67d-edd7-5941-9160-d7f03e14fdac
+    body: { exclude_from_reports: 1 }
+
+  - name: "account update: balance with a balance update, enqueues SyncJob (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/accounts/720db67d-edd7-5941-9160-d7f03e14fdac
+    body: { balance: "4321.5" }
+
+  - name: "account update: balance as a JSON number (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/accounts/720db67d-edd7-5941-9160-d7f03e14fdac
+    body: { balance: 4321.25 }
+
+  - name: "account update: balance replaces today's balance update (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/accounts/720db67d-edd7-5941-9160-d7f03e14fdac
+    body: { balance: "100" }
+    setup_sql: UPDATE entries SET date = CURRENT_DATE WHERE id = '1932a610-0e46-5df3-813e-93f969818a38'
+
+  - name: "account update: balance without balance updates creates the opening balance (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/accounts/e78f39ef-f10d-543b-bcb0-783bc9c18cd9
+    body: { balance: "12000", name: "Rainy day" }
+
+  - name: "account update: balance moves an existing opening balance (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/accounts/e78f39ef-f10d-543b-bcb0-783bc9c18cd9
+    body: { balance: "9000" }
+    setup_sql: |
+      INSERT INTO valuations (id, kind, created_at, updated_at) VALUES ('a1111111-1111-4111-8111-111111111111', 'opening_anchor', now(), now());
+      INSERT INTO entries (id, account_id, amount, currency, date, name, entryable_type, entryable_id, created_at, updated_at)
+      VALUES ('a2222222-2222-4222-8222-222222222222', 'e78f39ef-f10d-543b-bcb0-783bc9c18cd9', 7000, 'USD', '2025-01-01', 'Opening balance', 'Valuation', 'a1111111-1111-4111-8111-111111111111', now(), now());
+
+  - name: "account update: balance on a loan adds a balance update (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/accounts/31c59c3c-28bf-5aad-8fd6-6f8e79e846c7
+    body: { balance: "490000" }
+
+  - name: "account update: balance unchanged still syncs (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/accounts/720db67d-edd7-5941-9160-d7f03e14fdac
+    body: { balance: "5000.00" }
+
+  - name: "account update: balance joins a pending sync, no SyncJob (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/accounts/720db67d-edd7-5941-9160-d7f03e14fdac
+    body: { balance: "1234" }
+    setup_sql: |
+      INSERT INTO syncs (id, syncable_type, syncable_id, status, created_at, updated_at)
+      VALUES ('b1111111-1111-4111-8111-111111111111', 'Account', '720db67d-edd7-5941-9160-d7f03e14fdac', 'pending', now(), now());
+
+  - name: "account update: balance widens a pending sync's window (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/accounts/720db67d-edd7-5941-9160-d7f03e14fdac
+    body: { balance: "1234" }
+    setup_sql: |
+      INSERT INTO syncs (id, syncable_type, syncable_id, status, window_start_date, window_end_date, created_at, updated_at)
+      VALUES ('b1111111-1111-4111-8111-111111111111', 'Account', '720db67d-edd7-5941-9160-d7f03e14fdac', 'pending', '2026-12-01', '2026-12-20', now(), now());
+
+  - name: "account update: balance with a running sync flags a full resync (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/accounts/720db67d-edd7-5941-9160-d7f03e14fdac
+    body: { balance: "1234" }
+    setup_sql: |
+      INSERT INTO syncs (id, syncable_type, syncable_id, status, window_start_date, created_at, updated_at, syncing_at)
+      VALUES ('b1111111-1111-4111-8111-111111111111', 'Account', '720db67d-edd7-5941-9160-d7f03e14fdac', 'syncing', '2026-12-01', now(), now(), now());
+
+  - name: "account update: balance next to an old pending sync whose job retries (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/accounts/720db67d-edd7-5941-9160-d7f03e14fdac
+    body: { balance: "1234" }
+    setup_sql: |
+      INSERT INTO syncs (id, syncable_type, syncable_id, status, created_at, updated_at, last_attempted_at)
+      VALUES ('b1111111-1111-4111-8111-111111111111', 'Account', '720db67d-edd7-5941-9160-d7f03e14fdac', 'pending', date_trunc('hour', now()) - interval '2 hours', date_trunc('hour', now()) - interval '2 hours', date_trunc('minute', now() at time zone 'utc') - interval '1 minute');
+
+  - name: "account update: balance next to a stale pending sync makes a new one (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/accounts/720db67d-edd7-5941-9160-d7f03e14fdac
+    body: { balance: "1234" }
+    setup_sql: |
+      INSERT INTO syncs (id, syncable_type, syncable_id, status, created_at, updated_at)
+      VALUES ('b1111111-1111-4111-8111-111111111111', 'Account', '720db67d-edd7-5941-9160-d7f03e14fdac', 'pending', date_trunc('hour', now()) - interval '2 hours', date_trunc('hour', now()) - interval '2 hours');
+
+  - name: "account update: balance on a linked account (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/accounts/11dfb81d-1a81-52ef-a94f-2fffd93f8e25
+    body: { balance: "1" }
+
+  - name: "account update: rename a linked account (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/accounts/11dfb81d-1a81-52ef-a94f-2fffd93f8e25
+    body: { name: "From the bank" }
+
+  - name: "account update: balance not a number (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/accounts/720db67d-edd7-5941-9160-d7f03e14fdac
+    body: { balance: "12,50" }
+
+  - name: "account update: balance with five decimals (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/accounts/720db67d-edd7-5941-9160-d7f03e14fdac
+    body: { balance: 1.23456 }
+
+  - name: "account update: balance null (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/accounts/720db67d-edd7-5941-9160-d7f03e14fdac
+    body: { balance: null }
+
+  - name: "account update: balance on a read_only share is forbidden (member)"
+    cookie: member
+    method: PATCH
+    path: /api/v1/accounts/d39209a6-df5b-5a21-aab2-21641a771c60
+    body: { balance: "10" }
+
+  - name: "account update: available_credit (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/accounts/d39209a6-df5b-5a21-aab2-21641a771c60
+    body: { available_credit: "2500.505" }
+
+  - name: "account update: available_credit cleared (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/accounts/d39209a6-df5b-5a21-aab2-21641a771c60
+    body: { available_credit: null }
+    setup_sql: UPDATE credit_cards SET available_credit = 300 WHERE id = 'aa67c98c-d81f-5a9c-b0bc-26caa0051aea'
+
+  - name: "account update: available_credit too large for its column (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/accounts/d39209a6-df5b-5a21-aab2-21641a771c60
+    body: { available_credit: "123456789012", name: "Card" }
+
+  - name: "account update: available_credit negative (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/accounts/d39209a6-df5b-5a21-aab2-21641a771c60
+    body: { available_credit: "-1" }
+
+  - name: "account update: available_credit on a depository (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/accounts/720db67d-edd7-5941-9160-d7f03e14fdac
+    body: { available_credit: "1" }
+
+  - name: "account update: everything at once (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/accounts/d39209a6-df5b-5a21-aab2-21641a771c60
+    body: { name: "Visa", notes: "n", institution_name: "Bank", subtype: "credit_card", active: false, exclude_from_reports: true, balance: "800", available_credit: "1200" }
+
+  # ---------------------------------------------------------------- CSRF and sign-in
+  - name: "account update: missing CSRF token (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/accounts/720db67d-edd7-5941-9160-d7f03e14fdac
+    body: { name: "X" }
+    headers: { X-CSRF-Token: "" }
+
+  - name: "account update: wrong CSRF token (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/accounts/720db67d-edd7-5941-9160-d7f03e14fdac
+    body: { name: "X" }
+    headers: { X-CSRF-Token: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" }
+
+  - name: "account update: CSRF token in the body (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/accounts/720db67d-edd7-5941-9160-d7f03e14fdac
+    body: { name: "X", authenticity_token: "nope" }
+    headers: { X-CSRF-Token: "" }
+
+  - name: "account update: foreign Origin (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/accounts/720db67d-edd7-5941-9160-d7f03e14fdac
+    body: { name: "X" }
+    headers: { Origin: "http://evil.example" }
+
+  - name: "account update: null Origin (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/accounts/720db67d-edd7-5941-9160-d7f03e14fdac
+    body: { name: "X" }
+    headers: { Origin: "null" }
+
+  - name: "account update: no Rails session cookie (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/accounts/720db67d-edd7-5941-9160-d7f03e14fdac
+    body: { name: "X" }
+    drop_cookies: [_sure_session]
+
+  - name: "account update: not signed in"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/accounts/720db67d-edd7-5941-9160-d7f03e14fdac
+    body: { name: "X" }
+    drop_cookies: [session_token]
+
+  - name: "account delete: missing CSRF token (admin)"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/accounts/720db67d-edd7-5941-9160-d7f03e14fdac
+    headers: { X-CSRF-Token: "" }
+
+  - name: "account delete: not signed in"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/accounts/720db67d-edd7-5941-9160-d7f03e14fdac
+    drop_cookies: [session_token]
+
+  - name: "account sync: missing CSRF token (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/accounts/720db67d-edd7-5941-9160-d7f03e14fdac/sync
+    headers: { X-CSRF-Token: "" }
+
+  - name: "account sync: not signed in"
+    cookie: admin
+    method: POST
+    path: /api/v1/accounts/720db67d-edd7-5941-9160-d7f03e14fdac/sync
+    drop_cookies: [session_token]
+
+  - name: "sharing: missing CSRF token (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/accounts/e78f39ef-f10d-543b-bcb0-783bc9c18cd9/sharing
+    body: { user_id: d89a82f3-8140-56df-95b8-e286c0cf8e8e, permission: read_only }
+    headers: { X-CSRF-Token: "" }
+
+  - name: "sharing: not signed in"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/accounts/e78f39ef-f10d-543b-bcb0-783bc9c18cd9/sharing
+    body: { user_id: d89a82f3-8140-56df-95b8-e286c0cf8e8e, permission: read_only }
+    drop_cookies: [session_token]
+
+  - name: "balance update create: missing CSRF token (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/accounts/720db67d-edd7-5941-9160-d7f03e14fdac/balance_updates
+    body: { date: "2026-12-21", amount: "4000" }
+    headers: { X-CSRF-Token: "" }
+
+  - name: "balance update create: not signed in"
+    cookie: admin
+    method: POST
+    path: /api/v1/accounts/720db67d-edd7-5941-9160-d7f03e14fdac/balance_updates
+    body: { date: "2026-12-21", amount: "4000" }
+    drop_cookies: [session_token]
+
+  - name: "balance update update: missing CSRF token (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/balance_updates/1932a610-0e46-5df3-813e-93f969818a38
+    body: { amount: "1" }
+    headers: { X-CSRF-Token: "" }
+
+  - name: "balance update update: not signed in"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/balance_updates/1932a610-0e46-5df3-813e-93f969818a38
+    body: { amount: "1" }
+    drop_cookies: [session_token]
+
+  - name: "balance update delete: missing CSRF token (admin)"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/balance_updates/1932a610-0e46-5df3-813e-93f969818a38
+    headers: { X-CSRF-Token: "" }
+
+  - name: "balance update delete: not signed in"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/balance_updates/1932a610-0e46-5df3-813e-93f969818a38
+    drop_cookies: [session_token]
+
+  # ---------------------------------------------------------------- DELETE /accounts/{id}
+  - name: "account delete: marks pending_deletion, enqueues DestroyJob (admin)"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/accounts/720db67d-edd7-5941-9160-d7f03e14fdac
+
+  - name: "account delete: a disabled account keeps disabled_at (admin)"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/accounts/720db67d-edd7-5941-9160-d7f03e14fdac
+    setup_sql: UPDATE accounts SET status = 'disabled', disabled_at = '2026-12-01 10:00:00' WHERE id = '720db67d-edd7-5941-9160-d7f03e14fdac'
+
+  - name: "account delete: an active account with an old disabled_at (admin)"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/accounts/720db67d-edd7-5941-9160-d7f03e14fdac
+    setup_sql: UPDATE accounts SET disabled_at = '2026-12-01 10:00:00' WHERE id = '720db67d-edd7-5941-9160-d7f03e14fdac'
+
+  - name: "account delete: a draft account (admin)"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/accounts/720db67d-edd7-5941-9160-d7f03e14fdac
+    setup_sql: UPDATE accounts SET status = 'draft' WHERE id = '720db67d-edd7-5941-9160-d7f03e14fdac'
+
+  - name: "account delete: full_control share may not delete (member)"
+    cookie: member
+    method: DELETE
+    path: /api/v1/accounts/720db67d-edd7-5941-9160-d7f03e14fdac
+
+  - name: "account delete: not shared is not found (member)"
+    cookie: member
+    method: DELETE
+    path: /api/v1/accounts/e78f39ef-f10d-543b-bcb0-783bc9c18cd9
+
+  - name: "account delete: linked account must be unlinked first (admin)"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/accounts/11dfb81d-1a81-52ef-a94f-2fffd93f8e25
+
+  - name: "account delete: already pending deletion (admin)"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/accounts/720db67d-edd7-5941-9160-d7f03e14fdac
+    setup_sql: UPDATE accounts SET status = 'pending_deletion' WHERE id = '720db67d-edd7-5941-9160-d7f03e14fdac'
+
+  - name: "account delete: malformed id (admin)"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/accounts/12345
+
+  - name: "account delete: owned by the member (member)"
+    cookie: member
+    method: DELETE
+    path: /api/v1/accounts/e78f39ef-f10d-543b-bcb0-783bc9c18cd9
+    setup_sql: UPDATE accounts SET owner_id = 'd89a82f3-8140-56df-95b8-e286c0cf8e8e' WHERE id = 'e78f39ef-f10d-543b-bcb0-783bc9c18cd9'
+
+  # ---------------------------------------------------------------- POST /accounts/{id}/sync
+  - name: "account sync: enqueues SyncJob (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/accounts/720db67d-edd7-5941-9160-d7f03e14fdac/sync
+
+  - name: "account sync: on a read_only share (member)"
+    cookie: member
+    method: POST
+    path: /api/v1/accounts/d39209a6-df5b-5a21-aab2-21641a771c60/sync
+
+  - name: "account sync: not shared is not found (member)"
+    cookie: member
+    method: POST
+    path: /api/v1/accounts/e78f39ef-f10d-543b-bcb0-783bc9c18cd9/sync
+
+  - name: "account sync: malformed id (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/accounts/nope/sync
+
+  - name: "account sync: already syncing, nothing new (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/accounts/720db67d-edd7-5941-9160-d7f03e14fdac/sync
+    setup_sql: |
+      INSERT INTO syncs (id, syncable_type, syncable_id, status, created_at, updated_at)
+      VALUES ('b1111111-1111-4111-8111-111111111111', 'Account', '720db67d-edd7-5941-9160-d7f03e14fdac', 'pending', now(), now());
+
+  - name: "account sync: joins an old pending sync whose job retries (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/accounts/720db67d-edd7-5941-9160-d7f03e14fdac/sync
+    setup_sql: |
+      INSERT INTO syncs (id, syncable_type, syncable_id, status, window_start_date, created_at, updated_at, last_attempted_at)
+      VALUES ('b1111111-1111-4111-8111-111111111111', 'Account', '720db67d-edd7-5941-9160-d7f03e14fdac', 'pending', '2026-12-10', date_trunc('hour', now()) - interval '2 hours', date_trunc('hour', now()) - interval '2 hours', date_trunc('minute', now() at time zone 'utc') - interval '1 minute');
+
+  - name: "account sync: a cancelled sync is not joined (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/accounts/720db67d-edd7-5941-9160-d7f03e14fdac/sync
+    setup_sql: |
+      INSERT INTO syncs (id, syncable_type, syncable_id, status, created_at, updated_at, cancel_requested_at)
+      VALUES ('b1111111-1111-4111-8111-111111111111', 'Account', '720db67d-edd7-5941-9160-d7f03e14fdac', 'pending', now(), now(), now());
+
+  - name: "account sync: a balances-only sync is not joined (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/accounts/720db67d-edd7-5941-9160-d7f03e14fdac/sync
+    setup_sql: |
+      INSERT INTO syncs (id, syncable_type, syncable_id, status, data, created_at, updated_at, last_attempted_at)
+      VALUES ('b1111111-1111-4111-8111-111111111111', 'Account', '720db67d-edd7-5941-9160-d7f03e14fdac', 'pending', '{"balances_only": true}', date_trunc('hour', now()) - interval '2 hours', date_trunc('hour', now()) - interval '2 hours', date_trunc('minute', now() at time zone 'utc') - interval '1 minute');
+
+  - name: "account sync: linked account syncs its bank connection (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/accounts/11dfb81d-1a81-52ef-a94f-2fffd93f8e25/sync
+
+  - name: "account sync: an account being deleted (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/accounts/720db67d-edd7-5941-9160-d7f03e14fdac/sync
+    setup_sql: UPDATE accounts SET status = 'pending_deletion' WHERE id = '720db67d-edd7-5941-9160-d7f03e14fdac'
+
+  # ---------------------------------------------------------------- PATCH /accounts/{id}/sharing
+  - name: "sharing: share with a member (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/accounts/e78f39ef-f10d-543b-bcb0-783bc9c18cd9/sharing
+    body: { user_id: d89a82f3-8140-56df-95b8-e286c0cf8e8e, permission: read_write }
+
+  - name: "sharing: change a permission (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/accounts/d39209a6-df5b-5a21-aab2-21641a771c60/sharing
+    body: { user_id: d89a82f3-8140-56df-95b8-e286c0cf8e8e, permission: full_control }
+
+  - name: "sharing: same permission again (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/accounts/d39209a6-df5b-5a21-aab2-21641a771c60/sharing
+    body: { user_id: d89a82f3-8140-56df-95b8-e286c0cf8e8e, permission: read_only }
+
+  - name: "sharing: stop sharing (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/accounts/d39209a6-df5b-5a21-aab2-21641a771c60/sharing
+    body: { user_id: d89a82f3-8140-56df-95b8-e286c0cf8e8e, permission: null }
+
+  - name: "sharing: stop sharing when not shared (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/accounts/e78f39ef-f10d-543b-bcb0-783bc9c18cd9/sharing
+    body: { user_id: d89a82f3-8140-56df-95b8-e286c0cf8e8e, permission: null }
+
+  - name: "sharing: permission missing (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/accounts/e78f39ef-f10d-543b-bcb0-783bc9c18cd9/sharing
+    body: { user_id: d89a82f3-8140-56df-95b8-e286c0cf8e8e }
+
+  - name: "sharing: unknown permission (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/accounts/e78f39ef-f10d-543b-bcb0-783bc9c18cd9/sharing
+    body: { user_id: d89a82f3-8140-56df-95b8-e286c0cf8e8e, permission: owner }
+
+  - name: "sharing: with the owner (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/accounts/e78f39ef-f10d-543b-bcb0-783bc9c18cd9/sharing
+    body: { user_id: e9de5199-45cd-5b37-9e49-6ee5cd75a55b, permission: read_only }
+
+  - name: "sharing: with someone of another family (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/accounts/e78f39ef-f10d-543b-bcb0-783bc9c18cd9/sharing
+    body: { user_id: 2b56d191-6e6a-5efb-a906-9bb47e703cab, permission: read_only }
+
+  - name: "sharing: with an inactive member (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/accounts/e78f39ef-f10d-543b-bcb0-783bc9c18cd9/sharing
+    body: { user_id: c1111111-1111-4111-8111-111111111111, permission: read_only }
+    setup_sql: |
+      INSERT INTO users (id, family_id, role, active, created_at, updated_at, email)
+      SELECT 'c1111111-1111-4111-8111-111111111111', family_id, 'member', false, now(), now(), 'x' || email FROM users WHERE id = 'd89a82f3-8140-56df-95b8-e286c0cf8e8e';
+      UPDATE users SET active = false WHERE id = 'c1111111-1111-4111-8111-111111111111';
+
+  - name: "sharing: user_id missing (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/accounts/e78f39ef-f10d-543b-bcb0-783bc9c18cd9/sharing
+    body: { permission: read_only }
+
+  - name: "sharing: user_id not a uuid, permission bad too (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/accounts/e78f39ef-f10d-543b-bcb0-783bc9c18cd9/sharing
+    body: { user_id: 42, permission: 1 }
+
+  - name: "sharing: by a full_control member who is not the owner (member)"
+    cookie: member
+    method: PATCH
+    path: /api/v1/accounts/720db67d-edd7-5941-9160-d7f03e14fdac/sharing
+    body: { user_id: e9de5199-45cd-5b37-9e49-6ee5cd75a55b, permission: read_only }
+
+  - name: "sharing: account not shared is not found (member)"
+    cookie: member
+    method: PATCH
+    path: /api/v1/accounts/e78f39ef-f10d-543b-bcb0-783bc9c18cd9/sharing
+    body: { user_id: e9de5199-45cd-5b37-9e49-6ee5cd75a55b, permission: read_only }
+
+  - name: "sharing: by the member as owner (member)"
+    cookie: member
+    method: PATCH
+    path: /api/v1/accounts/e78f39ef-f10d-543b-bcb0-783bc9c18cd9/sharing
+    body: { user_id: e9de5199-45cd-5b37-9e49-6ee5cd75a55b, permission: full_control }
+    setup_sql: UPDATE accounts SET owner_id = 'd89a82f3-8140-56df-95b8-e286c0cf8e8e' WHERE id = 'e78f39ef-f10d-543b-bcb0-783bc9c18cd9'
+
+  - name: "sharing: malformed account id (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/accounts/xyz/sharing
+    body: { user_id: d89a82f3-8140-56df-95b8-e286c0cf8e8e, permission: read_only }
+
+  # ---------------------------------------------------------------- POST /accounts/{id}/balance_updates
+  - name: "balance update create: enqueues SyncJob (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/accounts/720db67d-edd7-5941-9160-d7f03e14fdac/balance_updates
+    body: { date: "2026-12-21", amount: "4000.1234" }
+
+  - name: "balance update create: on a loan (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/accounts/31c59c3c-28bf-5aad-8fd6-6f8e79e846c7/balance_updates
+    body: { date: "2026-12-01", amount: 495000 }
+
+  - name: "balance update create: full_control share (member)"
+    cookie: member
+    method: POST
+    path: /api/v1/accounts/720db67d-edd7-5941-9160-d7f03e14fdac/balance_updates
+    body: { date: "2026-12-21", amount: "4000" }
+
+  - name: "balance update create: read_only share is forbidden (member)"
+    cookie: member
+    method: POST
+    path: /api/v1/accounts/d39209a6-df5b-5a21-aab2-21641a771c60/balance_updates
+    body: { date: "2026-12-21", amount: "4000" }
+
+  - name: "balance update create: not shared is not found (member)"
+    cookie: member
+    method: POST
+    path: /api/v1/accounts/e78f39ef-f10d-543b-bcb0-783bc9c18cd9/balance_updates
+    body: { date: "2026-12-21", amount: "4000" }
+
+  - name: "balance update create: replaces the one on that date (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/accounts/720db67d-edd7-5941-9160-d7f03e14fdac/balance_updates
+    body: { date: "2026-12-19", amount: "3000" }
+
+  - name: "balance update create: on the opening balance's date (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/accounts/e78f39ef-f10d-543b-bcb0-783bc9c18cd9/balance_updates
+    body: { date: "2025-01-01", amount: "3000" }
+    setup_sql: |
+      INSERT INTO valuations (id, kind, created_at, updated_at) VALUES ('a1111111-1111-4111-8111-111111111111', 'opening_anchor', now(), now());
+      INSERT INTO entries (id, account_id, amount, currency, date, name, entryable_type, entryable_id, created_at, updated_at)
+      VALUES ('a2222222-2222-4222-8222-222222222222', 'e78f39ef-f10d-543b-bcb0-783bc9c18cd9', 7000, 'USD', '2025-01-01', 'Opening balance', 'Valuation', 'a1111111-1111-4111-8111-111111111111', now(), now());
+
+  - name: "balance update create: today (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/accounts/e78f39ef-f10d-543b-bcb0-783bc9c18cd9/balance_updates
+    body: { date: "2026-12-23", amount: "1" }
+
+  - name: "balance update create: future date (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/accounts/720db67d-edd7-5941-9160-d7f03e14fdac/balance_updates
+    body: { date: "2099-01-01", amount: "1" }
+
+  - name: "balance update create: too old a date (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/accounts/720db67d-edd7-5941-9160-d7f03e14fdac/balance_updates
+    body: { date: "1990-01-01", amount: "1" }
+
+  - name: "balance update create: invalid date (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/accounts/720db67d-edd7-5941-9160-d7f03e14fdac/balance_updates
+    body: { date: "2026-02-30", amount: "1" }
+
+  - name: "balance update create: date not a string (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/accounts/720db67d-edd7-5941-9160-d7f03e14fdac/balance_updates
+    body: { date: 20261221, amount: "1" }
+
+  - name: "balance update create: date missing (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/accounts/720db67d-edd7-5941-9160-d7f03e14fdac/balance_updates
+    body: { amount: "1" }
+
+  - name: "balance update create: date words (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/accounts/720db67d-edd7-5941-9160-d7f03e14fdac/balance_updates
+    body: { date: "yesterday", amount: "1" }
+
+  - name: "balance update create: amount missing (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/accounts/720db67d-edd7-5941-9160-d7f03e14fdac/balance_updates
+    body: { date: "2026-12-21" }
+
+  - name: "balance update create: amount true (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/accounts/720db67d-edd7-5941-9160-d7f03e14fdac/balance_updates
+    body: { date: "2026-12-21", amount: true }
+
+  - name: "balance update create: amount with 16 digits (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/accounts/720db67d-edd7-5941-9160-d7f03e14fdac/balance_updates
+    body: { date: "2026-12-21", amount: "1234567890123456" }
+
+  - name: "balance update create: negative amount (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/accounts/720db67d-edd7-5941-9160-d7f03e14fdac/balance_updates
+    body: { date: "2026-12-21", amount: "-15.5" }
+
+  - name: "balance update create: linked account (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/accounts/11dfb81d-1a81-52ef-a94f-2fffd93f8e25/balance_updates
+    body: { date: "2026-12-21", amount: "1" }
+
+  - name: "balance update create: malformed account id (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/accounts/bad/balance_updates
+    body: { date: "2026-12-21", amount: "1" }
+
+  - name: "balance update create: an account being deleted (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/accounts/720db67d-edd7-5941-9160-d7f03e14fdac/balance_updates
+    body: { date: "2026-12-21", amount: "1" }
+    setup_sql: UPDATE accounts SET status = 'pending_deletion' WHERE id = '720db67d-edd7-5941-9160-d7f03e14fdac'
+
+  - name: "balance update create: joins a pending sync (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/accounts/720db67d-edd7-5941-9160-d7f03e14fdac/balance_updates
+    body: { date: "2026-12-21", amount: "1" }
+    setup_sql: |
+      INSERT INTO syncs (id, syncable_type, syncable_id, status, created_at, updated_at)
+      VALUES ('b1111111-1111-4111-8111-111111111111', 'Account', '720db67d-edd7-5941-9160-d7f03e14fdac', 'pending', now(), now());
+
+  # ---------------------------------------------------------------- PATCH /balance_updates/{id}
+  - name: "balance update update: amount, enqueues SyncJob (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/balance_updates/1932a610-0e46-5df3-813e-93f969818a38
+    body: { amount: "4990" }
+
+  - name: "balance update update: date and notes (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/balance_updates/1932a610-0e46-5df3-813e-93f969818a38
+    body: { date: "2026-12-18", notes: "  counted cash " }
+
+  - name: "balance update update: notes only, no sync (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/balance_updates/1932a610-0e46-5df3-813e-93f969818a38
+    body: { notes: "checked" }
+
+  - name: "balance update update: notes cleared (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/balance_updates/1932a610-0e46-5df3-813e-93f969818a38
+    body: { notes: "" }
+    setup_sql: UPDATE entries SET notes = 'old' WHERE id = '1932a610-0e46-5df3-813e-93f969818a38'
+
+  - name: "balance update update: notes not a string (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/balance_updates/1932a610-0e46-5df3-813e-93f969818a38
+    body: { notes: 5 }
+
+  - name: "balance update update: same values, nothing changes (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/balance_updates/1932a610-0e46-5df3-813e-93f969818a38
+    body: { date: "2026-12-19", amount: "4995.0" }
+
+  - name: "balance update update: empty body (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/balance_updates/1932a610-0e46-5df3-813e-93f969818a38
+
+  - name: "balance update update: onto another balance update's date (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/balance_updates/1932a610-0e46-5df3-813e-93f969818a38
+    body: { date: "2026-12-10" }
+    setup_sql: |
+      INSERT INTO valuations (id, kind, created_at, updated_at) VALUES ('a1111111-1111-4111-8111-111111111111', 'reconciliation', now(), now());
+      INSERT INTO entries (id, account_id, amount, currency, date, name, entryable_type, entryable_id, created_at, updated_at)
+      VALUES ('a2222222-2222-4222-8222-222222222222', '720db67d-edd7-5941-9160-d7f03e14fdac', 4000, 'USD', '2026-12-10', 'Manual balance update', 'Valuation', 'a1111111-1111-4111-8111-111111111111', now(), now());
+
+  - name: "balance update update: the opening balance (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/balance_updates/a2222222-2222-4222-8222-222222222222
+    body: { amount: "8000", date: "2024-06-01" }
+    setup_sql: |
+      INSERT INTO valuations (id, kind, created_at, updated_at) VALUES ('a1111111-1111-4111-8111-111111111111', 'opening_anchor', now(), now());
+      INSERT INTO entries (id, account_id, amount, currency, date, name, entryable_type, entryable_id, created_at, updated_at)
+      VALUES ('a2222222-2222-4222-8222-222222222222', 'e78f39ef-f10d-543b-bcb0-783bc9c18cd9', 7000, 'USD', '2025-01-01', 'Opening balance', 'Valuation', 'a1111111-1111-4111-8111-111111111111', now(), now());
+
+  - name: "balance update update: a current anchor is not found (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/balance_updates/a2222222-2222-4222-8222-222222222222
+    body: { amount: "8000" }
+    setup_sql: |
+      INSERT INTO valuations (id, kind, created_at, updated_at) VALUES ('a1111111-1111-4111-8111-111111111111', 'current_anchor', now(), now());
+      INSERT INTO entries (id, account_id, amount, currency, date, name, entryable_type, entryable_id, created_at, updated_at)
+      VALUES ('a2222222-2222-4222-8222-222222222222', '11dfb81d-1a81-52ef-a94f-2fffd93f8e25', 7000, 'USD', '2026-12-20', 'Current balance', 'Valuation', 'a1111111-1111-4111-8111-111111111111', now(), now());
+
+  - name: "balance update update: a transaction is not found (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/balance_updates/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b
+    body: { amount: "1" }
+
+  - name: "balance update update: future date (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/balance_updates/1932a610-0e46-5df3-813e-93f969818a38
+    body: { date: "2099-01-01" }
+
+  - name: "balance update update: date null (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/balance_updates/1932a610-0e46-5df3-813e-93f969818a38
+    body: { date: null, amount: "x" }
+
+  - name: "balance update update: bad amount (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/balance_updates/1932a610-0e46-5df3-813e-93f969818a38
+    body: { amount: "1e5" }
+
+  - name: "balance update update: full_control share (member)"
+    cookie: member
+    method: PATCH
+    path: /api/v1/balance_updates/1932a610-0e46-5df3-813e-93f969818a38
+    body: { amount: "1", notes: "m" }
+
+  - name: "balance update update: read_only share is forbidden (member)"
+    cookie: member
+    method: PATCH
+    path: /api/v1/balance_updates/a2222222-2222-4222-8222-222222222222
+    body: { amount: "1" }
+    setup_sql: |
+      INSERT INTO valuations (id, kind, created_at, updated_at) VALUES ('a1111111-1111-4111-8111-111111111111', 'reconciliation', now(), now());
+      INSERT INTO entries (id, account_id, amount, currency, date, name, entryable_type, entryable_id, created_at, updated_at)
+      VALUES ('a2222222-2222-4222-8222-222222222222', 'd39209a6-df5b-5a21-aab2-21641a771c60', 900, 'USD', '2026-12-10', 'Manual balance update', 'Valuation', 'a1111111-1111-4111-8111-111111111111', now(), now());
+
+  - name: "balance update update: not shared is not found (member)"
+    cookie: member
+    method: PATCH
+    path: /api/v1/balance_updates/a2222222-2222-4222-8222-222222222222
+    body: { amount: "1" }
+    setup_sql: |
+      INSERT INTO valuations (id, kind, created_at, updated_at) VALUES ('a1111111-1111-4111-8111-111111111111', 'reconciliation', now(), now());
+      INSERT INTO entries (id, account_id, amount, currency, date, name, entryable_type, entryable_id, created_at, updated_at)
+      VALUES ('a2222222-2222-4222-8222-222222222222', 'e78f39ef-f10d-543b-bcb0-783bc9c18cd9', 900, 'USD', '2026-12-10', 'Manual balance update', 'Valuation', 'a1111111-1111-4111-8111-111111111111', now(), now());
+
+  - name: "balance update update: on a disabled account (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/balance_updates/1932a610-0e46-5df3-813e-93f969818a38
+    body: { amount: "1" }
+    setup_sql: UPDATE accounts SET status = 'disabled' WHERE id = '720db67d-edd7-5941-9160-d7f03e14fdac'
+
+  - name: "balance update update: on an account being deleted (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/balance_updates/1932a610-0e46-5df3-813e-93f969818a38
+    body: { amount: "1" }
+    setup_sql: UPDATE accounts SET status = 'pending_deletion' WHERE id = '720db67d-edd7-5941-9160-d7f03e14fdac'
+
+  - name: "balance update update: malformed id (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/balance_updates/zzz
+    body: { amount: "1" }
+
+  # ---------------------------------------------------------------- DELETE /balance_updates/{id}
+  - name: "balance update delete: enqueues SyncJob (admin)"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/balance_updates/1932a610-0e46-5df3-813e-93f969818a38
+
+  - name: "balance update delete: full_control share (member)"
+    cookie: member
+    method: DELETE
+    path: /api/v1/balance_updates/1932a610-0e46-5df3-813e-93f969818a38
+
+  - name: "balance update delete: with a running sync flags a full resync (admin)"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/balance_updates/1932a610-0e46-5df3-813e-93f969818a38
+    setup_sql: |
+      INSERT INTO syncs (id, syncable_type, syncable_id, status, created_at, updated_at, syncing_at)
+      VALUES ('b1111111-1111-4111-8111-111111111111', 'Account', '720db67d-edd7-5941-9160-d7f03e14fdac', 'syncing', now(), now(), now());
+
+  - name: "balance update delete: with a running sync already flagged (admin)"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/balance_updates/1932a610-0e46-5df3-813e-93f969818a38
+    setup_sql: |
+      INSERT INTO syncs (id, syncable_type, syncable_id, status, full_resync_requested, created_at, updated_at, syncing_at)
+      VALUES ('b1111111-1111-4111-8111-111111111111', 'Account', '720db67d-edd7-5941-9160-d7f03e14fdac', 'syncing', true, date_trunc('minute', now()) - interval '1 minute', date_trunc('minute', now()) - interval '1 minute', now());
+
+  - name: "balance update delete: with a running sync that is not visible any more (admin)"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/balance_updates/1932a610-0e46-5df3-813e-93f969818a38
+    setup_sql: |
+      INSERT INTO syncs (id, syncable_type, syncable_id, status, created_at, updated_at, syncing_at)
+      VALUES ('b1111111-1111-4111-8111-111111111111', 'Account', '720db67d-edd7-5941-9160-d7f03e14fdac', 'syncing', date_trunc('hour', now()) - interval '1 hour', date_trunc('hour', now()) - interval '1 hour', now());
+
+  - name: "balance update delete: with data enrichments (admin)"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/balance_updates/1932a610-0e46-5df3-813e-93f969818a38
+    setup_sql: |
+      INSERT INTO data_enrichments (id, enrichable_type, enrichable_id, source, attribute_name, created_at, updated_at)
+      VALUES ('d1111111-1111-4111-8111-111111111111', 'Entry', '1932a610-0e46-5df3-813e-93f969818a38', 'rule', 'name', now(), now()),
+             ('d2222222-2222-4222-8222-222222222222', 'Valuation', 'aa67c98c-d81f-5a9c-b0bc-26caa0051aea', 'rule', 'kind', now(), now());
+
+  - name: "balance update delete: the opening balance (admin)"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/balance_updates/a2222222-2222-4222-8222-222222222222
+    setup_sql: |
+      INSERT INTO valuations (id, kind, created_at, updated_at) VALUES ('a1111111-1111-4111-8111-111111111111', 'opening_anchor', now(), now());
+      INSERT INTO entries (id, account_id, amount, currency, date, name, entryable_type, entryable_id, created_at, updated_at)
+      VALUES ('a2222222-2222-4222-8222-222222222222', 'e78f39ef-f10d-543b-bcb0-783bc9c18cd9', 7000, 'USD', '2025-01-01', 'Opening balance', 'Valuation', 'a1111111-1111-4111-8111-111111111111', now(), now());
+
+  - name: "balance update delete: read_only share is forbidden (member)"
+    cookie: member
+    method: DELETE
+    path: /api/v1/balance_updates/a2222222-2222-4222-8222-222222222222
+    setup_sql: |
+      INSERT INTO valuations (id, kind, created_at, updated_at) VALUES ('a1111111-1111-4111-8111-111111111111', 'reconciliation', now(), now());
+      INSERT INTO entries (id, account_id, amount, currency, date, name, entryable_type, entryable_id, created_at, updated_at)
+      VALUES ('a2222222-2222-4222-8222-222222222222', 'd39209a6-df5b-5a21-aab2-21641a771c60', 900, 'USD', '2026-12-10', 'Manual balance update', 'Valuation', 'a1111111-1111-4111-8111-111111111111', now(), now());
+
+  - name: "balance update delete: not shared is not found (member)"
+    cookie: member
+    method: DELETE
+    path: /api/v1/balance_updates/a2222222-2222-4222-8222-222222222222
+    setup_sql: |
+      INSERT INTO valuations (id, kind, created_at, updated_at) VALUES ('a1111111-1111-4111-8111-111111111111', 'reconciliation', now(), now());
+      INSERT INTO entries (id, account_id, amount, currency, date, name, entryable_type, entryable_id, created_at, updated_at)
+      VALUES ('a2222222-2222-4222-8222-222222222222', 'e78f39ef-f10d-543b-bcb0-783bc9c18cd9', 900, 'USD', '2026-12-10', 'Manual balance update', 'Valuation', 'a1111111-1111-4111-8111-111111111111', now(), now());
+
+  - name: "balance update delete: unknown id (admin)"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/balance_updates/00000000-0000-4000-8000-000000000000
+
+  - name: "balance update delete: malformed id (admin)"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/balance_updates/0000
