@@ -60,6 +60,7 @@ func run() error {
 	server := api.NewServer(pool, cookies, decryptor, api.Config{
 		SelfHosted:    os.Getenv("SELF_HOSTED") == "true" || os.Getenv("SELF_HOSTING_ENABLED") == "true",
 		SecureCookies: os.Getenv("RAILS_ASSUME_SSL") != "false" && os.Getenv("RAILS_FORCE_SSL") != "false",
+		AssumeSSL:     railsBoolEnv("RAILS_ASSUME_SSL", true),
 	})
 	rails, err := railsProxy(os.Getenv("RAILS_URL"))
 	if err != nil {
@@ -109,6 +110,21 @@ func requiredEnv(name string) (string, error) {
 		return "", fmt.Errorf("%s is not set", name)
 	}
 	return value, nil
+}
+
+// railsBoolEnv reads a flag as ActiveModel::Type::Boolean casts
+// ENV.fetch(name, fallback): unset gives the fallback, empty and the false
+// words give false, anything else true.
+func railsBoolEnv(name string, fallback bool) bool {
+	value, ok := os.LookupEnv(name)
+	if !ok {
+		return fallback
+	}
+	switch value {
+	case "", "0", "f", "F", "false", "FALSE", "off", "OFF":
+		return false
+	}
+	return true
 }
 
 func envOr(name, fallback string) string {

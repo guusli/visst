@@ -21,6 +21,11 @@ before using one, and compare it with Rails first.
 | `GET /api/v1/accounts` | |
 | `GET /api/v1/dashboard` | Every period preset, custom ranges, the family's month start and time zone. |
 | `GET /api/v1/transactions` | Filters, paging (past the last page gives the last page, as Pagy does) and transfer hints. |
+| `GET /api/v1/accounts/{id}` | An id with a dot (`/accounts/{id}.json`) goes to Rails, which reads the dot as a format. |
+| `GET /api/v1/accounts/{id}/balances` | Every period preset and custom ranges, daily, weekly or monthly as Rails picks. |
+| `GET /api/v1/accounts/{account_id}/balance_updates` | Paging as for transactions. |
+| `GET /api/v1/accounts/{account_id}/sharing` | |
+| `GET /api/v1/bank_connections` | `callback_url` is built from the request as Rails builds it (`RAILS_ASSUME_SSL`, `X-Forwarded-Host`, `X-Forwarded-Proto`). Rails answers a request with a `Forwarded` header, and sync stats whose errors Go cannot spell as Ruby would. |
 
 ## Layout
 
@@ -56,7 +61,7 @@ go run ./cmd/compare -rails http://localhost:3000 -go http://localhost:3001 \
   -cookie-file cookie.txt -paths compare/paths.txt -repeat 20
 ```
 
-Numbers compare by value (Ruby's `10.0` equals Go's `10`). `csrf_token` is skipped, because it is random on every request.
+Numbers compare by value (Ruby's `10.0` equals Go's `10`). `csrf_token` is skipped, because it is random on every request. Go gets the Host of the Rails address, as Rails does when Go passes a request on, so URLs built from it agree.
 
 ## Not ported, or different on purpose
 

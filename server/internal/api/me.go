@@ -152,7 +152,7 @@ func displayName(first, last, email *string) string {
 			parts = append(parts, *p)
 		}
 	}
-	if name := strings.Join(parts, " "); name != "" {
+	if name := strings.Join(parts, " "); !rubyBlank(name) {
 		return name
 	}
 	if email != nil {
