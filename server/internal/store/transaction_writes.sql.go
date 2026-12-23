@@ -203,29 +203,6 @@ func (q *Queries) DeleteAllTransactionTaggings(ctx context.Context, transactionI
 	return err
 }
 
-const deleteDataEnrichments = `-- name: DeleteDataEnrichments :exec
-DELETE FROM data_enrichments WHERE enrichable_type = $1 AND enrichable_id = $2
-`
-
-type DeleteDataEnrichmentsParams struct {
-	EnrichableType string
-	EnrichableID   string
-}
-
-func (q *Queries) DeleteDataEnrichments(ctx context.Context, arg DeleteDataEnrichmentsParams) error {
-	_, err := q.db.Exec(ctx, deleteDataEnrichments, arg.EnrichableType, arg.EnrichableID)
-	return err
-}
-
-const deleteEntry = `-- name: DeleteEntry :exec
-DELETE FROM entries WHERE id = $1
-`
-
-func (q *Queries) DeleteEntry(ctx context.Context, id string) error {
-	_, err := q.db.Exec(ctx, deleteEntry, id)
-	return err
-}
-
 const deleteRejectedTransfers = `-- name: DeleteRejectedTransfers :exec
 DELETE FROM rejected_transfers WHERE inflow_transaction_id = $1 OR outflow_transaction_id = $1
 `
@@ -347,25 +324,6 @@ func (q *Queries) FamilyTagIDs(ctx context.Context, arg FamilyTagIDsParams) ([]s
 	return items, nil
 }
 
-const insertAccountSync = `-- name: InsertAccountSync :one
-INSERT INTO syncs (id, syncable_type, syncable_id, status, window_start_date, created_at, updated_at)
-VALUES (gen_random_uuid(), 'Account', $1, 'pending', $2, $3, $3)
-RETURNING id
-`
-
-type InsertAccountSyncParams struct {
-	AccountID       string
-	WindowStartDate pgtype.Date
-	Now             pgtype.Timestamp
-}
-
-func (q *Queries) InsertAccountSync(ctx context.Context, arg InsertAccountSyncParams) (string, error) {
-	row := q.db.QueryRow(ctx, insertAccountSync, arg.AccountID, arg.WindowStartDate, arg.Now)
-	var id string
-	err := row.Scan(&id)
-	return id, err
-}
-
 const insertTransactionTagging = `-- name: InsertTransactionTagging :exec
 INSERT INTO taggings (id, tag_id, taggable_id, taggable_type, created_at, updated_at)
 VALUES (gen_random_uuid(), $1, $2, 'Transaction', $3, $3)
@@ -379,56 +337,6 @@ type InsertTransactionTaggingParams struct {
 
 func (q *Queries) InsertTransactionTagging(ctx context.Context, arg InsertTransactionTaggingParams) error {
 	_, err := q.db.Exec(ctx, insertTransactionTagging, arg.TagID, arg.TransactionID, arg.Now)
-	return err
-}
-
-const joinableAccountSync = `-- name: JoinableAccountSync :one
-SELECT id FROM syncs
-WHERE syncable_type = 'Account' AND syncable_id = $1
-  AND (
-    (status IN ('pending', 'syncing') AND created_at > $2 AND cancel_requested_at IS NULL)
-    OR (status = 'pending' AND cancel_requested_at IS NULL AND last_attempted_at > $3 AND created_at > $4)
-  )
-  AND COALESCE((data ->> 'balances_only')::boolean, false) = false
-  AND (NOT $5::boolean OR parent_id IS NULL)
-  AND (NOT $6::boolean OR (status IN ('pending', 'syncing') AND created_at > $2 AND cancel_requested_at IS NULL))
-ORDER BY created_at DESC, id DESC
-LIMIT 1
-`
-
-type JoinableAccountSyncParams struct {
-	AccountID      string
-	VisibleSince   pgtype.Timestamp
-	AttemptedSince pgtype.Timestamp
-	MaxAgeSince    pgtype.Timestamp
-	WithoutParent  bool
-	VisibleOnly    bool
-}
-
-// Sync.joinable, newest first, optionally only syncs without a parent or
-// only visible ones.
-func (q *Queries) JoinableAccountSync(ctx context.Context, arg JoinableAccountSyncParams) (string, error) {
-	row := q.db.QueryRow(ctx, joinableAccountSync,
-		arg.AccountID,
-		arg.VisibleSince,
-		arg.AttemptedSince,
-		arg.MaxAgeSince,
-		arg.WithoutParent,
-		arg.VisibleOnly,
-	)
-	var id string
-	err := row.Scan(&id)
-	return id, err
-}
-
-const lockAccount = `-- name: LockAccount :exec
-
-SELECT id FROM accounts WHERE id = $1 FOR UPDATE
-`
-
-// Syncable#sync_later for an account.
-func (q *Queries) LockAccount(ctx context.Context, id string) error {
-	_, err := q.db.Exec(ctx, lockAccount, id)
 	return err
 }
 
@@ -484,22 +392,6 @@ func (q *Queries) LockBulkTransactions(ctx context.Context, entryIds []string) (
 	return items, nil
 }
 
-const lockSyncStatus = `-- name: LockSyncStatus :one
-SELECT status, full_resync_requested FROM syncs WHERE id = $1 FOR UPDATE
-`
-
-type LockSyncStatusRow struct {
-	Status              *string
-	FullResyncRequested bool
-}
-
-func (q *Queries) LockSyncStatus(ctx context.Context, id string) (LockSyncStatusRow, error) {
-	row := q.db.QueryRow(ctx, lockSyncStatus, id)
-	var i LockSyncStatusRow
-	err := row.Scan(&i.Status, &i.FullResyncRequested)
-	return i, err
-}
-
 const lockWriteTransaction = `-- name: LockWriteTransaction :one
 SELECT id, category_id, merchant_id, kind, locked_attributes,
   (extra ? 'auto_excluded_stale_pending')::boolean AS auto_excluded_mark
@@ -550,51 +442,6 @@ func (q *Queries) ReleaseTransferLegKind(ctx context.Context, arg ReleaseTransfe
 		return 0, err
 	}
 	return result.RowsAffected(), nil
-}
-
-const requestFullResync = `-- name: RequestFullResync :exec
-UPDATE syncs SET full_resync_requested = true, updated_at = $1 WHERE id = $2
-`
-
-type RequestFullResyncParams struct {
-	Now pgtype.Timestamp
-	ID  string
-}
-
-func (q *Queries) RequestFullResync(ctx context.Context, arg RequestFullResyncParams) error {
-	_, err := q.db.Exec(ctx, requestFullResync, arg.Now, arg.ID)
-	return err
-}
-
-const requestFullResyncColumns = `-- name: RequestFullResyncColumns :exec
-UPDATE syncs SET full_resync_requested = true WHERE id = $1
-`
-
-func (q *Queries) RequestFullResyncColumns(ctx context.Context, id string) error {
-	_, err := q.db.Exec(ctx, requestFullResyncColumns, id)
-	return err
-}
-
-const runningAccountSync = `-- name: RunningAccountSync :one
-SELECT id FROM syncs
-WHERE syncable_type = 'Account' AND syncable_id = $1
-  AND status IN ('pending', 'syncing') AND created_at > $2 AND cancel_requested_at IS NULL
-  AND status = 'syncing'
-ORDER BY id
-LIMIT 1
-`
-
-type RunningAccountSyncParams struct {
-	AccountID    string
-	VisibleSince pgtype.Timestamp
-}
-
-// Entry.sync_account_from: a visible sync of the account that is running.
-func (q *Queries) RunningAccountSync(ctx context.Context, arg RunningAccountSyncParams) (string, error) {
-	row := q.db.QueryRow(ctx, runningAccountSync, arg.AccountID, arg.VisibleSince)
-	var id string
-	err := row.Scan(&id)
-	return id, err
 }
 
 const saveEntryEdit = `-- name: SaveEntryEdit :exec
@@ -701,27 +548,6 @@ func (q *Queries) ScheduledSyncCandidates(ctx context.Context, arg ScheduledSync
 	return items, nil
 }
 
-const setSyncWindow = `-- name: SetSyncWindow :exec
-UPDATE syncs SET window_start_date = $1, window_end_date = $2, updated_at = $3 WHERE id = $4
-`
-
-type SetSyncWindowParams struct {
-	WindowStartDate pgtype.Date
-	WindowEndDate   pgtype.Date
-	Now             pgtype.Timestamp
-	ID              string
-}
-
-func (q *Queries) SetSyncWindow(ctx context.Context, arg SetSyncWindowParams) error {
-	_, err := q.db.Exec(ctx, setSyncWindow,
-		arg.WindowStartDate,
-		arg.WindowEndDate,
-		arg.Now,
-		arg.ID,
-	)
-	return err
-}
-
 const supersedeAutomaticCategoryClaims = `-- name: SupersedeAutomaticCategoryClaims :exec
 UPDATE data_enrichments
 SET metadata = COALESCE(metadata, '{}'::jsonb) || '{"superseded": true}'::jsonb
@@ -733,26 +559,6 @@ WHERE enrichable_type = 'Transaction' AND enrichable_id = $1
 func (q *Queries) SupersedeAutomaticCategoryClaims(ctx context.Context, transactionID string) error {
 	_, err := q.db.Exec(ctx, supersedeAutomaticCategoryClaims, transactionID)
 	return err
-}
-
-const takeSyncRequest = `-- name: TakeSyncRequest :one
-SELECT status, window_start_date, window_end_date FROM syncs
-WHERE id = $1 AND status IN ('pending', 'syncing')
-FOR UPDATE SKIP LOCKED
-`
-
-type TakeSyncRequestRow struct {
-	Status          *string
-	WindowStartDate pgtype.Date
-	WindowEndDate   pgtype.Date
-}
-
-// Sync#take_request
-func (q *Queries) TakeSyncRequest(ctx context.Context, id string) (TakeSyncRequestRow, error) {
-	row := q.db.QueryRow(ctx, takeSyncRequest, id)
-	var i TakeSyncRequestRow
-	err := row.Scan(&i.Status, &i.WindowStartDate, &i.WindowEndDate)
-	return i, err
 }
 
 const touchCategoryLastUsed = `-- name: TouchCategoryLastUsed :exec
@@ -767,21 +573,6 @@ type TouchCategoryLastUsedParams struct {
 // Transaction#record_category_usage!
 func (q *Queries) TouchCategoryLastUsed(ctx context.Context, arg TouchCategoryLastUsedParams) error {
 	_, err := q.db.Exec(ctx, touchCategoryLastUsed, arg.Now, arg.ID)
-	return err
-}
-
-const touchFamilySyncActivity = `-- name: TouchFamilySyncActivity :exec
-UPDATE families SET latest_sync_activity_at = $1, updated_at = $1 WHERE id = $2
-`
-
-type TouchFamilySyncActivityParams struct {
-	Now pgtype.Timestamp
-	ID  string
-}
-
-// Sync#update_family_sync_timestamp
-func (q *Queries) TouchFamilySyncActivity(ctx context.Context, arg TouchFamilySyncActivityParams) error {
-	_, err := q.db.Exec(ctx, touchFamilySyncActivity, arg.Now, arg.ID)
 	return err
 }
 

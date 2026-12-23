@@ -32,17 +32,17 @@ func (s *Server) createBalanceUpdate(w http.ResponseWriter, r *http.Request, req
 		return
 	}
 	date, amount, err := createBalanceUpdateParams(req)
-	if s.answerParamError(w, r, req, err) {
+	if s.writeFailed(w, r, err) {
 		return
 	}
 	if s.jobs == nil || row.Currency == nil || !knownAccountable(row.AccountableType) {
-		s.handToRails(w, r, req.body)
+		s.handWriteToRails(w, r)
 		return
 	}
 	account := valuationAccount{ID: row.ID, AccountableType: *row.AccountableType, Currency: *row.Currency}
 	target := syncable{Type: "Account", ID: row.ID, FamilyID: row.FamilyID}
 	syncIDs, err := s.reconcileAndSync(ctx, req.current, account, target, nil, amount, date)
-	if s.answerWriteError(w, r, err) {
+	if s.writeFailed(w, r, err) {
 		return
 	}
 	if err := s.enqueueSyncJobs(ctx, req.current, syncIDs); err != nil {
@@ -69,35 +69,6 @@ func createBalanceUpdateParams(req *writeRequest) (Date, decimal.Decimal, error)
 	return date, amount, err
 }
 
-// answerParamError answers an InvalidParam, or hands the request to Rails
-// for a value Go does not read as Ruby does.
-func (s *Server) answerParamError(w http.ResponseWriter, r *http.Request, req *writeRequest, err error) bool {
-	switch {
-	case err == nil:
-		return false
-	case errors.Is(err, errLeaveToRails):
-		s.handToRails(w, r, req.body)
-	case !writeParamError(w, err):
-		internalError(w, r, err)
-	}
-	return true
-}
-
-// answerWriteError answers a failed write: a validation failure is the
-// manager's error message, anything else a server error.
-func (s *Server) answerWriteError(w http.ResponseWriter, r *http.Request, err error) bool {
-	var invalid validationError
-	switch {
-	case err == nil:
-		return false
-	case errors.As(err, &invalid):
-		writeError(w, http.StatusUnprocessableEntity, invalid.message)
-	default:
-		internalError(w, r, err)
-	}
-	return true
-}
-
 // reconcileAndSync is Account::Reconcileable: the reconciliation, then
 // sync_later once it succeeded.
 func (s *Server) reconcileAndSync(ctx context.Context, current *Current, account valuationAccount, target syncable, existing *valuationEntry, amount decimal.Decimal, date Date) ([]string, error) {
@@ -108,7 +79,7 @@ func (s *Server) reconcileAndSync(ctx context.Context, current *Current, account
 			return err
 		}
 		var err error
-		syncID, err = syncLater(ctx, q, target, now)
+		syncID, err = syncLater(ctx, q, target, nil, now)
 		return err
 	})
 	return []string{syncID}, err
@@ -117,13 +88,9 @@ func (s *Server) reconcileAndSync(ctx context.Context, current *Current, account
 // balanceUpdateForWrite is BalanceUpdatesController#entry. ok is false when
 // the request was answered or handed to Rails.
 func (s *Server) balanceUpdateForWrite(w http.ResponseWriter, r *http.Request, req *writeRequest) (store.GetAccessibleBalanceUpdateRow, bool) {
-	id, kind := pathRecordID(r, "id")
+	id, ok := pathRecordID(r, "id")
 	var row store.GetAccessibleBalanceUpdateRow
-	switch kind {
-	case idForRails:
-		s.handToRails(w, r, req.body)
-		return row, false
-	case idNoMatch:
+	if !ok {
 		writeError(w, http.StatusNotFound, msgNotFound)
 		return row, false
 	}
@@ -158,12 +125,12 @@ func (s *Server) updateBalanceUpdate(w http.ResponseWriter, r *http.Request, req
 		return
 	}
 	change, err := requestedBalanceUpdate(req, entry)
-	if s.answerParamError(w, r, req, err) {
+	if s.writeFailed(w, r, err) {
 		return
 	}
 	reconciles := !change.date.Equal(entry.Date.Time) || !change.amount.Equal(entry.Amount)
 	if reconciles && (s.jobs == nil || row.AccountCurrency == nil || !knownAccountable(row.AccountableType)) {
-		s.handToRails(w, r, req.body)
+		s.handWriteToRails(w, r)
 		return
 	}
 	var syncIDs []string
@@ -171,7 +138,7 @@ func (s *Server) updateBalanceUpdate(w http.ResponseWriter, r *http.Request, req
 		account := valuationAccount{ID: row.AccountID, AccountableType: deref(row.AccountableType), Currency: deref(row.AccountCurrency)}
 		target := syncable{Type: "Account", ID: row.AccountID, FamilyID: row.FamilyID}
 		syncIDs, err = s.reconcileAndSync(ctx, req.current, account, target, &entry, change.amount, change.date)
-		if s.answerWriteError(w, r, err) {
+		if s.writeFailed(w, r, err) {
 			return
 		}
 	}
@@ -228,7 +195,7 @@ func balanceUpdateEntry(row store.GetAccessibleBalanceUpdateRow) (valuationEntry
 
 // saveBalanceUpdateNotes is entry.update!(notes:), which writes only a change.
 func (s *Server) saveBalanceUpdateNotes(ctx context.Context, row store.GetAccessibleBalanceUpdateRow, change balanceUpdateChange) error {
-	if !change.hasNotes || sameOptional(change.notes, row.Notes) {
+	if !change.hasNotes || sameString(change.notes, row.Notes) {
 		return nil
 	}
 	err := s.queries.UpdateEntryNotes(ctx, store.UpdateEntryNotesParams{ID: row.ID, Notes: change.notes, Now: pgTimestamp(time.Now())})
@@ -268,7 +235,7 @@ func (s *Server) destroyBalanceUpdate(w http.ResponseWriter, r *http.Request, re
 		return
 	}
 	if s.jobs == nil || row.HasChildren {
-		s.handToRails(w, r, req.body)
+		s.handWriteToRails(w, r)
 		return
 	}
 	err := s.inTx(ctx, func(q *store.Queries) error { return destroyValuationEntry(ctx, q, row) })
@@ -276,8 +243,8 @@ func (s *Server) destroyBalanceUpdate(w http.ResponseWriter, r *http.Request, re
 		internalError(w, r, err)
 		return
 	}
-	target := syncable{Type: "Account", ID: row.AccountID, FamilyID: row.FamilyID}
-	if err := s.syncAccountFrom(ctx, req.current, target); err != nil {
+	syncs := accountSyncs{server: s, current: req.current}
+	if err := syncs.syncFrom(ctx, row.AccountID, nil); err != nil {
 		internalError(w, r, err)
 		return
 	}
@@ -303,49 +270,4 @@ func destroyValuationEntry(ctx context.Context, q *store.Queries, row store.GetA
 		}
 	}
 	return nil
-}
-
-// syncAccountFrom is Entry.sync_account_from without a window: a running
-// sync of the account is flagged for a full resync, otherwise the account
-// syncs.
-func (s *Server) syncAccountFrom(ctx context.Context, current *Current, target syncable) error {
-	now := time.Now()
-	var syncID string
-	err := s.inTx(ctx, func(q *store.Queries) error {
-		flagged, err := flagRunningSync(ctx, q, target, now)
-		if err != nil || flagged {
-			return err
-		}
-		syncID, err = syncLater(ctx, q, target, now)
-		return err
-	})
-	if err != nil {
-		return err
-	}
-	return s.enqueueSyncJobs(ctx, current, []string{syncID})
-}
-
-func flagRunningSync(ctx context.Context, q *store.Queries, target syncable, now time.Time) (bool, error) {
-	id, err := q.FindRunningAccountSync(ctx, store.FindRunningAccountSyncParams{
-		AccountID: target.ID, VisibleAfter: pgTimestamp(now.Add(-syncVisibleFor)),
-	})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return false, nil
-	}
-	if err != nil {
-		return false, fmt.Errorf("find running sync: %w", err)
-	}
-	running, err := q.LockSyncForFlag(ctx, id)
-	if err != nil {
-		return false, fmt.Errorf("lock running sync: %w", err)
-	}
-	if deref(running.Status) != "syncing" {
-		return false, nil
-	}
-	if !running.FullResyncRequested {
-		if err := q.RequestFullResync(ctx, store.RequestFullResyncParams{ID: id, Now: pgTimestamp(now)}); err != nil {
-			return false, fmt.Errorf("flag running sync: %w", err)
-		}
-	}
-	return true, touchFamilySyncActivity(ctx, q, target, now)
 }

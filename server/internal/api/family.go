@@ -50,15 +50,12 @@ type invitationJSON struct {
 	URL       *string `json:"url"`
 }
 
-// errLeftToRails marks a family page Go cannot reproduce exactly.
-var errLeftToRails = errors.New("left to Rails")
-
 // getFamily serves the family settings. Rails answers when they include
 // something Go does not reproduce: a member's profile picture (Active
 // Storage), a time zone outside the usual list, or whether SMTP is ready.
 func (s *Server) getFamily(w http.ResponseWriter, r *http.Request) {
 	body, err := s.familySettings(r)
-	if errors.Is(err, errLeftToRails) {
+	if errors.Is(err, errLeaveToRails) {
 		s.answerByRails(w, r)
 		return
 	}
@@ -77,7 +74,7 @@ func (s *Server) familySettings(r *http.Request) (familySettingsJSON, error) {
 		return familySettingsJSON{}, fmt.Errorf("load family: %w", err)
 	}
 	if !timezoneListed(family.Timezone) || s.smtpNeedsChecking() {
-		return familySettingsJSON{}, errLeftToRails
+		return familySettingsJSON{}, errLeaveToRails
 	}
 	members, err := s.familyMembers(ctx, family.ID)
 	if err != nil {
@@ -128,7 +125,7 @@ func (s *Server) familyMembers(ctx context.Context, familyID string) ([]memberJS
 	members := make([]memberJSON, 0, len(rows))
 	for _, row := range rows {
 		if row.HasPicture {
-			return nil, errLeftToRails
+			return nil, errLeaveToRails
 		}
 		member, err := s.newMemberJSON(row)
 		if err != nil {
@@ -183,7 +180,7 @@ func (s *Server) newInvitationJSON(r *http.Request, row store.ListPendingInvitat
 	}
 	url, err := acceptInvitationURL(r, deref(row.Token))
 	if errors.Is(err, errForwardedHeader) {
-		return invitationJSON{}, errLeftToRails
+		return invitationJSON{}, errLeaveToRails
 	}
 	if err != nil {
 		return invitationJSON{}, err

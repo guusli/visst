@@ -833,3 +833,18 @@ cases:
     method: DELETE
     path: /api/v1/sync
     drop_cookies: [session_token]
+
+  # Jobs are enqueued inside Localize's Time.use_zone: the family's zone.
+  - name: "sync: start in the family's time zone (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/sync
+    setup_sql: |
+      UPDATE families SET timezone = 'Europe/Stockholm' WHERE id = '0b631e3a-088a-52b3-a227-d61eba1c12fd';
+
+  - name: "sync: start in a family time zone by its Rails name (member)"
+    cookie: member
+    method: POST
+    path: /api/v1/sync
+    setup_sql: |
+      UPDATE families SET timezone = 'Stockholm' WHERE id = '0b631e3a-088a-52b3-a227-d61eba1c12fd';

@@ -35,13 +35,12 @@ before using one, and compare it with Rails first.
 | `GET /api/v1/accounts/{account_id}/balance_updates` | Paging as for transactions. |
 | `GET /api/v1/accounts/{account_id}/sharing` | |
 | `GET /api/v1/bank_connections` | `callback_url` is built from the request as Rails builds it (`RAILS_ASSUME_SSL`, `X-Forwarded-Host`, `X-Forwarded-Proto`). Rails answers a request with a `Forwarded` header, and sync stats whose errors Go cannot spell as Ruby would. |
-| `PATCH`/`PUT /api/v1/transactions/{id}` | Transaction::UserEdit: field locks with family-zone stamps, `user_modified`, tag add/remove, category usage and AI/Bayes claim supersession, kind from `one_time`, the auto-excluded mark and Rails' dirty-tracking quirks around it. SyncJob when balances change (or joins/flags an existing sync), EntryScheduledSyncJob for a future date. Rails answers: a query string, a non-JSON or malformed body, a `Forwarded` header, an id with a dot, dates not in plain `YYYY-MM-DD` form (Date.iso8601 takes more), details Go does not render (possible duplicate, profile pictures), no `REDIS_URL`, and excluded with an auto-excluded mark plus tags but no entry change (Rails raises a 500 there). |
+| `PATCH`/`PUT /api/v1/transactions/{id}` | Transaction::UserEdit: field locks with family-zone stamps, `user_modified`, tag add/remove, category usage and AI/Bayes claim supersession, kind from `one_time`, the auto-excluded mark and Rails' dirty-tracking quirks around it. SyncJob when balances change (or joins/flags an existing sync), EntryScheduledSyncJob for a future date. Rails answers: dates not in plain `YYYY-MM-DD` form from 1583 (Date.iso8601 takes more), details Go does not render (possible duplicate, profile pictures), no `REDIS_URL`, and excluded with an auto-excluded mark plus tags but no entry change (Rails raises a 500 there). |
 | `DELETE /api/v1/transactions/{id}` | Destroys the entry with split parts, taggings, enrichments, rejected and confirmed transfers (releasing the other leg's kind), then syncs the account. Rails answers for transactions with attachments (Active Storage purge) and transfers with a fee transaction. |
 | `POST /api/v1/transactions/bulk_update` | Entry.bulk_update! with Rails' saved-changes quirks: with tags, entry field locks are lost and the category lock goes, as in Rails. Same Rails hand-offs as the single update. |
 | `POST /api/v1/transactions/bulk_delete` | As delete, per entry; one sync per account in Rails' order. |
 | `POST /api/v1/transactions/{id}/unlock` | |
-| All transaction writes | CSRF as Rails checks it (Origin, masked, unmasked and per-form tokens), `_sure_session` re-set when Rails would, 401 with the `session_token` deletion cookie. The expired-session cleanup Rails does on 401 is not ported, and the deletion cookie is not compared by the cases. |
-| `POST /api/v1/categories`, `PATCH`/`DELETE /api/v1/categories/{id}` | Writes check CSRF (Origin, `authenticity_token` and `X-CSRF-Token`, per-form tokens included) as Rails' `verify_authenticity_token` does and send `_sure_session` again whenever Rails would (`internal/api/csrf_write.go`). Deleting moves the transactions to `replacement_id` or to none, touches their entries and ends automatic category claims; subcategories move to the top level. Rails answers a category with budgets. |
+| `POST /api/v1/categories`, `PATCH`/`DELETE /api/v1/categories/{id}` | Deleting moves the transactions to `replacement_id` or to none, touches their entries and ends automatic category claims; subcategories move to the top level. Rails answers a category with budgets. |
 | `POST /api/v1/categories/merge`, `POST /api/v1/categories/defaults` | Default categories get their English names: the API always runs in the default locale. |
 | `POST /api/v1/tags`, `PATCH`/`DELETE /api/v1/tags/{id}` | |
 | `POST /api/v1/merchants`, `PATCH`/`DELETE /api/v1/merchants/{id}`, `POST /api/v1/merchants/merge` | Changing a bank merchant makes an own copy, deleting one unlinks it, as in Rails. Rails answers for a merchant with an uploaded logo, for deleting one that other rows still reference, and for a website Go does not read as Ruby's `URI.parse` does while Brandfetch is set up. |
@@ -109,17 +108,26 @@ writecompare/wc.sh go &   # Go on :33011 against wc_go
 writecompare/wc.sh compare -cookie admin=/path/to/cookie -cookie member=/path/to/cookie-member
 ```
 
-Writes check CSRF as Rails does (`internal/api/csrf_write.go`): the Origin
-header, then the `X-CSRF-Token` header or `authenticity_token` parameter
-against the Rails session, before signing in; and they set the Rails session
-cookie again whenever Rails would have read the session. A write with a query
-string, a body that is not a JSON object, or a `Forwarded` header goes to
-Rails, as does one whose session Rails would destroy (expired, inactive user).
+Every write runs through `writeRoute` (`internal/api/csrf_write.go`), which
+does what `Api::V1::BaseController` does before an action, in its order: the
+CSRF check of `verify_authenticity_token` (the Origin header, then the
+`authenticity_token` parameter or the `X-CSRF-Token` header against the Rails
+session: unmasked, masked, global and per-form tokens), then
+`authenticate_user!` (401, deleting a `session_token` cookie that was sent). It
+sets the Rails session cookie again whenever Rails would have read the
+session. It hands the request to Rails untouched when Go would not read it as
+Rails does: a query string, a body that is not a JSON object (or is not UTF-8,
+nests deeper than Ruby's parser takes, holds NUL or lone surrogates, or is over
+1 MB), a `Forwarded` header, a dot in the path (a format), a session Rails
+would destroy (expired, inactive user) and a family time zone Rails does not
+know (it logs it). Jobs are enqueued after commit in the family's time zone,
+as Rails does inside `Localize`. Syncs go through one `sync_later`
+(`internal/api/sync_later.go`): joining, window widening and full resync
+requests as `Syncable#sync_later` and `Sync#take_request` do.
 
 ## Not ported, or different on purpose
 
 - Every write goes to Rails when it has a query string, a body that is not a JSON object, an id with a dot, or a session cookie for a session Rails would delete.
-
 - Rails deletes an expired session when it sees one. Go only refuses it.
 - Rails caches the dashboard totals. Go computes them on every request.
 - `picture_url` on `/me` (see above).

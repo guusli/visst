@@ -86,7 +86,7 @@ func (s *Server) getTransaction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	details, err := s.transactionDetails(r.Context(), currentFrom(r.Context()), entry)
-	if errors.Is(err, errServedByRails) && s.rails != nil {
+	if errors.Is(err, errLeaveToRails) && s.rails != nil {
 		s.rails.ServeHTTP(w, r)
 		return
 	}
@@ -349,7 +349,7 @@ func (s *Server) possibleDuplicate(ctx context.Context, loader *transactionLoade
 		return nil, fmt.Errorf("possible duplicate %s: %w", id, err)
 	}
 	if deref(duplicate.EntryableType) != "Transaction" || duplicate.EntryableID == nil {
-		return nil, errServedByRails
+		return nil, errLeaveToRails
 	}
 	return loader.one(ctx, *duplicate.EntryableID)
 }

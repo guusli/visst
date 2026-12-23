@@ -83,10 +83,6 @@ type linkedAccountJSON struct {
 	Name *string `json:"name"`
 }
 
-// errLeaveToRails marks data Go does not render exactly as Rails does, so
-// Rails answers the request instead.
-var errLeaveToRails = errors.New("left to Rails")
-
 // listBankConnections is BankConnectionsController#index.
 func (s *Server) listBankConnections(w http.ResponseWriter, r *http.Request) {
 	current := currentFrom(r.Context())

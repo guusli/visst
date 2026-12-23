@@ -1089,3 +1089,10 @@ cases:
     cookie: admin
     method: DELETE
     path: /api/v1/balance_updates/0000
+
+  # Active Record's uuid type casts an upper-case id to the record's.
+  - name: "account update: upper-case id (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/accounts/720DB67D-EDD7-5941-9160-D7F03E14FDAC
+    body: { name: "Everyday" }

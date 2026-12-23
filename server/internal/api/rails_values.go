@@ -34,6 +34,11 @@ func pgTimestamp(t time.Time) pgtype.Timestamp {
 	return pgtype.Timestamp{Time: t.UTC(), Valid: true}
 }
 
+// railsNow is Time.current as Rails stores it, to the microsecond.
+func railsNow() time.Time {
+	return time.Now().UTC().Truncate(time.Microsecond)
+}
+
 // rubyBlank is String#blank?: empty or only whitespace.
 func rubyBlank(s string) bool {
 	return strings.TrimFunc(s, unicode.IsSpace) == ""
@@ -80,6 +85,10 @@ func rubyToI(s string) int64 {
 }
 
 func isDigit(c byte) bool { return c >= '0' && c <= '9' }
+
+// errLeaveToRails marks a request Go does not answer exactly as Rails does,
+// so Rails answers it instead.
+var errLeaveToRails = errors.New("left to Rails")
 
 var errNoRails = errors.New("this case is left to Rails, but RAILS_URL is not set")
 

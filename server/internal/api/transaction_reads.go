@@ -30,9 +30,6 @@ func (p permission) shared() bool { return p != "" }
 
 var transferKinds = []string{"funds_movement", "cc_payment", "loan_payment"}
 
-// errServedByRails marks a case Go leaves to Rails.
-var errServedByRails = errors.New("served by rails")
-
 // entryRoute serves a path with a transaction entry's id once signed in.
 // An id with a dot holds Rails' format suffix, so Rails routes it itself,
 // before it checks the session.

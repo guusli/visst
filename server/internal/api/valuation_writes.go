@@ -46,12 +46,6 @@ func valuationName(kind, accountableType string) string {
 	}
 }
 
-// validationError is a RecordInvalid message, which the managers return as
-// their result's error.
-type validationError struct{ message string }
-
-func (e validationError) Error() string { return e.message }
-
 // reconcileBalance is Account::ReconciliationManager#reconcile_balance:
 // the valuation on that date (or the given one) gets the balance, or a new
 // reconciliation is made. It returns the entry's id.

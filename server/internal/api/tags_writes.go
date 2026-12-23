@@ -24,15 +24,15 @@ func (t tagRecord) json() tagJSON {
 	return tagJSON{ID: t.ID, Name: t.Name, Color: t.Color}
 }
 
-func (s *Server) createTag(w http.ResponseWriter, r *http.Request) {
+func (s *Server) createTag(w http.ResponseWriter, r *http.Request, req *writeRequest) {
 	current := currentFrom(r.Context())
 	if !requireMember(w, current) {
 		return
 	}
 	ctx := r.Context()
-	changes, err := paramsFrom(ctx).nameAndColor(true)
+	changes, err := req.params.nameAndColor(true)
 	if err != nil {
-		s.writeCatalogError(w, r, err)
+		s.writeFailed(w, r, err)
 		return
 	}
 	created := tagRecord{Name: changes.name, Color: randomColor(), FamilyID: current.Family.ID}
@@ -48,13 +48,13 @@ func (s *Server) createTag(w http.ResponseWriter, r *http.Request) {
 		return err
 	})
 	if err != nil {
-		s.writeCatalogError(w, r, err)
+		s.writeFailed(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, created.json())
 }
 
-func (s *Server) updateTag(w http.ResponseWriter, r *http.Request) {
+func (s *Server) updateTag(w http.ResponseWriter, r *http.Request, req *writeRequest) {
 	current := currentFrom(r.Context())
 	if !requireMember(w, current) {
 		return
@@ -66,7 +66,7 @@ func (s *Server) updateTag(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
-		changes, err := paramsFrom(ctx).nameAndColor(false)
+		changes, err := req.params.nameAndColor(false)
 		if err != nil {
 			return err
 		}
@@ -86,7 +86,7 @@ func (s *Server) updateTag(w http.ResponseWriter, r *http.Request) {
 		return q.UpdateTag(ctx, store.UpdateTagParams{ID: updated.ID, Name: updated.Name, Color: updated.Color, Now: pgTimestamp(railsNow())})
 	})
 	if err != nil {
-		s.writeCatalogError(w, r, err)
+		s.writeFailed(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, updated.json())
@@ -122,12 +122,12 @@ func validateTag(ctx context.Context, q *store.Queries, t tagRecord, existing *t
 		messages = append(messages, "Color is invalid")
 	}
 	if len(messages) > 0 {
-		return validationError(messages)
+		return recordInvalid(messages)
 	}
 	return nil
 }
 
-func (s *Server) destroyTag(w http.ResponseWriter, r *http.Request) {
+func (s *Server) destroyTag(w http.ResponseWriter, r *http.Request, req *writeRequest) {
 	current := currentFrom(r.Context())
 	if !requireMember(w, current) {
 		return
@@ -138,14 +138,14 @@ func (s *Server) destroyTag(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
-		replacement, err := replacementTag(ctx, q, paramsFrom(ctx), current, doomed.ID)
+		replacement, err := replacementTag(ctx, q, req.params, current, doomed.ID)
 		if err != nil {
 			return err
 		}
 		return replaceAndDestroyTag(ctx, q, doomed.ID, replacement)
 	})
 	if err != nil {
-		s.writeCatalogError(w, r, err)
+		s.writeFailed(w, r, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -175,11 +175,11 @@ func replacementTag(ctx context.Context, q *store.Queries, params writeParams, c
 	}
 	id, ok := params.idLike("replacement_id")
 	if !ok || id == doomedID {
-		return nil, invalidParamError("replacement_id")
+		return nil, invalidParam("replacement_id")
 	}
 	row, err := q.GetFamilyTag(ctx, store.GetFamilyTagParams{FamilyID: current.Family.ID, ID: id})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, invalidParamError("replacement_id")
+		return nil, invalidParam("replacement_id")
 	}
 	if err != nil {
 		return nil, fmt.Errorf("find replacement tag: %w", err)

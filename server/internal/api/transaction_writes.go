@@ -22,7 +22,7 @@ var (
 )
 
 // updateTransaction is TransactionsController#update with Transaction::UserEdit#save!.
-func (s *Server) updateTransaction(w http.ResponseWriter, r *http.Request) {
+func (s *Server) updateTransaction(w http.ResponseWriter, r *http.Request, req *writeRequest) {
 	ctx := r.Context()
 	current := currentFrom(ctx)
 	entry, ok := s.requestedEntry(w, r)
@@ -33,14 +33,14 @@ func (s *Server) updateTransaction(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, msgNotAuthorized)
 		return
 	}
-	edit, err := s.requestedUserEdit(ctx, current, writeBodyFrom(ctx))
+	edit, err := s.requestedUserEdit(ctx, current, req.params)
 	if err != nil {
-		s.writeParamFailure(w, r, err)
+		s.writeFailed(w, r, err)
 		return
 	}
 	details, err := s.transactionDetails(ctx, current, entry)
-	if errors.Is(err, errServedByRails) {
-		s.handToRails(w, r)
+	if errors.Is(err, errLeaveToRails) {
+		s.handWriteToRails(w, r)
 		return
 	}
 	if err != nil {
@@ -58,7 +58,7 @@ func (s *Server) updateTransaction(w http.ResponseWriter, r *http.Request) {
 		followUp, err = s.saveUserEdit(ctx, s.queries.WithTx(tx), current, syncs, entry.ID, edit)
 		return err
 	})
-	if s.writeEditFailure(w, r, err) {
+	if s.writeFailed(w, r, err) {
 		return
 	}
 	if err := followUp(ctx); err != nil {
@@ -84,7 +84,7 @@ func (e userEdit) fields() []string {
 	return fields
 }
 
-func (s *Server) requestedUserEdit(ctx context.Context, current *Current, body writeBody) (userEdit, error) {
+func (s *Server) requestedUserEdit(ctx context.Context, current *Current, body writeParams) (userEdit, error) {
 	changes, err := s.requestedChanges(ctx, current, body, userEditRequestFields)
 	if err != nil {
 		return userEdit{}, err
@@ -131,7 +131,7 @@ func (s *Server) saveUserEdit(ctx context.Context, queries *store.Queries, curre
 	}
 	mark := clearedMarkSave(edit, transaction, entryChanged, entry.userModified)
 	if mark == markRaises {
-		return nil, errServedByRails
+		return nil, errLeaveToRails
 	}
 	if edit.changes.has("excluded") {
 		if err := queries.ClearAutoExcludedPendingMark(ctx, transaction.id); err != nil {
@@ -239,24 +239,6 @@ func entrySyncFollowUp(syncs accountSyncs, entry *entryEdit) func(context.Contex
 	}
 }
 
-// writeEditFailure answers a failed write: a validation error as Rails'
-// RecordInvalid rescue does, a case left to Rails (after the rollback) by
-// handing it over. It returns false when there was no failure.
-func (s *Server) writeEditFailure(w http.ResponseWriter, r *http.Request, err error) bool {
-	var invalid entryValidationError
-	switch {
-	case err == nil:
-		return false
-	case errors.As(err, &invalid):
-		writeError(w, http.StatusUnprocessableEntity, invalid.message)
-	case errors.Is(err, errServedByRails):
-		s.handToRails(w, r)
-	default:
-		internalError(w, r, err)
-	}
-	return true
-}
-
 // renderTransactionDetails is TransactionJson#render_details after a write.
 func (s *Server) renderTransactionDetails(w http.ResponseWriter, r *http.Request, entryID string) {
 	ctx := r.Context()
@@ -275,7 +257,7 @@ func (s *Server) renderTransactionDetails(w http.ResponseWriter, r *http.Request
 }
 
 // unlockTransaction is TransactionsController#unlock with Entry#unlock_for_sync!.
-func (s *Server) unlockTransaction(w http.ResponseWriter, r *http.Request) {
+func (s *Server) unlockTransaction(w http.ResponseWriter, r *http.Request, req *writeRequest) {
 	ctx := r.Context()
 	current := currentFrom(ctx)
 	entry, ok := s.requestedEntry(w, r)
@@ -287,8 +269,8 @@ func (s *Server) unlockTransaction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if _, err := s.transactionDetails(ctx, current, entry); err != nil {
-		if errors.Is(err, errServedByRails) {
-			s.handToRails(w, r)
+		if errors.Is(err, errLeaveToRails) {
+			s.handWriteToRails(w, r)
 			return
 		}
 		internalError(w, r, err)
@@ -297,7 +279,7 @@ func (s *Server) unlockTransaction(w http.ResponseWriter, r *http.Request) {
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		return s.unlockForSync(ctx, s.queries.WithTx(tx), current, entry.ID)
 	})
-	if s.writeEditFailure(w, r, err) {
+	if s.writeFailed(w, r, err) {
 		return
 	}
 	s.renderTransactionDetails(w, r, entry.ID)

@@ -23,12 +23,8 @@ var accountSharePermissions = []string{"full_control", "read_write", "read_only"
 // route's account id, pending deletion included. ok is false when the
 // request was answered or handed to Rails.
 func (s *Server) accessibleAccountForWrite(w http.ResponseWriter, r *http.Request, req *writeRequest) (store.GetAccessibleAccountForWriteRow, bool) {
-	id, kind := pathRecordID(r, "account_id")
-	if kind == idForRails {
-		s.handToRails(w, r, req.body)
-		return store.GetAccessibleAccountForWriteRow{}, false
-	}
-	if kind == idNoMatch {
+	id, ok := pathRecordID(r, "account_id")
+	if !ok {
 		writeError(w, http.StatusNotFound, msgNotFound)
 		return store.GetAccessibleAccountForWriteRow{}, false
 	}
@@ -56,7 +52,7 @@ func (s *Server) syncAccount(w http.ResponseWriter, r *http.Request, req *writeR
 	}
 	targets, err := s.accountSyncables(ctx, row)
 	if errors.Is(err, errLeaveToRails) || (err == nil && s.jobs == nil) {
-		s.handToRails(w, r, req.body)
+		s.handWriteToRails(w, r)
 		return
 	}
 	if err != nil {
@@ -105,7 +101,7 @@ func (s *Server) syncUnlessSyncing(ctx context.Context, current *Current, target
 	var syncID string
 	err = s.inTx(ctx, func(q *store.Queries) error {
 		var err error
-		syncID, err = syncLater(ctx, q, target, time.Now())
+		syncID, err = syncLater(ctx, q, target, nil, time.Now())
 		return err
 	})
 	if err != nil {
@@ -164,7 +160,7 @@ func (s *Server) updateAccountSharing(w http.ResponseWriter, r *http.Request, re
 	}
 	memberID, err := s.shareableMember(ctx, req, row)
 	if errors.Is(err, errLeaveToRails) {
-		s.handToRails(w, r, req.body)
+		s.handWriteToRails(w, r)
 		return
 	}
 	if err != nil {
@@ -193,14 +189,8 @@ func (s *Server) updateAccountSharing(w http.ResponseWriter, r *http.Request, re
 // shareableMember is members.find_by(id: params[:user_id].to_s); "" when
 // there is no such member.
 func (s *Server) shareableMember(ctx context.Context, req *writeRequest, row store.GetAccessibleAccountForWriteRow) (string, error) {
-	id, isString := req.params["user_id"].(string)
-	if !isString {
-		return "", nil
-	}
-	switch classifyUUID(id) {
-	case idForRails:
-		return "", errLeaveToRails
-	case idNoMatch:
+	id, ok := req.params.idLike("user_id")
+	if !ok {
 		return "", nil
 	}
 	member, err := s.queries.GetShareableMember(ctx, store.GetShareableMemberParams{
@@ -216,7 +206,7 @@ func (s *Server) shareableMember(ctx context.Context, req *writeRequest, row sto
 }
 
 // requestedPermission: the key must be there, with null or a permission.
-func requestedPermission(params jsonParams) (*string, bool) {
+func requestedPermission(params writeParams) (*string, bool) {
 	value, present := params["permission"]
 	if !present {
 		return nil, false

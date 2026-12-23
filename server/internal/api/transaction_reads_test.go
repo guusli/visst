@@ -110,7 +110,7 @@ func TestGroupSkipParam(t *testing.T) {
 		}
 	}
 	values, _ := url.ParseQuery("skip=99999999999999999999999")
-	if _, err := groupSkipParam(values); !errors.Is(err, errServedByRails) {
+	if _, err := groupSkipParam(values); !errors.Is(err, errLeaveToRails) {
 		t.Errorf("huge skip: got %v, want it left to Rails", err)
 	}
 }

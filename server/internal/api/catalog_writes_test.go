@@ -2,6 +2,8 @@ package api
 
 import (
 	"errors"
+	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -56,20 +58,8 @@ func TestWebsiteDomain(t *testing.T) {
 	}
 }
 
-func TestDecodeCSRFToken(t *testing.T) {
-	if decoded, ok := decodeCSRFToken("8CdpETTl-R7OPwSCictxOX8017VuJcrQFccYCAFpu7eyQdgGJS-SAxbjSwxNHn0-NqWsAfVy570J2C20A9uOJw"); !ok || len(decoded) != 64 {
-		t.Errorf("unpadded URL-safe token: %d bytes, ok %v", len(decoded), ok)
-	}
-	if _, ok := decodeCSRFToken("not base64 !!"); ok {
-		t.Error("a token with spaces decoded")
-	}
-}
-
 func TestWriteParamsBlankAndList(t *testing.T) {
-	params := writeParams{
-		"space": []byte(`"  "`), "false": []byte(`false`), "zero": []byte(`0`),
-		"nulls": []byte(`[null]`), "ids": []byte(`["a", null, "a", "b"]`), "mixed": []byte(`["a", 1]`),
-	}
+	params := testWriteParams(t, `{"space": "  ", "false": false, "zero": 0, "nulls": [null], "ids": ["a", null, "a", "b"], "mixed": ["a", 1]}`)
 	for name, want := range map[string]bool{"space": true, "false": true, "zero": false, "nulls": true, "missing": true} {
 		if got := params.blank(name); got != want {
 			t.Errorf("blank(%s) = %v, want %v", name, got, want)
@@ -81,4 +71,15 @@ func TestWriteParamsBlankAndList(t *testing.T) {
 	if _, err := params.list("mixed"); err == nil {
 		t.Error("list(mixed) took a number")
 	}
+}
+
+func testWriteParams(t *testing.T, body string) writeParams {
+	t.Helper()
+	r := httptest.NewRequest("PATCH", "/api/v1/tags/1", strings.NewReader(body))
+	r.Header.Set("Content-Type", "application/json")
+	params, ok := parseWriteParams(r, []byte(body))
+	if !ok {
+		t.Fatalf("parseWriteParams(%s) refused", body)
+	}
+	return params
 }

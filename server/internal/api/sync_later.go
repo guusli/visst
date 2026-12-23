@@ -15,6 +15,7 @@ import (
 )
 
 const (
+	// Sync::JOINABLE_ATTEMPT_WINDOW and JOINABLE_MAX_AGE.
 	syncJoinableAttemptWindow = 5 * time.Minute
 	syncJoinableMaxAge        = 23 * time.Hour
 )
@@ -27,29 +28,74 @@ type syncable struct {
 	FamilyID string
 }
 
-// syncLater is Syncable#sync_later without a parent or a window, inside the
-// caller's transaction: it joins a joinable sync, widening a pending one's
-// window to everything or flagging a running one for a full resync, or
-// creates a new sync. It returns the id of a new sync, for which SyncJob
-// is to be enqueued once the transaction commits.
-func syncLater(ctx context.Context, q *store.Queries, target syncable, now time.Time) (string, error) {
+func accountSyncable(accountID, familyID string) syncable {
+	return syncable{Type: "Account", ID: accountID, FamilyID: familyID}
+}
+
+// syncLater is Syncable#sync_later without a parent or an end date, inside
+// the caller's transaction: it joins a joinable sync (Sync#take_request:
+// widening a pending one's window, flagging a running one that does not
+// cover the request for a full resync), or creates a new sync. It returns
+// the id of a new sync, whose SyncJob is to be enqueued once the
+// transaction commits (enqueueSyncJobs).
+func syncLater(ctx context.Context, q *store.Queries, target syncable, windowStart *Date, now time.Time) (string, error) {
 	if err := lockSyncable(ctx, q, target); err != nil {
 		return "", err
 	}
-	taken, err := joinSync(ctx, q, target, now)
+	taken, err := joinSync(ctx, q, target, windowStart, now)
 	if err != nil || taken {
 		return "", err
 	}
 	id, err := q.InsertSync(ctx, store.InsertSyncParams{
-		SyncableType: target.Type, SyncableID: target.ID, Now: pgTimestamp(now),
+		SyncableType: target.Type, SyncableID: target.ID, WindowStartDate: optionalPgDate(windowStart), Now: pgTimestamp(now),
 	})
 	if err != nil {
-		return "", fmt.Errorf("create sync: %w", err)
+		return "", fmt.Errorf("create sync of %s %s: %w", target.Type, target.ID, err)
 	}
 	if err := touchFamilySyncActivity(ctx, q, target, now); err != nil {
 		return "", err
 	}
 	return id, nil
+}
+
+// syncAccountFrom is Entry.sync_account_from: a running sync of the account
+// is asked for a full resync once it finishes, otherwise the account syncs
+// from windowStart (everything when nil).
+func syncAccountFrom(ctx context.Context, q *store.Queries, target syncable, windowStart *Date, now time.Time) (string, error) {
+	flagged, err := flagRunningSync(ctx, q, target, now)
+	if err != nil || flagged {
+		return "", err
+	}
+	return syncLater(ctx, q, target, windowStart, now)
+}
+
+// flagRunningSync is the running.with_lock { running.syncing? &&
+// running.update!(full_resync_requested: true) } of Entry.sync_account_from.
+// The update runs the sync's after_commit, which touches the family, even
+// when the flag was set already.
+func flagRunningSync(ctx context.Context, q *store.Queries, target syncable, now time.Time) (bool, error) {
+	id, err := q.FindRunningAccountSync(ctx, store.FindRunningAccountSyncParams{
+		AccountID: target.ID, VisibleAfter: pgTimestamp(now.Add(-syncVisibleFor)),
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("find running sync: %w", err)
+	}
+	running, err := q.LockSyncForFlag(ctx, id)
+	if err != nil {
+		return false, fmt.Errorf("lock running sync: %w", err)
+	}
+	if deref(running.Status) != "syncing" {
+		return false, nil
+	}
+	if !running.FullResyncRequested {
+		if err := q.RequestFullResync(ctx, store.RequestFullResyncParams{ID: id, Now: pgTimestamp(now)}); err != nil {
+			return false, fmt.Errorf("flag running sync: %w", err)
+		}
+	}
+	return true, touchFamilySyncActivity(ctx, q, target, now)
 }
 
 func lockSyncable(ctx context.Context, q *store.Queries, target syncable) error {
@@ -59,6 +105,8 @@ func lockSyncable(ctx context.Context, q *store.Queries, target syncable) error 
 		_, err = q.LockAccountForWrite(ctx, target.ID)
 	case "EnableBankingItem":
 		_, err = q.LockEnableBankingItem(ctx, target.ID)
+	case "Family":
+		err = q.LockFamily(ctx, target.ID)
 	default:
 		return fmt.Errorf("lock syncable %s: not ported", target.Type)
 	}
@@ -69,7 +117,7 @@ func lockSyncable(ctx context.Context, q *store.Queries, target syncable) error 
 }
 
 // joinSync is the Sync.joinable lookup and Sync#take_request.
-func joinSync(ctx context.Context, q *store.Queries, target syncable, now time.Time) (bool, error) {
+func joinSync(ctx context.Context, q *store.Queries, target syncable, windowStart *Date, now time.Time) (bool, error) {
 	id, err := q.FindJoinableSync(ctx, store.FindJoinableSyncParams{
 		SyncableType:   target.Type,
 		SyncableID:     target.ID,
@@ -90,29 +138,45 @@ func joinSync(ctx context.Context, q *store.Queries, target syncable, now time.T
 	if err != nil {
 		return false, fmt.Errorf("claim sync: %w", err)
 	}
-	hasWindow := claimed.WindowStartDate.Valid || claimed.WindowEndDate.Valid
-	if !hasWindow {
-		return true, nil
-	}
 	if deref(claimed.Status) == "pending" {
-		return true, widenSyncWindow(ctx, q, target, id, now)
+		return true, expandSyncWindow(ctx, q, target, claimed, windowStart, now)
 	}
-	if err := q.RequestFullResyncColumns(ctx, id); err != nil {
-		return false, fmt.Errorf("flag sync for a full resync: %w", err)
+	if !windowCovers(claimed, windowStart) {
+		if err := q.RequestFullResyncColumns(ctx, id); err != nil {
+			return false, fmt.Errorf("flag sync for a full resync: %w", err)
+		}
 	}
 	return true, nil
 }
 
-// widenSyncWindow is Sync#expand_window_if_needed for a request without a
-// window: the pending sync then covers everything.
-func widenSyncWindow(ctx context.Context, q *store.Queries, target syncable, id string, now time.Time) error {
-	err := q.SetSyncWindow(ctx, store.SetSyncWindowParams{
-		ID: id, WindowStartDate: pgtype.Date{}, WindowEndDate: pgtype.Date{}, Now: pgTimestamp(now),
-	})
-	if err != nil {
-		return fmt.Errorf("widen sync window: %w", err)
+// expandSyncWindow is Sync#expand_window_if_needed for a request without an
+// end date. Its update runs the sync's after_commit, which touches the
+// family, even when nothing changed; a sync already covering everything is
+// not updated at all.
+func expandSyncWindow(ctx context.Context, q *store.Queries, target syncable, sync store.ClaimSyncRow, windowStart *Date, now time.Time) error {
+	if !sync.WindowStartDate.Valid && !sync.WindowEndDate.Valid {
+		return nil
+	}
+	start := pgtype.Date{}
+	if sync.WindowStartDate.Valid && windowStart != nil {
+		start = sync.WindowStartDate
+		if windowStart.Before(sync.WindowStartDate.Time) {
+			start = windowStart.pg()
+		}
+	}
+	if !samePgDate(start, sync.WindowStartDate) || sync.WindowEndDate.Valid {
+		err := q.SetSyncWindow(ctx, store.SetSyncWindowParams{ID: sync.ID, WindowStartDate: start, Now: pgTimestamp(now)})
+		if err != nil {
+			return fmt.Errorf("widen sync window: %w", err)
+		}
 	}
 	return touchFamilySyncActivity(ctx, q, target, now)
+}
+
+// Sync#window_covers? for a request without an end date.
+func windowCovers(sync store.ClaimSyncRow, windowStart *Date) bool {
+	startsInside := !sync.WindowStartDate.Valid || (windowStart != nil && !windowStart.Before(sync.WindowStartDate.Time))
+	return startsInside && !sync.WindowEndDate.Valid
 }
 
 // touchFamilySyncActivity is Sync's after_commit
@@ -124,6 +188,17 @@ func touchFamilySyncActivity(ctx context.Context, q *store.Queries, target synca
 	return nil
 }
 
+func samePgDate(a, b pgtype.Date) bool {
+	return a.Valid == b.Valid && (!a.Valid || a.Time.Format(time.DateOnly) == b.Time.Format(time.DateOnly))
+}
+
+func optionalPgDate(date *Date) pgtype.Date {
+	if date == nil {
+		return pgtype.Date{}
+	}
+	return date.pg()
+}
+
 // enqueueSyncJobs is SyncJob.perform_later for each sync a committed write
 // created.
 func (s *Server) enqueueSyncJobs(ctx context.Context, current *Current, syncIDs []string) error {
@@ -131,27 +206,37 @@ func (s *Server) enqueueSyncJobs(ctx context.Context, current *Current, syncIDs 
 		if id == "" {
 			continue
 		}
-		err := s.enqueueJob(ctx, current, "SyncJob", railsjobs.Record("Sync", id))
-		if err != nil {
+		if err := s.enqueueJob(ctx, current, "SyncJob", railsjobs.Record("Sync", id)); err != nil {
 			return fmt.Errorf("enqueue SyncJob for sync %s: %w", id, err)
 		}
 	}
 	return nil
 }
 
-// enqueueJob is perform_later of a job class with its queue_as, from a
-// request in the family's time zone.
+// enqueueJob is perform_later of a job class with its queue_as.
 func (s *Server) enqueueJob(ctx context.Context, current *Current, class string, args ...any) error {
-	queue, ok := railsjobs.QueueFor(class)
-	if !ok {
-		return fmt.Errorf("no queue known for %s", class)
-	}
-	_, err := s.jobs.Enqueue(ctx, railsjobs.Job{Class: class, Queue: queue, Args: args, Timezone: jobTimezone(current)})
-	return err
+	return s.enqueue(ctx, current, railsjobs.Job{Class: class, Args: args})
 }
 
-// inTx runs fn in one transaction, as Rails runs a write.
-func (s *Server) inTx(ctx context.Context, fn func(q *store.Queries) error) error {
+// enqueue is perform_later from a request in the family's time zone; the
+// queue is the class's queue_as unless the job names one.
+func (s *Server) enqueue(ctx context.Context, current *Current, job railsjobs.Job) error {
+	if job.Queue == "" {
+		queue, ok := railsjobs.QueueFor(job.Class)
+		if !ok {
+			return fmt.Errorf("no queue known for %s", job.Class)
+		}
+		job.Queue = queue
+	}
+	job.Timezone = jobTimezone(current)
+	if _, err := s.jobs.Enqueue(ctx, job); err != nil {
+		return fmt.Errorf("enqueue %s: %w", job.Class, err)
+	}
+	return nil
+}
+
+// inTx runs work in one transaction, as Rails runs a write.
+func (s *Server) inTx(ctx context.Context, work func(q *store.Queries) error) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin: %w", err)
@@ -161,7 +246,7 @@ func (s *Server) inTx(ctx context.Context, fn func(q *store.Queries) error) erro
 			slog.Error("rollback", "err", err)
 		}
 	}()
-	if err := fn(s.queries.WithTx(tx)); err != nil {
+	if err := work(s.queries.WithTx(tx)); err != nil {
 		return err
 	}
 	if err := tx.Commit(ctx); err != nil {

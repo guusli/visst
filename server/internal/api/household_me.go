@@ -2,16 +2,12 @@ package api
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"regexp"
 	"slices"
 	"strings"
 	"time"
-
-	"github.com/jackc/pgx/v5"
 
 	"github.com/guusli/visst/server/internal/store"
 )
@@ -39,7 +35,8 @@ type optionalText struct{ value *string }
 
 // updateMe is MeController#update. A new email address goes to Rails, which
 // sends the confirmation email or changes it, as the server is set up to.
-func (s *Server) updateMe(w http.ResponseWriter, r *http.Request, params writeParams) {
+func (s *Server) updateMe(w http.ResponseWriter, r *http.Request, req *writeRequest) {
+	params := req.params
 	current := currentFrom(r.Context())
 	changes, err := requestedMeChanges(params)
 	if err != nil {
@@ -86,28 +83,28 @@ func requestedMeChanges(params writeParams) (meChanges, error) {
 		if !params.has(field.name) {
 			continue
 		}
-		value, ok := params.text(field.name)
+		value, ok := params.stringValue(field.name)
 		if !ok {
 			return meChanges{}, paramError{name: field.name}
 		}
 		*field.target = &optionalText{value: normalizedName(value)}
 	}
 	if params.has("default_period") {
-		value, ok := params.text("default_period")
+		value, ok := params.stringValue("default_period")
 		if !ok {
 			return meChanges{}, paramError{name: "default_period"}
 		}
 		changes.defaultPeriod = &value
 	}
 	if params.has("ai_enabled") {
-		value, ok := params.boolean("ai_enabled")
+		value, ok := params.boolValue("ai_enabled")
 		if !ok {
 			return meChanges{}, paramError{name: "ai_enabled"}
 		}
 		changes.aiEnabled = &value
 	}
 	if params.has("theme") {
-		value, ok := params.text("theme")
+		value, ok := params.stringValue("theme")
 		if !ok || !slices.Contains(themes, value) {
 			return meChanges{}, paramError{name: "theme"}
 		}
@@ -129,7 +126,7 @@ func normalizedName(value string) *string {
 // ways Go does not always match, so such an address is no answer (nil): Rails
 // decides.
 func emailParam(params writeParams) (*string, error) {
-	value, ok := params.text("email")
+	value, ok := params.stringValue("email")
 	if !ok {
 		return nil, paramError{name: "email"}
 	}
@@ -218,23 +215,4 @@ func (s *Server) renderMe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.getMe(w, r.WithContext(context.WithValue(r.Context(), currentKey{}, current)))
-}
-
-func (s *Server) inTx(ctx context.Context, work func(q *store.Queries) error) error {
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return fmt.Errorf("begin: %w", err)
-	}
-	defer func() {
-		if err := tx.Rollback(ctx); err != nil && !errors.Is(err, pgx.ErrTxClosed) {
-			slog.Error("rollback", "err", err)
-		}
-	}()
-	if err := work(s.queries.WithTx(tx)); err != nil {
-		return err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("commit: %w", err)
-	}
-	return nil
 }

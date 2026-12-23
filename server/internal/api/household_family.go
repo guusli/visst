@@ -23,7 +23,6 @@ import (
 )
 
 const (
-	msgRequireNonGuest       = "Guests cannot perform this action"
 	msgCannotRemoveSelf      = "You cannot remove yourself from the account."
 	msgMemberOwnsOtherFamily = "This member still owns accounts in another household and cannot be removed. Transfer or remove those accounts first."
 	msgLastSuperAdmin        = "Cannot remove the last active super admin. Promote another user to super admin first."
@@ -53,10 +52,10 @@ type familyChanges struct {
 // updateFamily is FamilyController#update. Rails answers when the result
 // needs it: a time zone outside the usual list, a currency Family would
 // normalize, members with profile pictures.
-func (s *Server) updateFamily(w http.ResponseWriter, r *http.Request, params writeParams) {
+func (s *Server) updateFamily(w http.ResponseWriter, r *http.Request, req *writeRequest) {
+	params := req.params
 	current := currentFrom(r.Context())
-	if current.User.Role == "guest" {
-		writeError(w, http.StatusForbidden, msgRequireNonGuest)
+	if !requireMember(w, current) {
 		return
 	}
 	adminFields := []string{"name", "default_account_sharing", "auto_generate_transaction_names"}
@@ -105,7 +104,7 @@ func requestedFamilyChanges(params writeParams) (familyChanges, error) {
 		if !params.has(field) {
 			continue
 		}
-		value, ok := params.text(field)
+		value, ok := params.stringValue(field)
 		if !ok {
 			return familyChanges{}, paramError{name: field}
 		}
@@ -119,7 +118,7 @@ func requestedFamilyChanges(params writeParams) (familyChanges, error) {
 		}
 	}
 	if params.has("auto_generate_transaction_names") {
-		value, ok := params.boolean("auto_generate_transaction_names")
+		value, ok := params.boolValue("auto_generate_transaction_names")
 		if !ok {
 			return familyChanges{}, paramError{name: "auto_generate_transaction_names"}
 		}
@@ -133,7 +132,7 @@ func requestedFamilyChanges(params writeParams) (familyChanges, error) {
 		changes.monthStartDay = &day
 	}
 	if params.has("country") {
-		value, ok := params.text("country")
+		value, ok := params.stringValue("country")
 		if !ok || !slices.ContainsFunc(countryOptions, func(o option) bool { return o.value == value }) {
 			return familyChanges{}, paramError{name: "country"}
 		}
@@ -246,19 +245,6 @@ func (s *Server) saveFamily(ctx context.Context, family store.GetFamilyForUpdate
 	})
 }
 
-// toSentence is Array#to_sentence in English.
-func toSentence(items []string) string {
-	switch len(items) {
-	case 0:
-		return ""
-	case 1:
-		return items[0]
-	case 2:
-		return items[0] + " and " + items[1]
-	}
-	return strings.Join(items[:len(items)-1], ", ") + ", and " + items[len(items)-1]
-}
-
 // requireAdmin is BaseController#require_admin.
 func requireAdmin(w http.ResponseWriter, r *http.Request) bool {
 	if isAdmin(currentFrom(r.Context()).User.Role) {
@@ -268,30 +254,14 @@ func requireAdmin(w http.ResponseWriter, r *http.Request) bool {
 	return false
 }
 
-// pathID reads an id the way Rails routes and Active Record's uuid type do:
-// a dot starts a format, so such a request is Rails'; anything that is no
-// uuid finds nothing.
-func pathID(r *http.Request) (id string, found bool, leaveToRails bool) {
-	raw := r.PathValue("id")
-	if strings.Contains(raw, ".") {
-		return "", false, true
-	}
-	id, ok := railsUUID(raw)
-	return id, ok, false
-}
-
 // destroyMember is FamilyController#destroy_member with User#purge.
-func (s *Server) destroyMember(w http.ResponseWriter, r *http.Request, _ writeParams) {
+func (s *Server) destroyMember(w http.ResponseWriter, r *http.Request, _ *writeRequest) {
 	if !requireAdmin(w, r) {
 		return
 	}
 	current := currentFrom(r.Context())
 	ctx := r.Context()
-	id, found, leave := pathID(r)
-	if leave {
-		s.handWriteToRails(w, r)
-		return
-	}
+	id, found := pathRecordID(r, "id")
 	if !found {
 		writeError(w, http.StatusNotFound, msgNotFound)
 		return
@@ -473,7 +443,8 @@ type newInvitation struct {
 
 // createInvitation is FamilyController#create_invitation. When invitations
 // are emailed, Rails sends it.
-func (s *Server) createInvitation(w http.ResponseWriter, r *http.Request, params writeParams) {
+func (s *Server) createInvitation(w http.ResponseWriter, r *http.Request, req *writeRequest) {
+	params := req.params
 	if !requireAdmin(w, r) {
 		return
 	}
@@ -481,12 +452,12 @@ func (s *Server) createInvitation(w http.ResponseWriter, r *http.Request, params
 		s.handWriteToRails(w, r)
 		return
 	}
-	email, ok := params.text("email")
+	email, ok := params.stringValue("email")
 	if !ok {
 		writeInvalidParam(w, "email")
 		return
 	}
-	role, ok := params.text("role")
+	role, ok := params.stringValue("role")
 	if !ok {
 		writeInvalidParam(w, "role")
 		return
@@ -518,7 +489,7 @@ func (s *Server) createInvitation(w http.ResponseWriter, r *http.Request, params
 func (s *Server) saveInvitation(w http.ResponseWriter, r *http.Request, invitation newInvitation) {
 	current := currentFrom(r.Context())
 	ctx := r.Context()
-	now := time.Now().Truncate(time.Microsecond)
+	now := railsNow()
 	messages, err := s.invitationValidationErrors(ctx, current, invitation, now)
 	if err != nil {
 		internalError(w, r, err)
@@ -649,16 +620,12 @@ func insertInvitation(ctx context.Context, q *store.Queries, current *Current, i
 }
 
 // destroyInvitation is FamilyController#destroy_invitation: pending or not.
-func (s *Server) destroyInvitation(w http.ResponseWriter, r *http.Request, _ writeParams) {
+func (s *Server) destroyInvitation(w http.ResponseWriter, r *http.Request, _ *writeRequest) {
 	if !requireAdmin(w, r) {
 		return
 	}
 	ctx := r.Context()
-	id, found, leave := pathID(r)
-	if leave {
-		s.handWriteToRails(w, r)
-		return
-	}
+	id, found := pathRecordID(r, "id")
 	if found {
 		id, err := s.queries.GetFamilyInvitation(ctx, store.GetFamilyInvitationParams{FamilyID: currentFrom(ctx).Family.ID, ID: id})
 		if err == nil {
@@ -679,7 +646,7 @@ func (s *Server) destroyInvitation(w http.ResponseWriter, r *http.Request, _ wri
 }
 
 // clearCache is FamilyController#clear_cache.
-func (s *Server) clearCache(w http.ResponseWriter, r *http.Request, _ writeParams) {
+func (s *Server) clearCache(w http.ResponseWriter, r *http.Request, _ *writeRequest) {
 	if !requireAdmin(w, r) {
 		return
 	}

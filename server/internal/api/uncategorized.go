@@ -34,7 +34,7 @@ func (s *Server) getUncategorizedGroup(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	current := currentFrom(ctx)
 	skip, err := groupSkipParam(r.URL.Query())
-	if errors.Is(err, errServedByRails) && s.rails != nil {
+	if errors.Is(err, errLeaveToRails) && s.rails != nil {
 		s.rails.ServeHTTP(w, r)
 		return
 	}
@@ -225,7 +225,7 @@ func groupSkipParam(query url.Values) (int, error) {
 		return 0, invalidParam("skip")
 	}
 	if skip == math.MaxInt {
-		return 0, errServedByRails
+		return 0, errLeaveToRails
 	}
 	return skip, nil
 }

@@ -8,7 +8,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -42,14 +41,14 @@ type categoryChanges struct {
 	parentID  *string
 }
 
-func (s *Server) createCategory(w http.ResponseWriter, r *http.Request) {
+func (s *Server) createCategory(w http.ResponseWriter, r *http.Request, req *writeRequest) {
 	current := currentFrom(r.Context())
 	if !requireMember(w, current) || !s.requireUnlocked(w, r, current) {
 		return
 	}
-	created, err := s.insertRequestedCategory(r.Context(), current, paramsFrom(r.Context()))
+	created, err := s.insertRequestedCategory(r.Context(), current, req.params)
 	if err != nil {
-		s.writeCatalogError(w, r, err)
+		s.writeFailed(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, created.json())
@@ -85,7 +84,7 @@ func (s *Server) insertRequestedCategory(ctx context.Context, current *Current, 
 	return created, err
 }
 
-func (s *Server) updateCategory(w http.ResponseWriter, r *http.Request) {
+func (s *Server) updateCategory(w http.ResponseWriter, r *http.Request, req *writeRequest) {
 	current := currentFrom(r.Context())
 	if !requireMember(w, current) {
 		return
@@ -97,7 +96,7 @@ func (s *Server) updateCategory(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
-		changes, err := s.categoryChanges(ctx, paramsFrom(ctx), current, r.PathValue("id"), false)
+		changes, err := s.categoryChanges(ctx, req.params, current, r.PathValue("id"), false)
 		if err != nil {
 			return err
 		}
@@ -108,7 +107,7 @@ func (s *Server) updateCategory(w http.ResponseWriter, r *http.Request) {
 		return err
 	})
 	if err != nil {
-		s.writeCatalogError(w, r, err)
+		s.writeFailed(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, updated.json())
@@ -198,7 +197,7 @@ func validateCategory(ctx context.Context, q *store.Queries, c categoryRecord, e
 		messages = append(messages, msgCategoryLevels)
 	}
 	if len(messages) > 0 {
-		return validationError(messages)
+		return recordInvalid(messages)
 	}
 	return nil
 }
@@ -260,7 +259,7 @@ func (s *Server) categoryChanges(ctx context.Context, params writeParams, curren
 	if params.has("icon") {
 		icon, err := params.text("icon")
 		if err != nil || !slices.Contains(categoryIconCodes, icon) {
-			return changes, invalidParamError("icon")
+			return changes, invalidParam("icon")
 		}
 		changes.icon = &icon
 	}
@@ -276,15 +275,15 @@ func (s *Server) requestedParent(ctx context.Context, params writeParams, curren
 		return nil, nil
 	}
 	if raw, err := params.text("parent_id"); err == nil && raw == pathID {
-		return nil, invalidParamError("parent_id")
+		return nil, invalidParam("parent_id")
 	}
 	id, ok := params.idLike("parent_id")
 	if !ok {
-		return nil, invalidParamError("parent_id")
+		return nil, invalidParam("parent_id")
 	}
 	parent, err := s.queries.GetFamilyCategory(ctx, store.GetFamilyCategoryParams{FamilyID: current.Family.ID, ID: id})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, invalidParamError("parent_id")
+		return nil, invalidParam("parent_id")
 	}
 	if err != nil {
 		return nil, fmt.Errorf("find parent category: %w", err)
@@ -318,7 +317,7 @@ func (s *Server) requireUnlocked(w http.ResponseWriter, r *http.Request, current
 	return true
 }
 
-func (s *Server) destroyCategory(w http.ResponseWriter, r *http.Request) {
+func (s *Server) destroyCategory(w http.ResponseWriter, r *http.Request, req *writeRequest) {
 	current := currentFrom(r.Context())
 	if !requireMember(w, current) {
 		return
@@ -329,7 +328,7 @@ func (s *Server) destroyCategory(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
-		replacement, err := s.replacementCategory(ctx, q, paramsFrom(ctx), current, doomed.ID)
+		replacement, err := s.replacementCategory(ctx, q, req.params, current, doomed.ID)
 		if err != nil {
 			return err
 		}
@@ -339,7 +338,7 @@ func (s *Server) destroyCategory(w http.ResponseWriter, r *http.Request) {
 		return destroyCategoryRecord(ctx, q, doomed.ID)
 	})
 	if err != nil {
-		s.writeCatalogError(w, r, err)
+		s.writeFailed(w, r, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -352,11 +351,11 @@ func (s *Server) replacementCategory(ctx context.Context, q *store.Queries, para
 	}
 	id, ok := params.idLike("replacement_id")
 	if !ok || id == doomedID {
-		return nil, invalidParamError("replacement_id")
+		return nil, invalidParam("replacement_id")
 	}
 	row, err := q.GetFamilyCategory(ctx, store.GetFamilyCategoryParams{FamilyID: current.Family.ID, ID: id})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, invalidParamError("replacement_id")
+		return nil, invalidParam("replacement_id")
 	}
 	if err != nil {
 		return nil, fmt.Errorf("find replacement category: %w", err)
@@ -411,7 +410,7 @@ func afterCategoryReassign(ctx context.Context, q *store.Queries, ids []string) 
 	return nil
 }
 
-func (s *Server) mergeCategories(w http.ResponseWriter, r *http.Request) {
+func (s *Server) mergeCategories(w http.ResponseWriter, r *http.Request, req *writeRequest) {
 	current := currentFrom(r.Context())
 	if !requireMember(w, current) {
 		return
@@ -419,7 +418,7 @@ func (s *Server) mergeCategories(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	count := 0
 	err := s.inTx(ctx, func(q *store.Queries) error {
-		target, sources, err := requestedCategoryMerge(ctx, q, paramsFrom(ctx), current)
+		target, sources, err := requestedCategoryMerge(ctx, q, req.params, current)
 		if err != nil {
 			return err
 		}
@@ -430,7 +429,7 @@ func (s *Server) mergeCategories(w http.ResponseWriter, r *http.Request) {
 		return err
 	})
 	if err != nil {
-		s.writeCatalogError(w, r, err)
+		s.writeFailed(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]int{"count": count})
@@ -444,7 +443,7 @@ func requestedCategoryMerge(ctx context.Context, q *store.Queries, params writeP
 	}
 	target, err := findFamilyCategory(ctx, q, current, targetID)
 	if errors.Is(err, errRecordNotFound) {
-		return categoryRecord{}, nil, invalidParamError("target_id")
+		return categoryRecord{}, nil, invalidParam("target_id")
 	}
 	if err != nil {
 		return categoryRecord{}, nil, err
@@ -465,7 +464,7 @@ func requestedCategoryMerge(ctx context.Context, q *store.Queries, params writeP
 		sources = append(sources, source)
 	}
 	if len(ids) == 0 || slices.Contains(ids, target.ID) || len(sources) != len(ids) {
-		return categoryRecord{}, nil, invalidParamError("source_ids")
+		return categoryRecord{}, nil, invalidParam("source_ids")
 	}
 	return target, slices.DeleteFunc(sources, func(c categoryRecord) bool { return c.ID == target.ID }), nil
 }
@@ -541,7 +540,7 @@ func mergeCategorySources(ctx context.Context, q *store.Queries, current *Curren
 
 // createDefaultCategories is Category.bootstrap! on the family's categories,
 // then the index.
-func (s *Server) createDefaultCategories(w http.ResponseWriter, r *http.Request) {
+func (s *Server) createDefaultCategories(w http.ResponseWriter, r *http.Request, req *writeRequest) {
 	current := currentFrom(r.Context())
 	if !requireMember(w, current) || !s.requireUnlocked(w, r, current) {
 		return
@@ -556,7 +555,7 @@ func (s *Server) createDefaultCategories(w http.ResponseWriter, r *http.Request)
 		return nil
 	})
 	if err != nil {
-		s.writeCatalogError(w, r, err)
+		s.writeFailed(w, r, err)
 		return
 	}
 	s.listCategories(w, r)
@@ -581,11 +580,6 @@ func findOrCreateCategory(ctx context.Context, q *store.Queries, current *Curren
 		return fmt.Errorf("create default category: %w", err)
 	}
 	return nil
-}
-
-// railsNow is Time.current as Rails stores it, to the microsecond.
-func railsNow() time.Time {
-	return time.Now().UTC().Truncate(time.Microsecond)
 }
 
 // Category.suggested_icon

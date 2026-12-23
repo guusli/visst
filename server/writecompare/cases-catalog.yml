@@ -1199,3 +1199,13 @@ cases:
     path: /api/v1/merchants/merge
     body: { target_id: "7994fbef-1110-5334-b430-6385a5315894", source_ids: ["d84dff0d-943f-51f4-9f20-b8523c1287c7"] }
     setup_sql: *guest
+
+  # Ruby's Base64.urlsafe_decode64 takes the standard alphabet's + and / as
+  # well: this wrong token decodes, so Rails reads the session (and sends
+  # _sure_session again) before refusing it.
+  - name: "catalog: categories create with a wrong token in the standard Base64 alphabet"
+    cookie: admin
+    method: POST
+    path: /api/v1/categories
+    body: { name: "Books", color: "#4da568" }
+    headers: { X-CSRF-Token: "8CdpETTl+R7OPwSCictxOX8017VuJcrQFccYCAFpu7eyQdgGJS/SAxbjSwxNHn0+NqWsAfVy570J2C20A9uOJw" }

@@ -21,11 +21,6 @@ const (
 	minDateMessage = "Date must be greater than %s"
 )
 
-// entryValidationError is ActiveRecord::RecordInvalid on an entry.
-type entryValidationError struct{ message string }
-
-func (e entryValidationError) Error() string { return e.message }
-
 // fieldChanges are the requested changes of TransactionsController#requested_changes:
 // the fields present in the body, in the controller's order, checked and cast.
 type fieldChanges struct {
@@ -42,7 +37,7 @@ func (c *fieldChanges) set(field string, value any) {
 
 // requestedChanges is TransactionsController#requested_changes with
 // change_param for each field.
-func (s *Server) requestedChanges(ctx context.Context, current *Current, body writeBody, fields []string) (fieldChanges, error) {
+func (s *Server) requestedChanges(ctx context.Context, current *Current, body writeParams, fields []string) (fieldChanges, error) {
 	changes := fieldChanges{values: map[string]any{}}
 	var merchants map[string]bool
 	for _, field := range fields {
@@ -58,7 +53,7 @@ func (s *Server) requestedChanges(ctx context.Context, current *Current, body wr
 	return changes, nil
 }
 
-func (s *Server) changeParam(ctx context.Context, current *Current, body writeBody, field string, merchants *map[string]bool) (any, error) {
+func (s *Server) changeParam(ctx context.Context, current *Current, body writeParams, field string, merchants *map[string]bool) (any, error) {
 	switch field {
 	case "category_id":
 		return s.categoryParam(ctx, current, body[field])
@@ -134,7 +129,7 @@ func (s *Server) merchantParam(ctx context.Context, current *Current, value any,
 
 // requestedTagIDs is TransactionsController#requested_tag_ids: every id must
 // be one of the family's tags.
-func (s *Server) requestedTagIDs(ctx context.Context, current *Current, body writeBody, name string) ([]string, error) {
+func (s *Server) requestedTagIDs(ctx context.Context, current *Current, body writeParams, name string) ([]string, error) {
 	ids, err := body.list(name)
 	if err != nil || len(ids) == 0 {
 		return ids, err
@@ -286,7 +281,7 @@ func (e *entryEdit) applyFields(changes fieldChanges) []string {
 func (e *entryEdit) validate(location *time.Location) error {
 	minDate := today(location).addMonths(-30 * 12)
 	if !e.date.After(minDate.Time) {
-		return entryValidationError{fmt.Sprintf(minDateMessage, minDate)}
+		return validationError{fmt.Sprintf(minDateMessage, minDate)}
 	}
 	return nil
 }
@@ -513,20 +508,6 @@ func difference(a, b []string) []string {
 		}
 	}
 	return result
-}
-
-// toSentence is Array#to_sentence in English.
-func toSentence(words []string) string {
-	switch len(words) {
-	case 0:
-		return ""
-	case 1:
-		return words[0]
-	case 2:
-		return words[0] + " and " + words[1]
-	default:
-		return strings.Join(words[:len(words)-1], ", ") + ", and " + words[len(words)-1]
-	}
 }
 
 func lockStamp(now time.Time, location *time.Location) string {

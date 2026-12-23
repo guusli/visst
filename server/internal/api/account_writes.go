@@ -46,7 +46,7 @@ func (c accountChanges) textValue(field string) (*string, bool) {
 	return value, ok
 }
 
-func requestedAccountChanges(params jsonParams, accountableType string) (accountChanges, error) {
+func requestedAccountChanges(params writeParams, accountableType string) (accountChanges, error) {
 	changes := accountChanges{text: map[string]*string{}}
 	for _, field := range accountTextFields {
 		if !params.has(field) {
@@ -71,7 +71,7 @@ func requestedAccountChanges(params jsonParams, accountableType string) (account
 	return changes, readAvailableCredit(params, accountableType, &changes)
 }
 
-func readAccountFlags(params jsonParams, changes *accountChanges) error {
+func readAccountFlags(params writeParams, changes *accountChanges) error {
 	for _, flag := range []struct {
 		name   string
 		target **bool
@@ -96,7 +96,7 @@ func readAccountFlags(params jsonParams, changes *accountChanges) error {
 }
 
 // AccountsController#available_credit_param
-func readAvailableCredit(params jsonParams, accountableType string, changes *accountChanges) error {
+func readAvailableCredit(params writeParams, accountableType string, changes *accountChanges) error {
 	if !params.has("available_credit") {
 		return nil
 	}
@@ -161,14 +161,10 @@ func (s *Server) updateAccount(w http.ResponseWriter, r *http.Request, req *writ
 // writableAccountRow finds the account of AccountsController#account; ok is
 // false when the request was answered or handed to Rails.
 func (s *Server) writableAccountRow(w http.ResponseWriter, r *http.Request, req *writeRequest) (store.GetAccessibleAccountRow, bool) {
-	id, kind := pathRecordID(r, "id")
-	if kind == idForRails {
-		s.handToRails(w, r, req.body)
-		return store.GetAccessibleAccountRow{}, false
-	}
+	id, isID := pathRecordID(r, "id")
 	var row store.GetAccessibleAccountRow
 	found := false
-	if kind == idCanonical {
+	if isID {
 		var err error
 		row, found, err = s.visibleAccount(r.Context(), req.current, id)
 		if err != nil {
@@ -181,7 +177,7 @@ func (s *Server) writableAccountRow(w http.ResponseWriter, r *http.Request, req 
 		return row, false
 	}
 	if !knownAccountable(row.AccountableType) {
-		s.handToRails(w, r, req.body)
+		s.handWriteToRails(w, r)
 		return row, false
 	}
 	return row, true
@@ -231,7 +227,7 @@ func (s *Server) saveAccountUpdate(w http.ResponseWriter, r *http.Request, req *
 	ctx := r.Context()
 	update, status, message, err := s.prepareAccountUpdate(ctx, req, row, share, changes)
 	if errors.Is(err, errLeaveToRails) {
-		s.handToRails(w, r, req.body)
+		s.handWriteToRails(w, r)
 		return
 	}
 	if writeParamError(w, err) {
@@ -317,7 +313,7 @@ func (s *Server) leftToRails(changes accountChanges, state store.GetAccountWrite
 		return errLeaveToRails
 	}
 	if domain, ok := changes.textValue("institution_domain"); ok {
-		if !sameOptional(normalizeInstitutionDomain(domain), state.InstitutionDomain) {
+		if !sameString(normalizeInstitutionDomain(domain), state.InstitutionDomain) {
 			return errLeaveToRails
 		}
 	}
@@ -325,13 +321,6 @@ func (s *Server) leftToRails(changes accountChanges, state store.GetAccountWrite
 		return errLeaveToRails
 	}
 	return nil
-}
-
-func sameOptional(a, b *string) bool {
-	if a == nil || b == nil {
-		return a == nil && b == nil
-	}
-	return *a == *b
 }
 
 // applyAccountUpdate is the transaction of AccountsController#update: the
@@ -367,7 +356,7 @@ func applyAccountUpdate(ctx context.Context, q *store.Queries, current *Current,
 		return nil, nil
 	}
 	target := syncable{Type: "Account", ID: account.ID, FamilyID: account.FamilyID}
-	syncID, err := syncLater(ctx, q, target, now)
+	syncID, err := syncLater(ctx, q, target, nil, now)
 	return []string{syncID}, err
 }
 
@@ -470,7 +459,7 @@ func saveAccountable(ctx context.Context, q *store.Queries, current *Current, up
 	locks := map[string]string{}
 	stamp := railsTime(now, current.Location)
 	newSubtype := accountable.Subtype
-	if hasSubtype && !sameOptional(subtype, accountable.Subtype) {
+	if hasSubtype && !sameString(subtype, accountable.Subtype) {
 		newSubtype = subtype
 		locks["subtype"] = stamp
 	}
@@ -526,7 +515,7 @@ func saveAccountRow(ctx context.Context, q *store.Queries, current *Current, cha
 		if field == "institution_domain" {
 			value = normalizeInstitutionDomain(value)
 		}
-		if ok && !sameOptional(value, *column) {
+		if ok && !sameString(value, *column) {
 			*column = value
 			locks[field] = stamp
 		}
@@ -629,7 +618,7 @@ func (s *Server) destroyAccount(w http.ResponseWriter, r *http.Request, req *wri
 		return
 	}
 	if s.jobs == nil {
-		s.handToRails(w, r, req.body)
+		s.handWriteToRails(w, r)
 		return
 	}
 	var previous string

@@ -1,12 +1,9 @@
 package api
 
 import (
-	"encoding/base64"
 	"net/http/httptest"
 	"strings"
 	"testing"
-
-	"github.com/guusli/visst/server/internal/railscompat"
 )
 
 // The strings Go writes as plain YAML scalars, with Ruby's to_yaml for each
@@ -42,48 +39,6 @@ func TestSettingYAMLMatchesPsych(t *testing.T) {
 	}
 }
 
-func TestToSentence(t *testing.T) {
-	for _, c := range []struct {
-		items []string
-		want  string
-	}{
-		{[]string{"A"}, "A"},
-		{[]string{"A", "B"}, "A and B"},
-		{[]string{"A", "B", "C"}, "A, B, and C"},
-	} {
-		if got := toSentence(c.items); got != c.want {
-			t.Errorf("toSentence(%v) = %q, want %q", c.items, got, c.want)
-		}
-	}
-}
-
-func TestValidAuthenticityToken(t *testing.T) {
-	session, err := railscompat.NewSessionCSRFToken()
-	if err != nil {
-		t.Fatal(err)
-	}
-	masked, err := railscompat.MaskedCSRFToken(session)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, c := range []struct {
-		name            string
-		token           string
-		valid, compared bool
-	}{
-		{"masked global token", masked, true, true},
-		{"unmasked session token", session, true, true},
-		{"empty", "", false, false},
-		{"wrong length", "abc", false, false},
-		{"right length, other token", base64.RawURLEncoding.EncodeToString(make([]byte, 32)), false, true},
-	} {
-		valid, compared := validAuthenticityToken(c.token, session)
-		if valid != c.valid || compared != c.compared {
-			t.Errorf("%s: valid %v compared %v, want %v %v", c.name, valid, compared, c.valid, c.compared)
-		}
-	}
-}
-
 func TestParseWriteParamsLeavesOddRequestsToRails(t *testing.T) {
 	for _, c := range []struct {
 		name, target, contentType, body string
@@ -94,6 +49,9 @@ func TestParseWriteParamsLeavesOddRequestsToRails(t *testing.T) {
 		{"query string", "/api/v1/me?theme=dark", "application/json", `{}`, false},
 		{"form body", "/api/v1/me", "application/x-www-form-urlencoded", "theme=dark", false},
 		{"array", "/api/v1/me", "application/json", `[1]`, false},
+		{"JSON synonym", "/api/v1/me", "text/x-json", `{"theme":"dark"}`, true},
+		{"trailing bracket", "/api/v1/me", "application/json", `{"theme":"dark"}]`, false},
+		{"whitespace only", "/api/v1/me", "application/json", `  `, false},
 		{"NUL", "/api/v1/me", "application/json", `{"first_name":"a\u0000"}`, false},
 		{"lone surrogate", "/api/v1/me", "application/json", `{"first_name":"\ud800"}`, false},
 		{"too deep", "/api/v1/me", "application/json", `{"a":` + strings.Repeat("[", 100) + strings.Repeat("]", 100) + `}`, false},
@@ -108,13 +66,13 @@ func TestParseWriteParamsLeavesOddRequestsToRails(t *testing.T) {
 
 func TestMonthStartDayParam(t *testing.T) {
 	for body, want := range map[string]int32{`5`: 5, `5.7`: 5, `27.9`: 27, `1e1`: 10} {
-		day, ok := monthStartDayParam(writeParams{"month_start_day": []byte(body)})
+		day, ok := monthStartDayParam(testWriteParams(t, `{"month_start_day": `+body+`}`))
 		if !ok || day != want {
 			t.Errorf("%s: got %d %v, want %d", body, day, ok, want)
 		}
 	}
 	for _, body := range []string{`0`, `29`, `28.5`, `"5"`, `null`, `true`, `0.5`} {
-		if _, ok := monthStartDayParam(writeParams{"month_start_day": []byte(body)}); ok {
+		if _, ok := monthStartDayParam(testWriteParams(t, `{"month_start_day": `+body+`}`)); ok {
 			t.Errorf("%s should be refused", body)
 		}
 	}

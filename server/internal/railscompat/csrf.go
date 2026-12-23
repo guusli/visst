@@ -21,9 +21,7 @@ func MaskedCSRFToken(sessionToken string) (string, error) {
 			return "", fmt.Errorf("decode session csrf token: %w", err)
 		}
 	}
-	mac := hmac.New(sha256.New, real)
-	mac.Write([]byte("!real_csrf_token"))
-	global := mac.Sum(nil)
+	global := csrfHMAC(real, "!real_csrf_token")
 
 	pad := make([]byte, csrfTokenLength)
 	if _, err := rand.Read(pad); err != nil {
@@ -55,22 +53,27 @@ func NewSessionID() (string, error) {
 	return hex.EncodeToString(raw), nil
 }
 
-// ValidCSRFToken is RequestForgeryProtection#valid_authenticity_token?
-// for a session whose _csrf_token is sessionToken: an unmasked token, or a
-// masked one that unmasks to the global token, the real token or the
-// per-form token of this path and method.
-func ValidCSRFToken(sessionToken, encodedToken, path, method string) bool {
-	if sessionToken == "" || encodedToken == "" {
-		return false
+// CSRFTokenLength is AUTHENTICITY_TOKEN_LENGTH: a token's bytes, unmasked.
+const CSRFTokenLength = csrfTokenLength
+
+// DecodeCSRFToken is Base64.urlsafe_decode64, as decode_csrf_token uses it:
+// padding is optional, and the standard alphabet's + and / are taken too,
+// since Ruby translates - and _ to them before a strict decode.
+func DecodeCSRFToken(encoded string) ([]byte, bool) {
+	if !strings.HasSuffix(encoded, "=") && len(encoded)%4 != 0 {
+		encoded += strings.Repeat("=", 4-len(encoded)%4)
 	}
-	real, err := urlsafeDecode64(sessionToken)
-	if err != nil {
-		return false
-	}
-	token, err := urlsafeDecode64(encodedToken)
-	if err != nil {
-		return false
-	}
+	encoded = strings.NewReplacer("-", "+", "_", "/").Replace(encoded)
+	decoded, err := base64.StdEncoding.Strict().DecodeString(encoded)
+	return decoded, err == nil
+}
+
+// ValidCSRFToken is the comparison of
+// RequestForgeryProtection#valid_authenticity_token? for a decoded token
+// and the session's real token: an unmasked token against the real one, a
+// masked one against the global, the real and the per-form token of this
+// path (without a trailing slash) and method.
+func ValidCSRFToken(token, real []byte, path, method string) bool {
 	switch len(token) {
 	case csrfTokenLength:
 		return hmac.Equal(token, real)
@@ -92,28 +95,4 @@ func csrfHMAC(key []byte, identifier string) []byte {
 	mac := hmac.New(sha256.New, key)
 	mac.Write([]byte(identifier))
 	return mac.Sum(nil)
-}
-
-// urlsafeDecode64 is Base64.urlsafe_decode64: padding is optional, but
-// anything else outside the URL-safe alphabet is refused.
-func urlsafeDecode64(s string) ([]byte, error) {
-	if !strings.HasSuffix(s, "=") && len(s)%4 != 0 {
-		s += strings.Repeat("=", 4-len(s)%4)
-	}
-	decoded, err := base64.URLEncoding.Strict().DecodeString(s)
-	if err != nil {
-		return nil, fmt.Errorf("decode csrf token: %w", err)
-	}
-	return decoded, nil
-}
-
-// CSRFTokenReadsSession is whether checking this token makes Rails read
-// the session: only a token that decodes to the length of a token, masked
-// or not, is compared with the session's.
-func CSRFTokenReadsSession(encodedToken string) bool {
-	if encodedToken == "" {
-		return false
-	}
-	token, err := urlsafeDecode64(encodedToken)
-	return err == nil && (len(token) == csrfTokenLength || len(token) == 2*csrfTokenLength)
 }

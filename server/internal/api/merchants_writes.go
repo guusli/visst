@@ -79,19 +79,19 @@ func requestedMerchantChanges(params writeParams, create bool) (merchantChanges,
 	if err != nil {
 		return changes, err
 	}
-	changes.website = rubyPresence(stringPtr(rubyStrip(website)))
+	changes.website = rubyPresence(ptr(rubyStrip(website)))
 	return changes, nil
 }
 
-func (s *Server) createMerchant(w http.ResponseWriter, r *http.Request) {
+func (s *Server) createMerchant(w http.ResponseWriter, r *http.Request, req *writeRequest) {
 	current := currentFrom(r.Context())
 	if !requireMember(w, current) {
 		return
 	}
 	ctx := r.Context()
-	changes, err := requestedMerchantChanges(paramsFrom(ctx), true)
+	changes, err := requestedMerchantChanges(req.params, true)
 	if err != nil {
-		s.writeCatalogError(w, r, err)
+		s.writeFailed(w, r, err)
 		return
 	}
 	brandfetch, err := s.loadBrandfetch(ctx)
@@ -104,21 +104,21 @@ func (s *Server) createMerchant(w http.ResponseWriter, r *http.Request) {
 		return saveFamilyMerchant(ctx, q, brandfetch, &created, nil)
 	})
 	if err != nil {
-		s.writeCatalogError(w, r, err)
+		s.writeFailed(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, created.json(brandfetch))
 }
 
-func (s *Server) updateMerchant(w http.ResponseWriter, r *http.Request) {
+func (s *Server) updateMerchant(w http.ResponseWriter, r *http.Request, req *writeRequest) {
 	current := currentFrom(r.Context())
 	if !requireMember(w, current) {
 		return
 	}
 	ctx := r.Context()
-	changes, err := requestedMerchantChanges(paramsFrom(ctx), false)
+	changes, err := requestedMerchantChanges(req.params, false)
 	if err != nil {
-		s.writeCatalogError(w, r, err)
+		s.writeFailed(w, r, err)
 		return
 	}
 	brandfetch, err := s.loadBrandfetch(ctx)
@@ -147,7 +147,7 @@ func (s *Server) updateMerchant(w http.ResponseWriter, r *http.Request) {
 		return err
 	})
 	if err != nil {
-		s.writeCatalogError(w, r, err)
+		s.writeFailed(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, result.json(brandfetch))
@@ -196,7 +196,7 @@ func findOrCreateFamilyMerchant(ctx context.Context, q *store.Queries, brandfetc
 	if errors.Is(err, pgx.ErrNoRows) {
 		created := merchantRecord{Name: name, Type: familyMerchantType, FamilyID: &current.Family.ID, Color: rubyPresence(changes.color), WebsiteURL: provider.WebsiteURL}
 		if created.Color == nil {
-			created.Color = stringPtr(randomColor())
+			created.Color = ptr(randomColor())
 		}
 		if changes.websiteSet {
 			created.WebsiteURL = changes.website
@@ -227,7 +227,7 @@ func findOrCreateFamilyMerchant(ctx context.Context, q *store.Queries, brandfetc
 // update when anything changed from existing.
 func saveFamilyMerchant(ctx context.Context, q *store.Queries, brandfetch brandfetchSettings, m *merchantRecord, existing *merchantRecord) error {
 	if m.Color == nil || !hexColorPattern.MatchString(*m.Color) {
-		m.Color = stringPtr(randomColor())
+		m.Color = ptr(randomColor())
 	}
 	if err := validateFamilyMerchant(ctx, q, *m, existing); err != nil {
 		return err
@@ -282,7 +282,7 @@ func validateFamilyMerchant(ctx context.Context, q *store.Queries, m merchantRec
 		}
 	}
 	if len(messages) > 0 {
-		return validationError(messages)
+		return recordInvalid(messages)
 	}
 	return nil
 }
@@ -332,7 +332,7 @@ func (b brandfetchSettings) iconURL(identifier string) *string {
 	return &url
 }
 
-func (s *Server) destroyMerchant(w http.ResponseWriter, r *http.Request) {
+func (s *Server) destroyMerchant(w http.ResponseWriter, r *http.Request, req *writeRequest) {
 	current := currentFrom(r.Context())
 	if !requireMember(w, current) {
 		return
@@ -349,7 +349,7 @@ func (s *Server) destroyMerchant(w http.ResponseWriter, r *http.Request) {
 		return unlinkMerchant(ctx, q, current, merchant.ID)
 	})
 	if err != nil {
-		s.writeCatalogError(w, r, err)
+		s.writeFailed(w, r, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -400,7 +400,7 @@ func moveFamilyMerchantTransactions(ctx context.Context, q *store.Queries, curre
 	return nil
 }
 
-func (s *Server) mergeMerchants(w http.ResponseWriter, r *http.Request) {
+func (s *Server) mergeMerchants(w http.ResponseWriter, r *http.Request, req *writeRequest) {
 	current := currentFrom(r.Context())
 	if !requireMember(w, current) {
 		return
@@ -408,7 +408,7 @@ func (s *Server) mergeMerchants(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	count := 0
 	err := s.inTx(ctx, func(q *store.Queries) error {
-		target, sources, err := s.requestedMerchantMerge(ctx, q, paramsFrom(ctx), current)
+		target, sources, err := s.requestedMerchantMerge(ctx, q, req.params, current)
 		if err != nil {
 			return err
 		}
@@ -426,7 +426,7 @@ func (s *Server) mergeMerchants(w http.ResponseWriter, r *http.Request) {
 		return nil
 	})
 	if err != nil {
-		s.writeCatalogError(w, r, err)
+		s.writeFailed(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]int{"count": count})
@@ -441,7 +441,7 @@ func (s *Server) requestedMerchantMerge(ctx context.Context, q *store.Queries, p
 	}
 	target, err := s.manageableMerchant(ctx, q, current, targetID)
 	if errors.Is(err, errRecordNotFound) {
-		return merchantRecord{}, nil, invalidParamError("target_id")
+		return merchantRecord{}, nil, invalidParam("target_id")
 	}
 	if err != nil {
 		return merchantRecord{}, nil, err
@@ -462,7 +462,7 @@ func (s *Server) requestedMerchantMerge(ctx context.Context, q *store.Queries, p
 		sources = append(sources, source)
 	}
 	if len(ids) == 0 || slices.Contains(ids, target.ID) || len(sources) != len(ids) {
-		return merchantRecord{}, nil, invalidParamError("source_ids")
+		return merchantRecord{}, nil, invalidParam("source_ids")
 	}
 	return target, slices.DeleteFunc(sources, func(m merchantRecord) bool { return m.ID == target.ID }), nil
 }

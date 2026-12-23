@@ -45,61 +45,12 @@ func (q *Queries) AccountOldestEntryDate(ctx context.Context, arg AccountOldestE
 	return date, err
 }
 
-const claimSync = `-- name: ClaimSync :one
-SELECT id, status, window_start_date, window_end_date FROM syncs
-WHERE id = $1 AND status IN ('pending', 'syncing')
-FOR UPDATE SKIP LOCKED
-`
-
-type ClaimSyncRow struct {
-	ID              string
-	Status          *string
-	WindowStartDate pgtype.Date
-	WindowEndDate   pgtype.Date
-}
-
-// Sync#take_request's claim.
-func (q *Queries) ClaimSync(ctx context.Context, id string) (ClaimSyncRow, error) {
-	row := q.db.QueryRow(ctx, claimSync, id)
-	var i ClaimSyncRow
-	err := row.Scan(
-		&i.ID,
-		&i.Status,
-		&i.WindowStartDate,
-		&i.WindowEndDate,
-	)
-	return i, err
-}
-
 const deleteAccountShare = `-- name: DeleteAccountShare :exec
 DELETE FROM account_shares WHERE id = $1
 `
 
 func (q *Queries) DeleteAccountShare(ctx context.Context, id string) error {
 	_, err := q.db.Exec(ctx, deleteAccountShare, id)
-	return err
-}
-
-const deleteDataEnrichments = `-- name: DeleteDataEnrichments :exec
-DELETE FROM data_enrichments WHERE enrichable_type = $1 AND enrichable_id = $2
-`
-
-type DeleteDataEnrichmentsParams struct {
-	EnrichableType string
-	EnrichableID   string
-}
-
-func (q *Queries) DeleteDataEnrichments(ctx context.Context, arg DeleteDataEnrichmentsParams) error {
-	_, err := q.db.Exec(ctx, deleteDataEnrichments, arg.EnrichableType, arg.EnrichableID)
-	return err
-}
-
-const deleteEntry = `-- name: DeleteEntry :exec
-DELETE FROM entries WHERE id = $1
-`
-
-func (q *Queries) DeleteEntry(ctx context.Context, id string) error {
-	_, err := q.db.Exec(ctx, deleteEntry, id)
 	return err
 }
 
@@ -110,66 +61,6 @@ DELETE FROM valuations WHERE id = $1
 func (q *Queries) DeleteValuation(ctx context.Context, id string) error {
 	_, err := q.db.Exec(ctx, deleteValuation, id)
 	return err
-}
-
-const findJoinableSync = `-- name: FindJoinableSync :one
-SELECT id FROM syncs
-WHERE syncable_type = $1 AND syncable_id = $2
-  AND COALESCE((data ->> 'balances_only')::boolean, false) = false
-  AND (
-    (status IN ('pending', 'syncing') AND created_at > $3::timestamp AND cancel_requested_at IS NULL)
-    OR (status = 'pending' AND cancel_requested_at IS NULL
-      AND last_attempted_at > $4::timestamp AND created_at > $5::timestamp)
-  )
-  AND (parent_id IS NULL
-    OR (status IN ('pending', 'syncing') AND created_at > $3::timestamp AND cancel_requested_at IS NULL))
-ORDER BY (parent_id IS NULL) DESC, created_at DESC, id DESC
-LIMIT 1
-`
-
-type FindJoinableSyncParams struct {
-	SyncableType   string
-	SyncableID     string
-	VisibleAfter   pgtype.Timestamp
-	AttemptedAfter pgtype.Timestamp
-	CreatedAfter   pgtype.Timestamp
-}
-
-// The sync Syncable#sync_later joins: Sync.joinable with no parent first,
-// then a visible one with any parent, newest first.
-func (q *Queries) FindJoinableSync(ctx context.Context, arg FindJoinableSyncParams) (string, error) {
-	row := q.db.QueryRow(ctx, findJoinableSync,
-		arg.SyncableType,
-		arg.SyncableID,
-		arg.VisibleAfter,
-		arg.AttemptedAfter,
-		arg.CreatedAfter,
-	)
-	var id string
-	err := row.Scan(&id)
-	return id, err
-}
-
-const findRunningAccountSync = `-- name: FindRunningAccountSync :one
-SELECT id FROM syncs
-WHERE syncable_type = 'Account' AND syncable_id = $1
-  AND status = 'syncing' AND created_at > $2::timestamp AND cancel_requested_at IS NULL
-ORDER BY id
-LIMIT 1
-`
-
-type FindRunningAccountSyncParams struct {
-	AccountID    string
-	VisibleAfter pgtype.Timestamp
-}
-
-// The running sync Entry.sync_account_from flags instead of queueing
-// another: account.syncs.visible.where(status: "syncing").first.
-func (q *Queries) FindRunningAccountSync(ctx context.Context, arg FindRunningAccountSyncParams) (string, error) {
-	row := q.db.QueryRow(ctx, findRunningAccountSync, arg.AccountID, arg.VisibleAfter)
-	var id string
-	err := row.Scan(&id)
-	return id, err
 }
 
 const findValuationEntryOnDate = `-- name: FindValuationEntryOnDate :one
@@ -515,33 +406,6 @@ func (q *Queries) InsertAccountShare(ctx context.Context, arg InsertAccountShare
 	return err
 }
 
-const insertSync = `-- name: InsertSync :one
-INSERT INTO syncs (syncable_type, syncable_id, status, window_start_date, window_end_date, created_at, updated_at)
-VALUES ($1, $2, 'pending', $3, $4, $5, $5)
-RETURNING id
-`
-
-type InsertSyncParams struct {
-	SyncableType    string
-	SyncableID      string
-	WindowStartDate pgtype.Date
-	WindowEndDate   pgtype.Date
-	Now             pgtype.Timestamp
-}
-
-func (q *Queries) InsertSync(ctx context.Context, arg InsertSyncParams) (string, error) {
-	row := q.db.QueryRow(ctx, insertSync,
-		arg.SyncableType,
-		arg.SyncableID,
-		arg.WindowStartDate,
-		arg.WindowEndDate,
-		arg.Now,
-	)
-	var id string
-	err := row.Scan(&id)
-	return id, err
-}
-
 const insertValuation = `-- name: InsertValuation :one
 INSERT INTO valuations (kind, created_at, updated_at)
 VALUES ($1, $2, $2)
@@ -693,57 +557,6 @@ func (q *Queries) LockAccountForWrite(ctx context.Context, id string) (LockAccou
 	return i, err
 }
 
-const lockEnableBankingItem = `-- name: LockEnableBankingItem :one
-SELECT id FROM enable_banking_items WHERE id = $1 FOR UPDATE
-`
-
-func (q *Queries) LockEnableBankingItem(ctx context.Context, id string) (string, error) {
-	row := q.db.QueryRow(ctx, lockEnableBankingItem, id)
-	var id_2 string
-	err := row.Scan(&id_2)
-	return id_2, err
-}
-
-const lockSyncForFlag = `-- name: LockSyncForFlag :one
-SELECT status, full_resync_requested FROM syncs WHERE id = $1 FOR UPDATE
-`
-
-type LockSyncForFlagRow struct {
-	Status              *string
-	FullResyncRequested bool
-}
-
-func (q *Queries) LockSyncForFlag(ctx context.Context, id string) (LockSyncForFlagRow, error) {
-	row := q.db.QueryRow(ctx, lockSyncForFlag, id)
-	var i LockSyncForFlagRow
-	err := row.Scan(&i.Status, &i.FullResyncRequested)
-	return i, err
-}
-
-const requestFullResync = `-- name: RequestFullResync :exec
-UPDATE syncs SET full_resync_requested = true, updated_at = $1 WHERE id = $2
-`
-
-type RequestFullResyncParams struct {
-	Now pgtype.Timestamp
-	ID  string
-}
-
-func (q *Queries) RequestFullResync(ctx context.Context, arg RequestFullResyncParams) error {
-	_, err := q.db.Exec(ctx, requestFullResync, arg.Now, arg.ID)
-	return err
-}
-
-const requestFullResyncColumns = `-- name: RequestFullResyncColumns :exec
-UPDATE syncs SET full_resync_requested = true WHERE id = $1
-`
-
-// update_columns(full_resync_requested: true): no timestamps.
-func (q *Queries) RequestFullResyncColumns(ctx context.Context, id string) error {
-	_, err := q.db.Exec(ctx, requestFullResyncColumns, id)
-	return err
-}
-
 const restoreAccountStatus = `-- name: RestoreAccountStatus :exec
 UPDATE accounts SET status = $1 WHERE id = $2 AND status = 'pending_deletion'
 `
@@ -757,43 +570,6 @@ type RestoreAccountStatusParams struct {
 // status it had, unless something else changed it since.
 func (q *Queries) RestoreAccountStatus(ctx context.Context, arg RestoreAccountStatusParams) error {
 	_, err := q.db.Exec(ctx, restoreAccountStatus, arg.Status, arg.ID)
-	return err
-}
-
-const setSyncWindow = `-- name: SetSyncWindow :exec
-UPDATE syncs SET window_start_date = $1, window_end_date = $2, updated_at = $3
-WHERE id = $4
-`
-
-type SetSyncWindowParams struct {
-	WindowStartDate pgtype.Date
-	WindowEndDate   pgtype.Date
-	Now             pgtype.Timestamp
-	ID              string
-}
-
-func (q *Queries) SetSyncWindow(ctx context.Context, arg SetSyncWindowParams) error {
-	_, err := q.db.Exec(ctx, setSyncWindow,
-		arg.WindowStartDate,
-		arg.WindowEndDate,
-		arg.Now,
-		arg.ID,
-	)
-	return err
-}
-
-const touchFamilySyncActivity = `-- name: TouchFamilySyncActivity :exec
-UPDATE families SET latest_sync_activity_at = $1, updated_at = $1 WHERE id = $2
-`
-
-type TouchFamilySyncActivityParams struct {
-	Now pgtype.Timestamp
-	ID  string
-}
-
-// Sync#update_family_sync_timestamp: family.touch(:latest_sync_activity_at).
-func (q *Queries) TouchFamilySyncActivity(ctx context.Context, arg TouchFamilySyncActivityParams) error {
-	_, err := q.db.Exec(ctx, touchFamilySyncActivity, arg.Now, arg.ID)
 	return err
 }
 

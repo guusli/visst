@@ -11,20 +11,6 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const clearSyncWindow = `-- name: ClearSyncWindow :exec
-UPDATE syncs SET window_start_date = NULL, window_end_date = NULL, updated_at = $1 WHERE id = $2
-`
-
-type ClearSyncWindowParams struct {
-	Now pgtype.Timestamp
-	ID  string
-}
-
-func (q *Queries) ClearSyncWindow(ctx context.Context, arg ClearSyncWindowParams) error {
-	_, err := q.db.Exec(ctx, clearSyncWindow, arg.Now, arg.ID)
-	return err
-}
-
 const countFamilyUsers = `-- name: CountFamilyUsers :one
 SELECT count(*) FROM users WHERE family_id = $1
 `
@@ -293,24 +279,6 @@ func (q *Queries) GetSettingRow(ctx context.Context, var_ string) (GetSettingRow
 	return i, err
 }
 
-const insertFamilySync = `-- name: InsertFamilySync :one
-INSERT INTO syncs (syncable_type, syncable_id, status, created_at, updated_at)
-VALUES ('Family', $1, 'pending', $2, $2)
-RETURNING id
-`
-
-type InsertFamilySyncParams struct {
-	FamilyID string
-	Now      pgtype.Timestamp
-}
-
-func (q *Queries) InsertFamilySync(ctx context.Context, arg InsertFamilySyncParams) (string, error) {
-	row := q.db.QueryRow(ctx, insertFamilySync, arg.FamilyID, arg.Now)
-	var id string
-	err := row.Scan(&id)
-	return id, err
-}
-
 const insertInvitation = `-- name: InsertInvitation :one
 INSERT INTO invitations (email, role, token, family_id, inviter_id, expires_at, created_at, updated_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $7)
@@ -368,52 +336,6 @@ func (q *Queries) InvitationTokenExists(ctx context.Context, tokens []string) (b
 	return column_1, err
 }
 
-const joinableFamilySync = `-- name: JoinableFamilySync :one
-SELECT id, status, window_start_date, window_end_date
-FROM syncs
-WHERE syncable_type = 'Family' AND syncable_id = $1 AND parent_id IS NULL
-  AND (
-    (status IN ('pending', 'syncing') AND created_at > $2 AND cancel_requested_at IS NULL)
-    OR (status = 'pending' AND cancel_requested_at IS NULL AND last_attempted_at > $3 AND created_at > $4)
-  )
-  AND COALESCE((data ->> 'balances_only')::boolean, false) = false
-ORDER BY created_at DESC, id DESC
-LIMIT 1
-`
-
-type JoinableFamilySyncParams struct {
-	FamilyID       string
-	VisibleAfter   pgtype.Timestamp
-	AttemptedAfter pgtype.Timestamp
-	CreatedAfter   pgtype.Timestamp
-}
-
-type JoinableFamilySyncRow struct {
-	ID              string
-	Status          *string
-	WindowStartDate pgtype.Date
-	WindowEndDate   pgtype.Date
-}
-
-// Sync.joinable without a parent, newest first; the visible ones are
-// already ruled out by the caller.
-func (q *Queries) JoinableFamilySync(ctx context.Context, arg JoinableFamilySyncParams) (JoinableFamilySyncRow, error) {
-	row := q.db.QueryRow(ctx, joinableFamilySync,
-		arg.FamilyID,
-		arg.VisibleAfter,
-		arg.AttemptedAfter,
-		arg.CreatedAfter,
-	)
-	var i JoinableFamilySyncRow
-	err := row.Scan(
-		&i.ID,
-		&i.Status,
-		&i.WindowStartDate,
-		&i.WindowEndDate,
-	)
-	return i, err
-}
-
 const lockActiveSuperAdminIDs = `-- name: LockActiveSuperAdminIDs :many
 SELECT id FROM users WHERE role = 'super_admin' AND active = TRUE ORDER BY id FOR UPDATE
 `
@@ -436,30 +358,6 @@ func (q *Queries) LockActiveSuperAdminIDs(ctx context.Context) ([]string, error)
 		return nil, err
 	}
 	return items, nil
-}
-
-const lockFamily = `-- name: LockFamily :exec
-SELECT id FROM families WHERE id = $1 FOR UPDATE
-`
-
-// Syncable#sync_later takes the family's row lock first.
-func (q *Queries) LockFamily(ctx context.Context, id string) error {
-	_, err := q.db.Exec(ctx, lockFamily, id)
-	return err
-}
-
-const lockSyncTakingRequests = `-- name: LockSyncTakingRequests :one
-SELECT status FROM syncs
-WHERE id = $1 AND status IN ('pending', 'syncing')
-FOR UPDATE SKIP LOCKED
-`
-
-// Sync#take_request: a sync locked by its job or finalizer takes no request.
-func (q *Queries) LockSyncTakingRequests(ctx context.Context, id string) (*string, error) {
-	row := q.db.QueryRow(ctx, lockSyncTakingRequests, id)
-	var status *string
-	err := row.Scan(&status)
-	return status, err
 }
 
 const markSyncStale = `-- name: MarkSyncStale :exec
@@ -591,15 +489,6 @@ func (q *Queries) ReassignAccounts(ctx context.Context, arg ReassignAccountsPara
 	return err
 }
 
-const requestFullResync = `-- name: RequestFullResync :exec
-UPDATE syncs SET full_resync_requested = TRUE WHERE id = $1
-`
-
-func (q *Queries) RequestFullResync(ctx context.Context, id string) error {
-	_, err := q.db.Exec(ctx, requestFullResync, id)
-	return err
-}
-
 const requestSyncCancel = `-- name: RequestSyncCancel :exec
 UPDATE syncs SET cancel_requested_at = $1, updated_at = $1 WHERE id = $2
 `
@@ -660,21 +549,6 @@ func (q *Queries) SyncDescendants(ctx context.Context, id *string) ([]SyncDescen
 		return nil, err
 	}
 	return items, nil
-}
-
-const touchFamilySyncActivity = `-- name: TouchFamilySyncActivity :exec
-UPDATE families SET latest_sync_activity_at = $1, updated_at = $1 WHERE id = $2
-`
-
-type TouchFamilySyncActivityParams struct {
-	Now pgtype.Timestamp
-	ID  string
-}
-
-// Sync#update_family_sync_timestamp
-func (q *Queries) TouchFamilySyncActivity(ctx context.Context, arg TouchFamilySyncActivityParams) error {
-	_, err := q.db.Exec(ctx, touchFamilySyncActivity, arg.Now, arg.ID)
-	return err
 }
 
 const updateFamilySettings = `-- name: UpdateFamilySettings :exec

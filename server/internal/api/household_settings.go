@@ -45,7 +45,8 @@ type settingChange struct {
 // updateServerSettings is ServerSettingsController#update. Changes to the
 // sync schedules and a new OpenAI access token (encrypted with a random IV)
 // go to Rails, as does any request when Go cannot clear Rails' settings cache.
-func (s *Server) updateServerSettings(w http.ResponseWriter, r *http.Request, params writeParams) {
+func (s *Server) updateServerSettings(w http.ResponseWriter, r *http.Request, req *writeRequest) {
+	params := req.params
 	current := currentFrom(r.Context())
 	managesServer, err := s.managesServer(r, current.User.Role)
 	if err != nil {
@@ -70,7 +71,7 @@ func (s *Server) updateServerSettings(w http.ResponseWriter, r *http.Request, pa
 		return
 	}
 	changes, err := requestedSettingChanges(params, settings)
-	var validation settingValidationError
+	var validation validationError
 	switch {
 	case errors.As(err, &validation):
 		writeError(w, http.StatusUnprocessableEntity, validation.message)
@@ -95,10 +96,6 @@ func (s *Server) updateServerSettings(w http.ResponseWriter, r *http.Request, pa
 	writeJSON(w, http.StatusOK, newServerSettingsJSON(saved))
 }
 
-type settingValidationError struct{ message string }
-
-func (e settingValidationError) Error() string { return e.message }
-
 // requestedSettingChanges checks every change before any is saved.
 func requestedSettingChanges(params writeParams, settings railsSettings) ([]settingChange, error) {
 	for _, setting := range lockingEnvironment {
@@ -111,7 +108,7 @@ func requestedSettingChanges(params writeParams, settings railsSettings) ([]sett
 		if !params.has(field) {
 			continue
 		}
-		value, ok := params.boolean(field)
+		value, ok := params.boolValue(field)
 		if !ok {
 			return nil, paramError{name: field}
 		}
@@ -162,7 +159,7 @@ func settingText(params writeParams, field string) (any, error) {
 	if params.isNull(field) {
 		return nil, nil
 	}
-	value, ok := params.text(field)
+	value, ok := params.stringValue(field)
 	if !ok {
 		return nil, paramError{name: field}
 	}
@@ -192,7 +189,7 @@ func settingChoice(params writeParams, field string, choices []string, nullable 
 	if nullable && params.isNull(field) {
 		return nil, nil
 	}
-	value, ok := params.text(field)
+	value, ok := params.stringValue(field)
 	if !ok || !slices.Contains(choices, value) {
 		return nil, paramError{name: field}
 	}
@@ -216,7 +213,7 @@ func checkOpenAI(changes []settingChange, settings railsSettings) error {
 	}
 	uri, modelText := settingString(uriBase), settingString(model)
 	if rubyPresent(uri) && customOpenAIEndpoint(uri) && !rubyPresent(modelText) {
-		return settingValidationError{message: msgOpenAIModelMissing}
+		return validationError{message: msgOpenAIModelMissing}
 	}
 	return nil
 }

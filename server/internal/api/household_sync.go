@@ -2,22 +2,12 @@ package api
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/http"
 	"slices"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-
-	"github.com/guusli/visst/server/internal/railsjobs"
 	"github.com/guusli/visst/server/internal/store"
-)
-
-const (
-	// Sync::JOINABLE_ATTEMPT_WINDOW and JOINABLE_MAX_AGE.
-	syncJoinableAttemptWindow = 5 * time.Minute
-	syncJoinableMaxAge        = 23 * time.Hour
 )
 
 // syncTargetsOther says the request names an account or bank connection,
@@ -28,21 +18,22 @@ func syncTargetsOther(params writeParams) bool {
 
 // createSync is SyncsController#create for the family: Family#sync_later
 // unless a sync is already showing.
-func (s *Server) createSync(w http.ResponseWriter, r *http.Request, params writeParams) {
+func (s *Server) createSync(w http.ResponseWriter, r *http.Request, req *writeRequest) {
+	params := req.params
 	if syncTargetsOther(params) || s.jobs == nil {
 		s.handWriteToRails(w, r)
 		return
 	}
 	ctx := r.Context()
-	familyID := currentFrom(ctx).Family.ID
-	now := time.Now().Truncate(time.Microsecond)
-	syncing, err := s.queries.FamilyHasVisibleSync(ctx, store.FamilyHasVisibleSyncParams{FamilyID: familyID, VisibleAfter: pgTimestamp(now.Add(-syncVisibleFor))})
+	current := currentFrom(ctx)
+	now := railsNow()
+	syncing, err := s.queries.FamilyHasVisibleSync(ctx, store.FamilyHasVisibleSyncParams{FamilyID: current.Family.ID, VisibleAfter: pgTimestamp(now.Add(-syncVisibleFor))})
 	if err != nil {
 		internalError(w, r, fmt.Errorf("check syncs: %w", err))
 		return
 	}
 	if !syncing {
-		if err := s.familySyncLater(ctx, familyID, now); err != nil {
+		if err := s.familySyncLater(ctx, current, now); err != nil {
 			internalError(w, r, err)
 			return
 		}
@@ -50,78 +41,20 @@ func (s *Server) createSync(w http.ResponseWriter, r *http.Request, params write
 	s.renderFamilySync(w, r)
 }
 
-// familySyncLater is Syncable#sync_later without a parent or window: it
-// joins a waiting sync or creates one, and enqueues its SyncJob after commit.
-func (s *Server) familySyncLater(ctx context.Context, familyID string, now time.Time) error {
-	var newSyncID string
+// familySyncLater is Family#sync_later, then SyncJob for a new sync once
+// that has committed.
+func (s *Server) familySyncLater(ctx context.Context, current *Current, now time.Time) error {
+	target := syncable{Type: "Family", ID: current.Family.ID, FamilyID: current.Family.ID}
+	var syncID string
 	err := s.inTx(ctx, func(q *store.Queries) error {
-		if err := q.LockFamily(ctx, familyID); err != nil {
-			return fmt.Errorf("lock family: %w", err)
-		}
-		joined, changed, err := joinFamilySync(ctx, q, familyID, now)
-		if err != nil {
-			return err
-		}
-		if !joined {
-			if newSyncID, err = q.InsertFamilySync(ctx, store.InsertFamilySyncParams{FamilyID: familyID, Now: pgTimestamp(now)}); err != nil {
-				return fmt.Errorf("create sync: %w", err)
-			}
-			changed = true
-		}
-		if !changed {
-			return nil
-		}
-		if err := q.TouchFamilySyncActivity(ctx, store.TouchFamilySyncActivityParams{ID: familyID, Now: pgTimestamp(now)}); err != nil {
-			return fmt.Errorf("touch family: %w", err)
-		}
-		return nil
+		var err error
+		syncID, err = syncLater(ctx, q, target, nil, now)
+		return err
 	})
-	if err != nil || newSyncID == "" {
+	if err != nil {
 		return err
 	}
-	job := railsjobs.Job{Class: "SyncJob", Queue: "high_priority", Args: []any{railsjobs.Record("Sync", newSyncID)}}
-	if _, err := s.jobs.Enqueue(ctx, job); err != nil {
-		return fmt.Errorf("enqueue SyncJob: %w", err)
-	}
-	return nil
-}
-
-// joinFamilySync is the joinable lookup with Sync#take_request. changed says
-// whether the joined sync was saved (which touches the family).
-func joinFamilySync(ctx context.Context, q *store.Queries, familyID string, now time.Time) (joined, changed bool, err error) {
-	sync, err := q.JoinableFamilySync(ctx, store.JoinableFamilySyncParams{
-		FamilyID:       familyID,
-		VisibleAfter:   pgTimestamp(now.Add(-syncVisibleFor)),
-		AttemptedAfter: pgTimestamp(now.Add(-syncJoinableAttemptWindow)),
-		CreatedAfter:   pgTimestamp(now.Add(-syncJoinableMaxAge)),
-	})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return false, false, nil
-	}
-	if err != nil {
-		return false, false, fmt.Errorf("joinable sync: %w", err)
-	}
-	status, err := q.LockSyncTakingRequests(ctx, sync.ID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return false, false, nil
-	}
-	if err != nil {
-		return false, false, fmt.Errorf("lock sync: %w", err)
-	}
-	windowIsWhole := !sync.WindowStartDate.Valid && !sync.WindowEndDate.Valid
-	if windowIsWhole {
-		return true, false, nil
-	}
-	if deref(status) == "pending" {
-		if err := q.ClearSyncWindow(ctx, store.ClearSyncWindowParams{ID: sync.ID, Now: pgTimestamp(now)}); err != nil {
-			return false, false, fmt.Errorf("widen sync window: %w", err)
-		}
-		return true, true, nil
-	}
-	if err := q.RequestFullResync(ctx, sync.ID); err != nil {
-		return false, false, fmt.Errorf("request full resync: %w", err)
-	}
-	return true, false, nil
+	return s.enqueueSyncJobs(ctx, current, []string{syncID})
 }
 
 func (s *Server) renderFamilySync(w http.ResponseWriter, r *http.Request) {
@@ -145,14 +78,15 @@ type syncNode struct {
 // destroySync is SyncsController#destroy for the family: Sync#request_cancel!
 // on each showing sync. Rails answers when a cancelled sync would start
 // another (a full resync was requested in its tree) or finalize a parent.
-func (s *Server) destroySync(w http.ResponseWriter, r *http.Request, params writeParams) {
+func (s *Server) destroySync(w http.ResponseWriter, r *http.Request, req *writeRequest) {
+	params := req.params
 	if syncTargetsOther(params) {
 		s.handWriteToRails(w, r)
 		return
 	}
 	ctx := r.Context()
 	familyID := currentFrom(ctx).Family.ID
-	now := time.Now().Truncate(time.Microsecond)
+	now := railsNow()
 	leave := false
 	err := s.inTx(ctx, func(q *store.Queries) error {
 		trees, ok, err := visibleSyncTrees(ctx, q, familyID, now)

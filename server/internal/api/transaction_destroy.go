@@ -15,7 +15,7 @@ import (
 
 // destroyTransaction is TransactionsController#destroy: Entry#destroy!, then
 // Entry#sync_account_later.
-func (s *Server) destroyTransaction(w http.ResponseWriter, r *http.Request) {
+func (s *Server) destroyTransaction(w http.ResponseWriter, r *http.Request, req *writeRequest) {
 	ctx := r.Context()
 	current := currentFrom(ctx)
 	entry, ok := s.requestedEntry(w, r)
@@ -29,7 +29,7 @@ func (s *Server) destroyTransaction(w http.ResponseWriter, r *http.Request) {
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		return destroyEntry(ctx, s.queries.WithTx(tx), entry.ID, time.Now())
 	})
-	if s.writeEditFailure(w, r, err) {
+	if s.writeFailed(w, r, err) {
 		return
 	}
 	syncs := accountSyncs{server: s, current: current}
@@ -43,12 +43,12 @@ func (s *Server) destroyTransaction(w http.ResponseWriter, r *http.Request) {
 // bulkDestroyTransactions is TransactionsController#bulk_delete with
 // Transaction::BulkEdit#destroy!: entries in accounts the user may write to,
 // split parts left out, then a sync of each account.
-func (s *Server) bulkDestroyTransactions(w http.ResponseWriter, r *http.Request) {
+func (s *Server) bulkDestroyTransactions(w http.ResponseWriter, r *http.Request, req *writeRequest) {
 	ctx := r.Context()
 	current := currentFrom(ctx)
-	entryIDs, err := s.bulkEntryIDs(ctx, current, writeBodyFrom(ctx))
+	entryIDs, err := s.bulkEntryIDs(ctx, current, req.params)
 	if err != nil {
-		s.writeParamFailure(w, r, err)
+		s.writeFailed(w, r, err)
 		return
 	}
 	var accounts []string
@@ -77,7 +77,7 @@ func (s *Server) bulkDestroyTransactions(w http.ResponseWriter, r *http.Request)
 		count = len(entries)
 		return nil
 	})
-	if s.writeEditFailure(w, r, err) {
+	if s.writeFailed(w, r, err) {
 		return
 	}
 	syncs := accountSyncs{server: s, current: current}
@@ -102,7 +102,7 @@ func destroyEntry(ctx context.Context, queries *store.Queries, entryID string, n
 		return fmt.Errorf("entry %s: %w", entryID, err)
 	}
 	if facts.HasAttachments || deref(facts.EntryableType) != "Transaction" || facts.EntryableID == nil {
-		return errServedByRails
+		return errLeaveToRails
 	}
 	for _, childID := range facts.ChildIds {
 		if err := destroyEntry(ctx, queries, childID, now); err != nil {
@@ -148,7 +148,7 @@ func destroyTransactionRecord(ctx context.Context, queries *store.Queries, trans
 // gets its standalone state back (Transfer#release_transactions).
 func destroyTransfer(ctx context.Context, queries *store.Queries, transfer store.TransactionTransfersForDestroyRow, now time.Time) error {
 	if transfer.HasFees {
-		return errServedByRails
+		return errLeaveToRails
 	}
 	if transfer.Status != "pending" {
 		other := transfer.OtherTransactionID

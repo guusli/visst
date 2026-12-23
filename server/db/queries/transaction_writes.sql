@@ -171,73 +171,11 @@ DELETE FROM transfers WHERE id = @id;
 -- name: DeleteAllTransactionTaggings :exec
 DELETE FROM taggings WHERE taggable_type = 'Transaction' AND taggable_id = @transaction_id;
 
--- name: DeleteDataEnrichments :exec
-DELETE FROM data_enrichments WHERE enrichable_type = @enrichable_type AND enrichable_id = @enrichable_id;
-
 -- name: DeleteRejectedTransfers :exec
 DELETE FROM rejected_transfers WHERE inflow_transaction_id = @transaction_id OR outflow_transaction_id = @transaction_id;
 
 -- name: DeleteTransaction :exec
 DELETE FROM transactions WHERE id = @id;
-
--- name: DeleteEntry :exec
-DELETE FROM entries WHERE id = @id;
-
--- Syncable#sync_later for an account.
-
--- name: LockAccount :exec
-SELECT id FROM accounts WHERE id = @id FOR UPDATE;
-
--- Entry.sync_account_from: a visible sync of the account that is running.
--- name: RunningAccountSync :one
-SELECT id FROM syncs
-WHERE syncable_type = 'Account' AND syncable_id = @account_id
-  AND status IN ('pending', 'syncing') AND created_at > @visible_since AND cancel_requested_at IS NULL
-  AND status = 'syncing'
-ORDER BY id
-LIMIT 1;
-
--- name: LockSyncStatus :one
-SELECT status, full_resync_requested FROM syncs WHERE id = @id FOR UPDATE;
-
--- name: RequestFullResync :exec
-UPDATE syncs SET full_resync_requested = true, updated_at = @now WHERE id = @id;
-
--- name: RequestFullResyncColumns :exec
-UPDATE syncs SET full_resync_requested = true WHERE id = @id;
-
--- Sync.joinable, newest first, optionally only syncs without a parent or
--- only visible ones.
--- name: JoinableAccountSync :one
-SELECT id FROM syncs
-WHERE syncable_type = 'Account' AND syncable_id = @account_id
-  AND (
-    (status IN ('pending', 'syncing') AND created_at > @visible_since AND cancel_requested_at IS NULL)
-    OR (status = 'pending' AND cancel_requested_at IS NULL AND last_attempted_at > @attempted_since AND created_at > @max_age_since)
-  )
-  AND COALESCE((data ->> 'balances_only')::boolean, false) = false
-  AND (NOT sqlc.arg(without_parent)::boolean OR parent_id IS NULL)
-  AND (NOT sqlc.arg(visible_only)::boolean OR (status IN ('pending', 'syncing') AND created_at > @visible_since AND cancel_requested_at IS NULL))
-ORDER BY created_at DESC, id DESC
-LIMIT 1;
-
--- Sync#take_request
--- name: TakeSyncRequest :one
-SELECT status, window_start_date, window_end_date FROM syncs
-WHERE id = @id AND status IN ('pending', 'syncing')
-FOR UPDATE SKIP LOCKED;
-
--- name: SetSyncWindow :exec
-UPDATE syncs SET window_start_date = @window_start_date, window_end_date = @window_end_date, updated_at = @now WHERE id = @id;
-
--- name: InsertAccountSync :one
-INSERT INTO syncs (id, syncable_type, syncable_id, status, window_start_date, created_at, updated_at)
-VALUES (gen_random_uuid(), 'Account', @account_id, 'pending', @window_start_date, @now, @now)
-RETURNING id;
-
--- Sync#update_family_sync_timestamp
--- name: TouchFamilySyncActivity :exec
-UPDATE families SET latest_sync_activity_at = @now, updated_at = @now WHERE id = @id;
 
 -- name: AccountFamilyID :one
 SELECT family_id FROM accounts WHERE id = @id;

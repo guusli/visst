@@ -27,25 +27,25 @@ type countJSON struct {
 
 // bulkUpdateTransactions is TransactionsController#bulk_update with
 // Transaction::BulkEdit#update!.
-func (s *Server) bulkUpdateTransactions(w http.ResponseWriter, r *http.Request) {
+func (s *Server) bulkUpdateTransactions(w http.ResponseWriter, r *http.Request, req *writeRequest) {
 	ctx := r.Context()
 	current := currentFrom(ctx)
-	body := writeBodyFrom(ctx)
+	body := req.params
 	edit, err := s.requestedBulkEdit(ctx, current, body)
 	if err != nil {
-		s.writeParamFailure(w, r, err)
+		s.writeFailed(w, r, err)
 		return
 	}
 	entryIDs, err := s.bulkEntryIDs(ctx, current, body)
 	if err != nil {
-		s.writeParamFailure(w, r, err)
+		s.writeFailed(w, r, err)
 		return
 	}
 	run := &bulkUpdate{server: s, current: current, edit: edit, now: time.Now()}
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		return run.update(ctx, s.queries.WithTx(tx), entryIDs)
 	})
-	if s.writeEditFailure(w, r, err) {
+	if s.writeFailed(w, r, err) {
 		return
 	}
 	if err := run.followUp(ctx); err != nil {
@@ -63,7 +63,7 @@ type bulkEdit struct {
 	tagIDs     []string
 }
 
-func (s *Server) requestedBulkEdit(ctx context.Context, current *Current, body writeBody) (bulkEdit, error) {
+func (s *Server) requestedBulkEdit(ctx context.Context, current *Current, body writeParams) (bulkEdit, error) {
 	changes, err := s.requestedChanges(ctx, current, body, bulkRequestFields)
 	if err != nil {
 		return bulkEdit{}, err
@@ -99,7 +99,7 @@ func blankChange(value any) bool {
 
 // bulkEntryIDs is TransactionsController#bulk_edit: the accessible
 // transaction entries among transaction_ids.
-func (s *Server) bulkEntryIDs(ctx context.Context, current *Current, body writeBody) ([]string, error) {
+func (s *Server) bulkEntryIDs(ctx context.Context, current *Current, body writeParams) ([]string, error) {
 	ids, err := body.list("transaction_ids")
 	if err != nil {
 		return nil, err

@@ -133,10 +133,6 @@ INSERT INTO settings (var, value, created_at, updated_at) VALUES (@var, @value, 
 -- name: UpdateSetting :exec
 UPDATE settings SET value = @value, updated_at = @now WHERE id = @id;
 
--- Syncable#sync_later takes the family's row lock first.
--- name: LockFamily :exec
-SELECT id FROM families WHERE id = $1 FOR UPDATE;
-
 -- Sync.visible for the family.
 -- name: FamilyHasVisibleSync :one
 SELECT EXISTS (
@@ -144,38 +140,6 @@ SELECT EXISTS (
   WHERE syncable_type = 'Family' AND syncable_id = @family_id
     AND status IN ('pending', 'syncing') AND created_at > @visible_after AND cancel_requested_at IS NULL
 )::boolean;
-
--- Sync.joinable without a parent, newest first; the visible ones are
--- already ruled out by the caller.
--- name: JoinableFamilySync :one
-SELECT id, status, window_start_date, window_end_date
-FROM syncs
-WHERE syncable_type = 'Family' AND syncable_id = @family_id AND parent_id IS NULL
-  AND (
-    (status IN ('pending', 'syncing') AND created_at > @visible_after AND cancel_requested_at IS NULL)
-    OR (status = 'pending' AND cancel_requested_at IS NULL AND last_attempted_at > @attempted_after AND created_at > @created_after)
-  )
-  AND COALESCE((data ->> 'balances_only')::boolean, false) = false
-ORDER BY created_at DESC, id DESC
-LIMIT 1;
-
--- Sync#take_request: a sync locked by its job or finalizer takes no request.
--- name: LockSyncTakingRequests :one
-SELECT status FROM syncs
-WHERE id = $1 AND status IN ('pending', 'syncing')
-FOR UPDATE SKIP LOCKED;
-
--- name: ClearSyncWindow :exec
-UPDATE syncs SET window_start_date = NULL, window_end_date = NULL, updated_at = @now WHERE id = @id;
-
--- name: InsertFamilySync :one
-INSERT INTO syncs (syncable_type, syncable_id, status, created_at, updated_at)
-VALUES ('Family', @family_id, 'pending', @now, @now)
-RETURNING id;
-
--- Sync#update_family_sync_timestamp
--- name: TouchFamilySyncActivity :exec
-UPDATE families SET latest_sync_activity_at = @now, updated_at = @now WHERE id = @id;
 
 -- name: VisibleFamilySyncs :many
 SELECT id, status, parent_id, full_resync_requested
@@ -201,5 +165,3 @@ UPDATE syncs SET cancel_requested_at = @now, updated_at = @now WHERE id = @id;
 -- name: MarkSyncStale :exec
 UPDATE syncs SET status = 'stale', updated_at = @now WHERE id = @id;
 
--- name: RequestFullResync :exec
-UPDATE syncs SET full_resync_requested = TRUE WHERE id = $1;
