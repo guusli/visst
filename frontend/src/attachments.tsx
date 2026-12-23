@@ -22,7 +22,7 @@ export function Attachments({
       {attach.error && <ErrorMessage error={attach.error} />}
       {remove.error && <ErrorMessage error={remove.error} />}
       {attachments.length > 0 && (
-        <ul className="divide-y divide-subdued rounded-lg border border-secondary px-3">
+        <ul className="divide-y divide-subdued rounded-2xl border border-secondary px-3">
           {attachments.map(({ id, filename, content_type, byte_size }) => {
             const Icon = content_type.startsWith("image/") ? Image : FileText;
             return (
@@ -39,7 +39,7 @@ export function Attachments({
                   <button
                     type="button"
                     aria-label={`Delete ${filename}`}
-                    className="rounded-lg p-1.5 text-destructive hover:bg-surface-hover focus-ring disabled:opacity-50"
+                    className="rounded-2xl p-1.5 text-destructive hover:bg-surface-hover focus-ring disabled:opacity-50"
                     disabled={remove.isPending}
                     onClick={() => window.confirm(`Delete "${filename}"? This can't be undone.`) && remove.mutate(id)}
                   >

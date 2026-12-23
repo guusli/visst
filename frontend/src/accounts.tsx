@@ -1,7 +1,7 @@
 import { Link } from "wouter";
 import { type Account, useAccounts, useMe, useSync, useToggleSync } from "./api";
 import { formatMoney, formatTime } from "./format";
-import { Card, ErrorMessage, Message } from "./ui";
+import { Card, ErrorMessage, LetterTile, Message } from "./ui";
 
 export function AccountsPage() {
   const { data, error, refetch } = useAccounts(true);
@@ -18,7 +18,7 @@ export function AccountsPage() {
     <div className="space-y-4">
       <title>Accounts | visst</title>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h1 className="font-medium text-xl lg:text-3xl">Accounts</h1>
+        <h1 className="font-semibold text-3xl tracking-tight lg:text-4xl">Accounts</h1>
         <SyncAll />
       </div>
       {error && <ErrorMessage error={error} onRetry={refetch} />}
@@ -37,7 +37,7 @@ export function AccountsPage() {
         ({ title, accounts }) =>
           accounts.length > 0 && (
             <Card key={title} title={title}>
-              <ul className="-mx-2 divide-y divide-subdued">
+              <ul className="-mx-2">
                 {accounts.map((account) => (
                   <AccountRow key={account.id} account={account} />
                 ))}
@@ -71,8 +71,9 @@ function AccountRow({ account: { id, name, type_label, institution_name, balance
     <li>
       <Link
         href={`/accounts/${id}`}
-        className={`flex items-center gap-4 rounded-lg px-2 py-3 text-sm hover:bg-surface-hover focus-ring ${active ? "" : "opacity-60"}`}
+        className={`flex items-center gap-4 rounded-2xl px-2 py-3 text-sm hover:bg-surface-hover focus-ring ${active ? "" : "opacity-60"}`}
       >
+        <LetterTile name={name} />
         <span className="min-w-0 flex-1">
           <span className="block truncate font-medium">{name}</span>
           <span className="block truncate text-secondary text-xs">{[type_label, institution_name].filter(Boolean).join(" · ")}</span>

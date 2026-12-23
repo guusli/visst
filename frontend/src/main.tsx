@@ -1,5 +1,5 @@
 import { QueryClientProvider } from "@tanstack/react-query";
-import { Settings } from "lucide-react";
+import { ArrowDownUp, House, Settings, Wallet } from "lucide-react";
 import { StrictMode, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { Link, Redirect, Route, Router, Switch, useRoute } from "wouter";
@@ -34,41 +34,54 @@ function useTheme(theme?: "light" | "dark" | "system") {
   }, [theme]);
 }
 
-const navLink = (active: boolean) =>
-  `rounded-lg px-3 py-1.5 font-medium text-sm focus-ring ${active ? "bg-container shadow-border-xs" : "text-secondary hover:bg-surface-hover"}`;
+const PAGES = [
+  { href: "/", label: "Dashboard", Icon: House },
+  { href: "/transactions", label: "Transactions", Icon: ArrowDownUp },
+  { href: "/accounts", label: "Accounts", Icon: Wallet },
+  { href: "/settings", label: "Settings", Icon: Settings },
+];
+
+// A phone shows only the icons, and the current page's name.
+function NavLink({ href, label, Icon }: (typeof PAGES)[number]) {
+  const [exact] = useRoute(href);
+  const [below] = useRoute(`${href}/*?`);
+  const active = exact || (href !== "/" && below);
+
+  return (
+    <Link
+      href={href}
+      aria-current={active ? "page" : undefined}
+      className={`flex h-12 items-center gap-2 rounded-full font-medium text-sm focus-ring sm:h-10 sm:px-4 ${
+        active ? "bg-lime px-5 text-ink" : "w-12 justify-center text-white/80 hover:bg-white/15 sm:w-auto"
+      }`}
+    >
+      <Icon className="size-5 shrink-0 sm:size-4" aria-hidden />
+      <span className={active ? "" : "max-sm:sr-only"}>{label}</span>
+    </Link>
+  );
+}
 
 function App() {
-  const [inAccounts] = useRoute("/accounts/*?");
-  const [inSettings] = useRoute("/settings/*?");
   const me = useMe();
   useTheme(me.data?.theme);
   // Asked on every page: it starts the daily sync, also when the app was left open since yesterday.
   useSync();
 
   return (
-    <div className="mx-auto max-w-5xl px-4 pb-24">
-      <header className="flex items-center gap-1 py-4">
-        <nav aria-label="Main" className="flex gap-1">
-          <Link href="/" className={navLink}>
-            Dashboard
-          </Link>
-          <Link href="/transactions" className={navLink}>
-            Transactions
-          </Link>
-          <Link href="/accounts" className={navLink(inAccounts)}>
-            Accounts
-          </Link>
+    <div className="mx-auto max-w-5xl px-4 pb-28">
+      <header className="flex items-center justify-between py-4">
+        <nav
+          aria-label="Main"
+          data-theme="dark"
+          className="z-20 flex gap-1 rounded-full bg-container p-1.5 max-sm:fixed max-sm:bottom-[max(1rem,env(safe-area-inset-bottom))] max-sm:left-1/2 max-sm:-translate-x-1/2 max-sm:shadow-border-lg"
+        >
+          {PAGES.map((page) => (
+            <NavLink key={page.href} {...page} />
+          ))}
         </nav>
-        <a href="/" className="ml-auto hidden rounded-lg px-3 py-1.5 text-secondary text-sm hover:underline focus-ring sm:block">
+        <a href="/" className="hidden rounded-full px-4 py-2 text-secondary text-sm hover:underline focus-ring sm:block">
           Full app
         </a>
-        <Link
-          href="/settings"
-          aria-label="Settings"
-          className={(active) => `rounded-lg p-2 focus-ring max-sm:ml-auto ${active || inSettings ? "bg-container shadow-border-xs" : "text-secondary hover:bg-surface-hover"}`}
-        >
-          <Settings className="size-4" aria-hidden />
-        </Link>
       </header>
       <main>
         <Switch>

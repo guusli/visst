@@ -20,6 +20,10 @@ class FrontendTest < ApplicationSystemTestCase
 
     assert_selector "figure[aria-label='Cash flow by category'] a[aria-label^='#{@food.name}']"
     assert_text "Total outflows"
+    totals = @user.family.income_statement.net_category_totals(period: Period.for_family(@user.default_period, @user.family))
+    { "Earned" => totals.total_net_income, "Spent" => totals.total_net_expense, "Left over" => totals.total_net_income - totals.total_net_expense }.each do |label, amount|
+      assert_selector "section", text: /\A(#{label}\s+)?#{Regexp.escape(Money.new(amount, "USD").format)}(\s+#{label})?\z/
+    end
     take_screenshot if ENV["KEEP_SCREENSHOTS"]
 
     within("li", text: @food.name) { find("a").click }
@@ -414,7 +418,7 @@ class FrontendTest < ApplicationSystemTestCase
   test "the profile, theme and password are changed" do
     sign_in @user
     visit "/next"
-    find("a[aria-label='Settings']").click
+    click_link "Settings"
 
     fill_in "First name", with: "Robert\n"
     wait_until { @user.reload.first_name == "Robert" }

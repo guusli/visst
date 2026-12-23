@@ -16,7 +16,7 @@ export function SplitParts({
   const isOriginal = id === original.id;
 
   return (
-    <section className="space-y-2 rounded-lg border border-secondary p-3 text-sm">
+    <section className="space-y-2 rounded-2xl border border-secondary p-3 text-sm">
       <h3 className="font-medium">
         {isOriginal ? (
           "Split into"
@@ -36,7 +36,7 @@ export function SplitParts({
           <li key={part.id}>
             <button
               type="button"
-              className="flex w-full items-center gap-4 rounded-lg px-2 py-1.5 text-left hover:bg-surface-hover focus-ring"
+              className="flex w-full items-center gap-4 rounded-2xl px-2 py-1.5 text-left hover:bg-surface-hover focus-ring"
               aria-current={part.id === id}
               onClick={() => onOpen(part.id)}
             >
@@ -129,7 +129,7 @@ export function SplitForm({
       </div>
       {save.error && <ErrorMessage error={save.error} />}
       {rows.map((row, index) => (
-        <fieldset key={row.key} className="space-y-2 rounded-lg border border-secondary p-3">
+        <fieldset key={row.key} className="space-y-2 rounded-2xl border border-secondary p-3">
           <legend className="px-1 text-secondary text-xs">Part {index + 1}</legend>
           <div className="flex gap-2">
             <input
@@ -143,7 +143,7 @@ export function SplitForm({
               <button
                 type="button"
                 aria-label={`Remove part ${index + 1}`}
-                className="rounded-lg p-2 hover:bg-surface-hover focus-ring"
+                className="rounded-2xl p-2 hover:bg-surface-hover focus-ring"
                 onClick={() => setRows((current) => current.filter(({ key }) => key !== row.key))}
               >
                 <X className="size-4" aria-hidden />
@@ -214,7 +214,7 @@ export function SplitForm({
         </button>
         <button
           type="submit"
-          className="button-bg-primary h-9 flex-1 rounded-lg font-medium text-inverse text-sm focus-ring disabled:opacity-50"
+          className="button-bg-primary h-11 flex-1 rounded-full font-medium text-inverse text-sm focus-ring disabled:opacity-50"
           disabled={left !== 0 || save.isPending}
         >
           Save split

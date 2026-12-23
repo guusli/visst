@@ -4,10 +4,11 @@ import { useSearchParams } from "wouter";
 import { type Category, type PeriodKey, useMe } from "./api";
 import { CATEGORY_ICONS } from "./icons";
 
-export function Card({ title, children }: { title?: string; children: ReactNode }) {
+// A highlighted card is dark in both themes.
+export function Card({ title, highlighted, children }: { title?: string; highlighted?: boolean; children: ReactNode }) {
   return (
-    <section className="rounded-xl bg-container p-4 shadow-border-xs">
-      {title && <h2 className="mb-4 font-medium text-lg">{title}</h2>}
+    <section data-theme={highlighted ? "dark" : undefined} className="rounded-3xl bg-container p-4 text-primary sm:p-6">
+      {title && <h2 className="mb-4 font-semibold text-xl tracking-tight">{title}</h2>}
       {children}
     </section>
   );
@@ -15,7 +16,7 @@ export function Card({ title, children }: { title?: string; children: ReactNode 
 
 export function ErrorMessage({ error, onRetry }: { error: Error; onRetry?: () => void }) {
   return (
-    <div role="alert" className="flex items-center justify-between gap-4 rounded-lg border border-destructive p-3 text-sm">
+    <div role="alert" className="flex items-center justify-between gap-4 rounded-2xl border border-destructive p-3 text-sm">
       {error.message}
       {onRetry && (
         <button type="button" className="font-medium underline" onClick={onRetry}>
@@ -30,17 +31,49 @@ export function Message({ children }: { children: ReactNode }) {
   return <p className="py-12 text-center text-secondary text-sm">{children}</p>;
 }
 
-export function CategoryIcon({ icon, color }: { icon: string; color: string }) {
+export function CategoryIcon({ icon, color, large }: { icon: string; color: string; large?: boolean }) {
   const Icon = CATEGORY_ICONS[icon as keyof typeof CATEGORY_ICONS] ?? CATEGORY_ICONS.shapes;
   return (
     <span
-      className="flex size-7 shrink-0 items-center justify-center rounded-full"
-      style={{ color, backgroundColor: `color-mix(in oklab, ${color} 10%, transparent)` }}
+      className={`flex shrink-0 items-center justify-center ${large ? "size-11 rounded-2xl" : "size-7 rounded-full"}`}
+      style={{ color, backgroundColor: `color-mix(in oklab, ${color} 20%, var(--color-container))` }}
     >
-      <Icon className="size-4" aria-hidden />
+      <Icon className={large ? "size-5" : "size-4"} aria-hidden />
     </span>
   );
 }
+
+const TILE_COLORS = ["bg-lime", "bg-lilac", "bg-butter", "bg-rose", "bg-sky"];
+
+// The first letter of a name, on a color that stays the same for that name.
+export function LetterTile({ name }: { name: string }) {
+  const hash = [...name].reduce((total, letter) => (total * 31 + letter.charCodeAt(0)) % 9973, 0);
+  return (
+    <span
+      aria-hidden="true"
+      className={`flex size-11 shrink-0 items-center justify-center rounded-2xl font-semibold text-ink ${TILE_COLORS[hash % TILE_COLORS.length]}`}
+    >
+      {name.slice(0, 1).toUpperCase()}
+    </span>
+  );
+}
+
+// The decimals are smaller and lighter, so the amount reads at a glance.
+export function BigMoney({ amount, currency }: { amount: number; currency: string }) {
+  return (
+    <span className="privacy-sensitive font-semibold tabular-nums tracking-tight">
+      {new Intl.NumberFormat(undefined, { style: "currency", currency }).formatToParts(amount).map(({ type, value }, index) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: a part is only known by its position
+        <span key={index} className={type === "decimal" || type === "fraction" ? "font-normal text-[0.6em] opacity-70" : ""}>
+          {value}
+        </span>
+      ))}
+    </span>
+  );
+}
+
+export const pill = (active: boolean) =>
+  `rounded-full px-4 py-2 font-medium text-sm focus-ring ${active ? "bg-inverse text-inverse" : "text-secondary hover:bg-surface-hover"}`;
 
 // Categories arrive with each parent followed by its subcategories.
 export const categoryLabel = ({ name, parent_id }: Category) => (parent_id ? `\u00A0\u00A0\u00A0${name}` : name);
@@ -90,10 +123,10 @@ export function MultiSelect({
         {label}
         {selected.length > 0 && ` (${selected.length})`}
       </summary>
-      <fieldset className="absolute z-20 mt-1 max-h-80 w-64 max-w-[calc(100vw-2rem)] overflow-y-auto rounded-lg bg-container p-1 shadow-border-lg">
+      <fieldset className="absolute z-20 mt-1 max-h-80 w-64 max-w-[calc(100vw-2rem)] overflow-y-auto rounded-2xl bg-container p-1 shadow-border-lg">
         <legend className="sr-only">{label}</legend>
         {options.map((option) => (
-          <label key={option.value} className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-surface-hover">
+          <label key={option.value} className="flex cursor-pointer items-center gap-2 rounded-xl px-2 py-1.5 text-sm hover:bg-surface-hover">
             <input
               type="checkbox"
               className="size-4 shrink-0"
@@ -153,7 +186,7 @@ export function Drawer({ title, onClose, children }: { title: string; onClose: (
       <div className="min-h-full space-y-4 p-4">
         <div className="flex items-center justify-between gap-4">
           <h2 className="font-medium text-lg">{title}</h2>
-          <button type="button" aria-label="Close" className="rounded-lg p-2 hover:bg-surface-hover focus-ring" onClick={close}>
+          <button type="button" aria-label="Close" className="rounded-2xl p-2 hover:bg-surface-hover focus-ring" onClick={close}>
             <X className="size-5" aria-hidden />
           </button>
         </div>

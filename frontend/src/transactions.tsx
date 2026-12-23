@@ -13,7 +13,7 @@ import {
 import { BulkBar } from "./bulk-edit";
 import { formatDate, formatMoney } from "./format";
 import { TransactionDrawer } from "./transaction-drawer";
-import { Card, CategoryIcon, ErrorMessage, Message, MultiSelect, Pages, categoryLabel } from "./ui";
+import { Card, CategoryIcon, ErrorMessage, LetterTile, Message, MultiSelect, Pages, categoryLabel } from "./ui";
 
 const TYPES = [
   { value: "income", label: "Income" },
@@ -31,7 +31,7 @@ export function TransactionsPage() {
     <div className="space-y-4">
       <title>Transactions | visst</title>
       <div className="flex flex-wrap items-center gap-2">
-        <h1 className="mr-auto w-full font-medium text-xl sm:w-auto lg:text-3xl">Transactions</h1>
+        <h1 className="mr-auto w-full font-semibold text-3xl tracking-tight sm:w-auto lg:text-4xl">Transactions</h1>
         <Link href="/categories" className="control flex items-center">
           Edit categories
         </Link>
@@ -171,8 +171,8 @@ export function Transactions({ accountId }: { accountId?: string }) {
             )}
             {[...days].map(([date, transactions]) => (
               <section key={date} className="mb-4">
-                <h2 className="rounded-lg bg-container-inset px-3 py-2 font-medium text-secondary text-xs">{formatDate(date)}</h2>
-                <ul className="divide-y divide-subdued">
+                <h2 className="rounded-2xl bg-container-inset px-3 py-2 font-medium text-secondary text-xs">{formatDate(date)}</h2>
+                <ul className="mt-1">
                   {transactions.map((transaction) => (
                     <TransactionRow
                       key={transaction.id}
@@ -260,7 +260,7 @@ function TransactionRow({
   const amount = -Number(transaction.amount);
 
   return (
-    <li className="relative rounded-lg px-3 py-3 hover:bg-surface-hover">
+    <li className="relative rounded-2xl px-3 py-3 hover:bg-surface-hover">
       <div className={`flex items-center gap-3 ${excluded ? "opacity-50" : ""}`}>
         <input
           type="checkbox"
@@ -270,21 +270,16 @@ function TransactionRow({
           onChange={({ target }) => onSelect(target.checked)}
         />
         {merchant?.logo_url ? (
-          <img src={merchant.logo_url} alt="" loading="lazy" className="size-9 shrink-0 rounded-full border border-secondary" />
+          <img src={merchant.logo_url} alt="" loading="lazy" className="size-11 shrink-0 rounded-2xl border border-secondary" />
         ) : (
-          <span
-            aria-hidden="true"
-            className="flex size-9 shrink-0 items-center justify-center rounded-full bg-container-inset font-medium text-secondary text-sm"
-          >
-            {name.slice(0, 1).toUpperCase()}
-          </span>
+          <LetterTile name={name} />
         )}
         <div className="grid min-w-0 flex-1 gap-x-4 gap-y-1 sm:grid-cols-[1fr_14rem] sm:items-center">
           <div className="min-w-0">
             {/* The button covers the whole row, below the checkbox and the category. */}
             <button
               type="button"
-              className="block max-w-full truncate text-left font-medium text-sm outline-none after:absolute after:inset-0 after:rounded-lg focus-visible:after:outline-2 focus-visible:after:outline-(--color-focus-ring)"
+              className="block max-w-full truncate text-left font-medium text-sm outline-none after:absolute after:inset-0 after:rounded-2xl focus-visible:after:outline-2 focus-visible:after:outline-(--color-focus-ring)"
               onClick={onOpen}
             >
               {name}
@@ -300,9 +295,11 @@ function TransactionRow({
           </div>
           <CategoryPicker transaction={transaction} categories={categories} />
         </div>
-        <span className={`privacy-sensitive shrink-0 text-right font-medium text-sm tabular-nums sm:w-32 ${amount > 0 ? "text-green-600" : ""}`}>
-          {amount > 0 && "+"}
-          {formatMoney(amount, currency)}
+        <span className="privacy-sensitive shrink-0 text-right font-medium text-sm tabular-nums sm:w-32">
+          <span className={amount > 0 ? "rounded-full bg-lime px-2.5 py-1 text-ink" : ""}>
+            {amount > 0 && "+"}
+            {formatMoney(amount, currency)}
+          </span>
         </span>
       </div>
     </li>

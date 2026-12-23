@@ -20,7 +20,7 @@ import {
 import { BalanceChart } from "./balance-chart";
 import { amountInput, formatDate, formatMoney, formatTime, today } from "./format";
 import { Transactions } from "./transactions";
-import { Card, Drawer, ErrorMessage, Field, Message, Pages, PeriodSelect, SavedInput, SavedNotes, Toggle, usePeriod } from "./ui";
+import { BigMoney, Card, Drawer, ErrorMessage, Field, Message, Pages, PeriodSelect, SavedInput, SavedNotes, Toggle, usePeriod } from "./ui";
 
 export function AccountPage({ id }: { id: string }) {
   const { data, error, refetch } = useAccount(id);
@@ -38,8 +38,8 @@ export function AccountPage({ id }: { id: string }) {
       {data && (
         <>
           <div className="flex flex-wrap items-center gap-2">
-            <div className="mr-auto min-w-0">
-              <h1 className="truncate font-medium text-xl lg:text-3xl">{data.account.name}</h1>
+            <div className="mr-auto min-w-0 max-sm:w-full">
+              <h1 className="truncate font-semibold text-3xl tracking-tight lg:text-4xl">{data.account.name}</h1>
               <p className="text-secondary text-sm">
                 {[data.account.type_label, data.account.institution_name, !data.account.active && "Turned off"].filter(Boolean).join(" · ")}
               </p>
@@ -85,11 +85,13 @@ function Balance({ account, details }: AccountDetails) {
   const { data, error, refetch, isPlaceholderData } = useBalances(account.id, usePeriod());
 
   return (
-    <Card>
+    <Card highlighted>
       <div className="mb-4 flex items-start justify-between gap-4">
         <div>
           <p className="text-secondary text-sm">{account.classification === "asset" ? "Balance" : "Owed"}</p>
-          <p className="privacy-sensitive font-medium text-2xl">{formatMoney(Number(account.balance), account.currency)}</p>
+          <p className="text-4xl">
+            <BigMoney amount={Number(account.balance)} currency={account.currency} />
+          </p>
           <output className="text-secondary text-xs">{syncText(details)}</output>
         </div>
         <PeriodSelect />
@@ -115,7 +117,7 @@ function BalanceUpdates({ account, details }: AccountDetails) {
     <Card>
       {/* A synced account gets one almost every day, so the list starts closed. */}
       <details className="group">
-        <summary className="flex cursor-pointer list-none items-center justify-between rounded-lg font-medium text-lg focus-ring">
+        <summary className="flex cursor-pointer list-none items-center justify-between rounded-2xl font-medium text-lg focus-ring">
           Balance updates
           <ChevronDown size={18} className="text-secondary group-open:rotate-180" aria-hidden="true" />
         </summary>
@@ -202,7 +204,7 @@ function BalanceUpdateDrawer({
         <p className="text-secondary text-xs">A balance already set on that date is replaced.</p>
         <button
           type="submit"
-          className="button-bg-primary h-9 w-full rounded-lg font-medium text-inverse text-sm focus-ring disabled:opacity-50"
+          className="button-bg-primary h-11 w-full rounded-full font-medium text-inverse text-sm focus-ring disabled:opacity-50"
           disabled={save.isPending}
         >
           Save

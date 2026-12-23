@@ -10,7 +10,7 @@ export function TransactionButton({
   return (
     <button
       type="button"
-      className="flex w-full items-center gap-4 rounded-lg px-2 py-1.5 text-left hover:bg-surface-hover focus-ring disabled:opacity-50"
+      className="flex w-full items-center gap-4 rounded-2xl px-2 py-1.5 text-left hover:bg-surface-hover focus-ring disabled:opacity-50"
       disabled={disabled}
       onClick={onClick}
     >

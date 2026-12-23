@@ -16,10 +16,7 @@ import { BankSettings } from "./settings-banks";
 import { HouseholdSettings } from "./settings-household";
 import { ServerSettingsPage } from "./settings-server";
 import { formatDate } from "./format";
-import { Card, ErrorMessage, Field, Message, PERIODS, SavedInput, Toggle } from "./ui";
-
-const navLink = (active: boolean) =>
-  `rounded-lg px-3 py-1.5 text-sm focus-ring ${active ? "bg-container font-medium shadow-border-xs" : "text-secondary hover:bg-surface-hover"}`;
+import { Card, ErrorMessage, Field, Message, PERIODS, SavedInput, Toggle, pill } from "./ui";
 
 export function SettingsPage({ section }: { section?: string }) {
   const me = useMe();
@@ -39,25 +36,25 @@ export function SettingsPage({ section }: { section?: string }) {
   return (
     <div className="mx-auto max-w-2xl space-y-4">
       <title>Settings | visst</title>
-      <h1 className="font-medium text-xl lg:text-3xl">Settings</h1>
+      <h1 className="font-semibold text-3xl tracking-tight lg:text-4xl">Settings</h1>
       <nav aria-label="Settings" className="flex flex-wrap gap-1">
-        <Link href="/settings" className={navLink}>
+        <Link href="/settings" className={pill}>
           You
         </Link>
-        <Link href="/settings/household" className={navLink}>
+        <Link href="/settings/household" className={pill}>
           Household
         </Link>
         {isAdmin && (
-          <Link href="/settings/banks" className={navLink}>
+          <Link href="/settings/banks" className={pill}>
             Banks
           </Link>
         )}
         {me.data.manages_server && (
-          <Link href="/settings/server" className={navLink}>
+          <Link href="/settings/server" className={pill}>
             Server
           </Link>
         )}
-        <a href="/settings/profile" className={navLink(false)}>
+        <a href="/settings/profile" className={pill(false)}>
           More in the full app
         </a>
       </nav>

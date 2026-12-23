@@ -19,7 +19,7 @@ import { Card, Drawer, ErrorMessage, Field, Message } from "./ui";
 
 type BankAccount = BankConnection["accounts"][number];
 
-const PRIMARY = "button-bg-primary h-9 rounded-lg px-4 font-medium text-inverse text-sm focus-ring disabled:opacity-50";
+const PRIMARY = "button-bg-primary h-11 rounded-full px-4 font-medium text-inverse text-sm focus-ring disabled:opacity-50";
 
 const RESULTS: Record<string, string> = {
   denied: "The bank sign-in was cancelled or refused. Nothing changed.",
@@ -178,7 +178,7 @@ function Connection({ connection, data }: { connection: BankConnection; data: Ba
           )}
         </div>
         {!syncing && (rate_limited || problems.length > 0) && (
-          <div className="rounded-lg border border-secondary p-3">
+          <div className="rounded-2xl border border-secondary p-3">
             <p className="font-medium">The latest sync had problems</p>
             <ul className="list-disc space-y-1 pl-5 text-secondary">
               {rate_limited && <li>The bank allows no more requests for now. The next sync tries again.</li>}
@@ -310,7 +310,7 @@ function BankPicker({ connection, data, onClose }: { connection: BankConnection;
           <li key={name}>
             <button
               type="button"
-              className="flex w-full items-center gap-3 rounded-lg px-2 py-2 text-left text-sm hover:bg-surface-hover focus-ring disabled:opacity-50"
+              className="flex w-full items-center gap-3 rounded-2xl px-2 py-2 text-left text-sm hover:bg-surface-hover focus-ring disabled:opacity-50"
               disabled={leaving}
               onClick={() => signIn.mutate({ bank: name, country })}
             >
@@ -348,7 +348,7 @@ function SetUpForm({ connection, accounts, data }: { connection: BankConnection;
   };
 
   return (
-    <form className="space-y-4 rounded-lg border border-secondary p-3" onSubmit={submit}>
+    <form className="space-y-4 rounded-2xl border border-secondary p-3" onSubmit={submit}>
       <p className="font-medium">What should happen with these accounts?</p>
       {setUp.error && <ErrorMessage error={setUp.error} />}
       {accounts.map((account) => (

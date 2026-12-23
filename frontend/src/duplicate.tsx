@@ -14,7 +14,7 @@ export function Duplicate({ transaction: { id }, details, onOpen }: TransactionD
   if (!booked) return null;
 
   return (
-    <section className="space-y-2 rounded-lg border border-secondary p-3 text-sm">
+    <section className="space-y-2 rounded-2xl border border-secondary p-3 text-sm">
       <h3 className="font-medium">Is this the same as this booked transaction?</h3>
       {change.error && <ErrorMessage error={change.error} />}
       <TransactionButton transaction={booked} onClick={() => onOpen(booked.id)} />
@@ -24,7 +24,7 @@ export function Duplicate({ transaction: { id }, details, onOpen }: TransactionD
         </button>
         <button
           type="button"
-          className="button-bg-primary h-9 flex-1 rounded-lg font-medium text-inverse text-sm focus-ring disabled:opacity-50"
+          className="button-bg-primary h-11 flex-1 rounded-full font-medium text-inverse text-sm focus-ring disabled:opacity-50"
           disabled={change.isPending}
           onClick={() => confirmMerge(details) && change.mutate(booked.id, { onSuccess: () => onOpen(booked.id) })}
         >

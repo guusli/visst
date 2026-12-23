@@ -54,7 +54,7 @@ export function CategorizePage() {
       <title>Categorize | visst</title>
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="font-medium text-xl lg:text-3xl">Categorize</h1>
+          <h1 className="font-semibold text-3xl tracking-tight lg:text-4xl">Categorize</h1>
           {data && <p className="text-secondary text-sm">{data.remaining} left</p>}
         </div>
         {data?.can_auto_categorize && data.remaining > 0 && (

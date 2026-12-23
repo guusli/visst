@@ -23,7 +23,7 @@ export function BulkBar({
       <div
         role="toolbar"
         aria-label="Selected transactions"
-        className="fixed inset-x-4 bottom-4 z-30 mx-auto flex max-w-lg flex-wrap items-center gap-2 rounded-xl bg-container p-3 text-sm shadow-border-lg"
+        className="fixed inset-x-4 bottom-4 z-30 max-sm:bottom-24 mx-auto flex max-w-lg flex-wrap items-center gap-2 rounded-3xl bg-container p-3 text-sm shadow-border-lg"
       >
         <span className="mr-auto font-medium">{ids.length} selected</span>
         <button type="button" className="control" onClick={() => setEditing(true)}>
@@ -112,7 +112,7 @@ function BulkEditDrawer({ ids, onClose, onSaved }: { ids: string[]; onClose: () 
         <Field label="Notes">
           <textarea name="notes" rows={3} placeholder="No change" className="control h-auto w-full py-2" />
         </Field>
-        <button type="submit" className="button-bg-primary h-9 w-full rounded-lg font-medium text-inverse text-sm focus-ring disabled:opacity-50" disabled={update.isPending}>
+        <button type="submit" className="button-bg-primary h-11 w-full rounded-full font-medium text-inverse text-sm focus-ring disabled:opacity-50" disabled={update.isPending}>
           Save
         </button>
       </form>

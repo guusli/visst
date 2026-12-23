@@ -22,7 +22,7 @@ export function Transfer({
   };
 
   return (
-    <section className="space-y-2 rounded-lg border border-secondary p-3 text-sm">
+    <section className="space-y-2 rounded-2xl border border-secondary p-3 text-sm">
       <h3 className="font-medium">{suggested ? "Is this a transfer between your accounts?" : "Transfer"}</h3>
       {change.error && <ErrorMessage error={change.error} />}
       {other && <TransactionButton transaction={other} onClick={() => onOpen(other.id)} />}
@@ -42,7 +42,7 @@ export function Transfer({
         {transfer?.can_confirm && other && (
           <button
             type="button"
-            className="button-bg-primary h-9 flex-1 rounded-lg font-medium text-inverse text-sm focus-ring disabled:opacity-50"
+            className="button-bg-primary h-11 flex-1 rounded-full font-medium text-inverse text-sm focus-ring disabled:opacity-50"
             disabled={change.isPending}
             onClick={() => change.mutate({ transaction_id: other.id })}
           >

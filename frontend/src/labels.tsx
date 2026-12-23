@@ -14,12 +14,10 @@ import {
   useTags,
 } from "./api";
 import { LabelDrawer, MergeDrawer } from "./label-drawer";
-import { Card, CategoryIcon, ErrorMessage, Message } from "./ui";
+import { Card, CategoryIcon, ErrorMessage, Message, pill } from "./ui";
 
 export type LabelItem = Category | Tag | Merchant;
 export const SINGULAR = { categories: "category", tags: "tag", merchants: "merchant" } as const;
-
-const navLink = (active: boolean) => `rounded-lg px-3 py-1.5 text-sm focus-ring ${active ? "bg-container font-medium shadow-border-xs" : "text-secondary hover:bg-surface-hover"}`;
 
 // What transactions are sorted with: one page each, with the same list and form.
 export function LabelsPage({ kind }: { kind: Label }) {
@@ -49,13 +47,13 @@ export function LabelsPage({ kind }: { kind: Label }) {
       <h1 className="sr-only">{kind}</h1>
       <div className="flex flex-wrap items-center gap-2">
         <nav aria-label="Lists" className="mr-auto flex w-full gap-1 sm:w-auto">
-          <Link href="/categories" className={navLink}>
+          <Link href="/categories" className={pill}>
             Categories
           </Link>
-          <Link href="/tags" className={navLink}>
+          <Link href="/tags" className={pill}>
             Tags
           </Link>
-          <Link href="/merchants" className={navLink}>
+          <Link href="/merchants" className={pill}>
             Merchants
           </Link>
         </nav>
@@ -109,7 +107,7 @@ export function LabelsPage({ kind }: { kind: Label }) {
                     {canEdit && !removedIds.includes(item.id) ? (
                       <button
                         type="button"
-                        className="flex w-full items-center gap-3 rounded-lg px-2 py-2 text-left hover:bg-surface-hover focus-ring"
+                        className="flex w-full items-center gap-3 rounded-2xl px-2 py-2 text-left hover:bg-surface-hover focus-ring"
                         onClick={() => setOpen(item)}
                       >
                         <LabelName item={item} />

@@ -128,12 +128,12 @@ export function LabelDrawer({ kind, item, items, onClose }: { kind: Label; item?
         {kind === "categories" && (
           <fieldset>
             <legend className="mb-1 text-secondary text-xs">Icon{!icon && " (chosen from the name if you don't pick one)"}</legend>
-            <div className="grid max-h-48 grid-cols-8 gap-1 overflow-y-auto rounded-lg border border-secondary p-2">
+            <div className="grid max-h-48 grid-cols-8 gap-1 overflow-y-auto rounded-2xl border border-secondary p-2">
               {Object.entries(PICKABLE_ICONS).map(([code, Icon]) => (
                 <label
                   key={code}
                   title={code}
-                  className="relative flex aspect-square cursor-pointer items-center justify-center rounded-lg hover:bg-surface-hover has-[:checked]:bg-surface-hover has-[:checked]:outline-2 has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-(--color-focus-ring)"
+                  className="relative flex aspect-square cursor-pointer items-center justify-center rounded-2xl hover:bg-surface-hover has-[:checked]:bg-surface-hover has-[:checked]:outline-2 has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-(--color-focus-ring)"
                 >
                   <input type="radio" name="icon" aria-label={code} className="sr-only" checked={icon === code} onChange={() => setIcon(code)} />
                   <Icon className="size-4" aria-hidden />
@@ -145,7 +145,7 @@ export function LabelDrawer({ kind, item, items, onClose }: { kind: Label; item?
 
         <button
           type="submit"
-          className="button-bg-primary h-9 w-full rounded-lg font-medium text-inverse text-sm focus-ring disabled:opacity-50"
+          className="button-bg-primary h-11 w-full rounded-full font-medium text-inverse text-sm focus-ring disabled:opacity-50"
           disabled={save.isPending}
         >
           Save
@@ -230,11 +230,11 @@ export function MergeDrawer({ kind, items, onClose }: { kind: "categories" | "me
         </Field>
         <fieldset>
           <legend className="mb-1 text-secondary text-xs">Merge these into it</legend>
-          <div className="max-h-[50dvh] overflow-y-auto rounded-lg border border-secondary p-1">
+          <div className="max-h-[50dvh] overflow-y-auto rounded-2xl border border-secondary p-1">
             {items
               .filter(({ id }) => id !== targetId)
               .map((item) => (
-                <label key={item.id} className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-surface-hover">
+                <label key={item.id} className="flex cursor-pointer items-center gap-2 rounded-xl px-2 py-1.5 text-sm hover:bg-surface-hover">
                   <input
                     type="checkbox"
                     className="size-4"
@@ -248,7 +248,7 @@ export function MergeDrawer({ kind, items, onClose }: { kind: "categories" | "me
         </fieldset>
         <button
           type="submit"
-          className="button-bg-primary h-9 w-full rounded-lg font-medium text-inverse text-sm focus-ring disabled:opacity-50"
+          className="button-bg-primary h-11 w-full rounded-full font-medium text-inverse text-sm focus-ring disabled:opacity-50"
           disabled={sources.length === 0 || merge.isPending}
         >
           Merge

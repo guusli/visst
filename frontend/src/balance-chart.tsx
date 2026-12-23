@@ -48,12 +48,12 @@ export function BalanceChart({ balances, currency }: { balances: Point[]; curren
       >
         {width > 0 && (
           <>
-            <path d={areaPath ?? undefined} fill="var(--color-blue-500)" opacity={0.08} />
-            <path d={linePath ?? undefined} fill="none" stroke="var(--color-blue-500)" strokeWidth={2} strokeLinejoin="round" />
+            <path d={areaPath ?? undefined} fill="var(--color-lime)" opacity={0.15} />
+            <path d={linePath ?? undefined} fill="none" stroke="var(--color-lime)" strokeWidth={3} strokeLinejoin="round" />
             {active && activeIndex !== undefined && (
               <g>
                 <line x1={x(activeIndex)} x2={x(activeIndex)} y1={0} y2={HEIGHT} stroke="currentColor" opacity={0.2} />
-                <circle cx={x(activeIndex)} cy={y(active.balance)} r={4} fill="var(--color-blue-500)" />
+                <circle cx={x(activeIndex)} cy={y(active.balance)} r={6} fill="var(--color-lime)" />
               </g>
             )}
           </>
