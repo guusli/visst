@@ -1,0 +1,115 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/guusli/visst/server/internal/api"
+	"github.com/guusli/visst/server/internal/railscompat"
+)
+
+func main() {
+	if err := run(); err != nil {
+		slog.Error("visst-api stopped", "err", err)
+		os.Exit(1)
+	}
+}
+
+func run() error {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	secretKeyBase, err := requiredEnv("SECRET_KEY_BASE")
+	if err != nil {
+		return err
+	}
+	databaseURL, err := requiredEnv("DATABASE_URL")
+	if err != nil {
+		return err
+	}
+	cookies, err := railscompat.NewCookies(secretKeyBase)
+	if err != nil {
+		return err
+	}
+	decryptor, err := newDecryptor(secretKeyBase)
+	if err != nil {
+		return err
+	}
+	poolConfig, err := pgxpool.ParseConfig(databaseURL)
+	if err != nil {
+		return fmt.Errorf("parse DATABASE_URL: %w", err)
+	}
+	// The queries switch filters on and off with parameters, and a generic
+	// plan for those is several times slower than one made for the values.
+	poolConfig.ConnConfig.RuntimeParams["plan_cache_mode"] = "force_custom_plan"
+	pool, err := pgxpool.NewWithConfig(ctx, poolConfig)
+	if err != nil {
+		return fmt.Errorf("connect to database: %w", err)
+	}
+	defer pool.Close()
+
+	server := api.NewServer(pool, cookies, decryptor, api.Config{
+		SelfHosted:    os.Getenv("SELF_HOSTED") == "true" || os.Getenv("SELF_HOSTING_ENABLED") == "true",
+		SecureCookies: os.Getenv("RAILS_ASSUME_SSL") != "false" && os.Getenv("RAILS_FORCE_SSL") != "false",
+	})
+	return serve(ctx, envOr("ADDR", ":3001"), server.Handler())
+}
+
+// newDecryptor uses explicit Active Record encryption keys when all three are
+// set, and otherwise derives them from SECRET_KEY_BASE as self-hosted Rails does.
+func newDecryptor(secretKeyBase string) (*railscompat.Decryptor, error) {
+	primary := os.Getenv("ACTIVE_RECORD_ENCRYPTION_PRIMARY_KEY")
+	deterministic := os.Getenv("ACTIVE_RECORD_ENCRYPTION_DETERMINISTIC_KEY")
+	salt := os.Getenv("ACTIVE_RECORD_ENCRYPTION_KEY_DERIVATION_SALT")
+	if primary == "" || deterministic == "" || salt == "" {
+		primary, deterministic, salt = railscompat.DerivedEncryptionKeys(secretKeyBase)
+	}
+	return railscompat.NewDecryptor(primary, deterministic, salt)
+}
+
+func serve(ctx context.Context, addr string, handler http.Handler) error {
+	httpServer := &http.Server{Addr: addr, Handler: handler, ReadHeaderTimeout: 10 * time.Second}
+	errs := make(chan error, 1)
+	go func() {
+		slog.Info("listening", "addr", addr)
+		errs <- httpServer.ListenAndServe()
+	}()
+	select {
+	case err := <-errs:
+		if errors.Is(err, http.ErrServerClosed) {
+			return nil
+		}
+		return fmt.Errorf("serve: %w", err)
+	case <-ctx.Done():
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := httpServer.Shutdown(shutdownCtx); err != nil {
+			return fmt.Errorf("shutdown: %w", err)
+		}
+		return nil
+	}
+}
+
+func requiredEnv(name string) (string, error) {
+	value := os.Getenv(name)
+	if value == "" {
+		return "", fmt.Errorf("%s is not set", name)
+	}
+	return value, nil
+}
+
+func envOr(name, fallback string) string {
+	if value := os.Getenv(name); value != "" {
+		return value
+	}
+	return fallback
+}

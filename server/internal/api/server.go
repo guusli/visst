@@ -1,0 +1,63 @@
+// Package api serves the endpoints of docs/api/openapi.yml from Go.
+package api
+
+import (
+	"encoding/json"
+	"log/slog"
+	"net/http"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/guusli/visst/server/internal/railscompat"
+	"github.com/guusli/visst/server/internal/store"
+)
+
+type Config struct {
+	SelfHosted bool
+	// The session cookie is only marked Secure when Rails would, behind SSL.
+	SecureCookies bool
+}
+
+type Server struct {
+	pool      *pgxpool.Pool
+	queries   *store.Queries
+	cookies   *railscompat.Cookies
+	decryptor *railscompat.Decryptor
+	config    Config
+}
+
+func NewServer(pool *pgxpool.Pool, cookies *railscompat.Cookies, decryptor *railscompat.Decryptor, config Config) *Server {
+	return &Server{pool: pool, queries: store.New(pool), cookies: cookies, decryptor: decryptor, config: config}
+}
+
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /up", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
+	mux.Handle("GET /api/v1/me", s.authenticated(s.getMe))
+	mux.Handle("GET /api/v1/accounts", s.authenticated(s.listAccounts))
+	mux.Handle("GET /api/v1/dashboard", s.authenticated(s.getDashboard))
+	mux.Handle("GET /api/v1/transactions", s.authenticated(s.listTransactions))
+	return mux
+}
+
+const (
+	msgUnauthenticated = "Sign in to continue."
+	msgInvalidParam    = "Invalid value for %s."
+)
+
+func writeJSON(w http.ResponseWriter, status int, body any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	if err := json.NewEncoder(w).Encode(body); err != nil {
+		slog.Error("write response", "err", err)
+	}
+}
+
+func writeError(w http.ResponseWriter, status int, message string) {
+	writeJSON(w, status, map[string]string{"error": message})
+}
+
+func internalError(w http.ResponseWriter, r *http.Request, err error) {
+	slog.Error("request failed", "method", r.Method, "path", r.URL.Path, "err", err)
+	writeError(w, http.StatusInternalServerError, "Something went wrong.")
+}
