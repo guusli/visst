@@ -61,7 +61,11 @@ func run() error {
 		SelfHosted:    os.Getenv("SELF_HOSTED") == "true" || os.Getenv("SELF_HOSTING_ENABLED") == "true",
 		SecureCookies: os.Getenv("RAILS_ASSUME_SSL") != "false" && os.Getenv("RAILS_FORCE_SSL") != "false",
 	})
-	return serve(ctx, envOr("ADDR", ":3001"), server.Handler())
+	rails, err := railsProxy(os.Getenv("RAILS_URL"))
+	if err != nil {
+		return err
+	}
+	return serve(ctx, envOr("ADDR", ":3001"), server.Handler(rails))
 }
 
 // newDecryptor uses explicit Active Record encryption keys when all three are

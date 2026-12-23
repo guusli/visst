@@ -24,14 +24,21 @@ type Server struct {
 	cookies   *railscompat.Cookies
 	decryptor *railscompat.Decryptor
 	config    Config
+	rails     http.Handler
 }
 
 func NewServer(pool *pgxpool.Pool, cookies *railscompat.Cookies, decryptor *railscompat.Decryptor, config Config) *Server {
 	return &Server{pool: pool, queries: store.New(pool), cookies: cookies, decryptor: decryptor, config: config}
 }
 
-func (s *Server) Handler() http.Handler {
+// Handler serves the endpoints ported to Go. Every other request, including
+// writes to the same paths, goes to rails when it is set.
+func (s *Server) Handler(rails http.Handler) http.Handler {
+	s.rails = rails
 	mux := http.NewServeMux()
+	if rails != nil {
+		mux.Handle("/", rails)
+	}
 	mux.HandleFunc("GET /up", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
 	mux.Handle("GET /api/v1/me", s.authenticated(s.getMe))
 	mux.Handle("GET /api/v1/accounts", s.authenticated(s.listAccounts))

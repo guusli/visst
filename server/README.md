@@ -1,18 +1,23 @@
 # visst API in Go (spike)
 
-Step 6 of the migration plan: a small Go backend that serves a few read
-endpoints of `docs/api/openapi.yml` next to Rails, against the same database,
-so the two can be compared before anything more moves.
+The Go API that is replacing Rails, one endpoint of `docs/api/openapi.yml` at
+a time, against the same database.
 
-Rails still owns everything else, including sign-in, every write and the
-background jobs. Go reads the cookies Rails sets, so one browser session works
-against both.
+Go serves what has been ported and passes every other request, writes to the
+same paths included, on to Rails (`RAILS_URL`). So the whole app works through
+Go while the main address stays on Rails: if Go misbehaves, only the address
+that goes through it is affected. Go reads the cookies Rails sets, so one
+sign-in works for both.
+
+Go and Rails share the database. Reads from Go cannot change anything, but a
+ported write can: take a backup (`docker compose run --rm backup create`)
+before using one, and compare it with Rails first.
 
 ## What it serves
 
 | Endpoint | Notes |
 |---|---|
-| `GET /api/v1/me` | `csrf_token` comes from the Rails session cookie, and Rails accepts it for writes. `picture_url` is not ported: a user with a profile picture gets a 500. |
+| `GET /api/v1/me` | `csrf_token` comes from the Rails session cookie, and Rails accepts it for writes. `picture_url` is not ported: for a user with a profile picture, Rails answers. |
 | `GET /api/v1/accounts` | |
 | `GET /api/v1/dashboard` | Every period preset, custom ranges, the family's month start and time zone. |
 | `GET /api/v1/transactions` | Filters, paging (past the last page gives the last page, as Pagy does) and transfer hints. |
@@ -30,11 +35,15 @@ against both.
 
 Go needs the same `SECRET_KEY_BASE` as Rails, plus the `ACTIVE_RECORD_ENCRYPTION_*` keys if Rails has them set explicitly.
 
+With Docker Compose, next to the Rails app: `docker compose --profile go up -d --build`, then open port 3001 (`GO_PORT` in `.env` changes it). Plain `docker compose up` leaves Go out.
+
+Without it:
+
 ```sh
-SECRET_KEY_BASE=... DATABASE_URL=postgres://... SELF_HOSTED=true go run ./cmd/visst-api   # listens on :3001
+SECRET_KEY_BASE=... DATABASE_URL=postgres://... RAILS_URL=http://localhost:3000 SELF_HOSTED=true go run ./cmd/visst-api   # listens on :3001
 ```
 
-or as a container: `docker build -t visst-go . && docker run -p 3001:3001 -e SECRET_KEY_BASE=... -e DATABASE_URL=... visst-go`.
+Passkeys check the address they are used from: add Go's address to `WEBAUTHN_ALLOWED_ORIGINS` to sign in with one through Go.
 
 After changing SQL in `db/queries`, run `sqlc generate`. If the Rails schema changes, dump it to `db/schema.sql` again.
 

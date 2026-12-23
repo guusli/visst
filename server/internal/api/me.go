@@ -44,6 +44,10 @@ func (s *Server) getMe(w http.ResponseWriter, r *http.Request) {
 		internalError(w, r, err)
 		return
 	}
+	if hasPicture && s.rails != nil {
+		s.rails.ServeHTTP(w, r)
+		return
+	}
 	if hasPicture {
 		internalError(w, r, errPictureNotPorted)
 		return

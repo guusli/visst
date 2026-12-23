@@ -235,44 +235,26 @@ services:
     networks:
       - sure_net
 
-  # Temporary, for the move to Go: Go serves the reads of the new frontend and
-  # Rails the rest, and each Go answer is checked against Rails. Point your
-  # domain at parity (port 3402) instead of web to use it. Start with:
-  #   docker compose --profile go up -d --build
-  # Remove these two services when the move is done.
+  # The Go API, which is replacing Rails one endpoint at a time. It serves what
+  # has been ported and passes every other request on to web, so the app
+  # works in full through it. Keep your main address on web and reach Go on
+  # its own port to try it. Start with: docker compose --profile go up -d --build
   api-go:
     profiles:
       - go
     build: ./server
     restart: unless-stopped
+    ports:
+      - ${GO_PORT:-3001}:3001
     environment:
       <<: *rails_env
       DATABASE_URL: postgres://${POSTGRES_USER:-sure_user}:${POSTGRES_PASSWORD:-sure_password}@db:5432/${POSTGRES_DB:-sure_production}?sslmode=disable
+      RAILS_URL: http://web:3000
     depends_on:
       db:
         condition: service_healthy
-    networks:
-      - sure_net
-
-  parity:
-    profiles:
-      - go
-    image: node:24-alpine
-    working_dir: /parity
-    command: node serve.mjs
-    restart: unless-stopped
-    volumes:
-      - ./parity:/parity:ro
-      - parity-report:/parity/report
-    ports:
-      - ${PARITY_PORT:-3402}:3402
-    environment:
-      HOST: 0.0.0.0
-      RAILS_URL: http://web:3000
-      GO_URL: http://api-go:3001
-    depends_on:
-      - web
-      - api-go
+      web:
+        condition: service_started
     networks:
       - sure_net
 
@@ -293,7 +275,6 @@ volumes:
   app-storage:
   postgres-data:
   redis-data:
-  parity-report:
 
 networks:
   sure_net:

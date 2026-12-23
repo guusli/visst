@@ -4,8 +4,7 @@
   "type": "module",
   "description": "Temporary: checks the new frontend works the same on the Go API as on Rails. Delete this folder once the migration is done.",
   "scripts": {
-    "check": "node check.mjs",
-    "serve": "node serve.mjs"
+    "check": "node check.mjs"
   },
   "devDependencies": {
     "playwright": "^1.66.1"
