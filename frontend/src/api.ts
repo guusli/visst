@@ -11,6 +11,11 @@ export type TransactionQuery = NonNullable<operations["listTransactions"]["param
 export type TransactionChanges = operations["updateTransaction"]["requestBody"]["content"]["application/json"];
 export type BulkChanges = operations["bulkUpdateTransactions"]["requestBody"]["content"]["application/json"];
 export type TransactionDetails = components["schemas"]["TransactionDetails"];
+export type Account = components["schemas"]["Account"];
+export type AccountDetails = components["schemas"]["AccountDetails"];
+export type AccountChanges = operations["updateAccount"]["requestBody"]["content"]["application/json"];
+export type BalanceUpdate = components["schemas"]["BalanceUpdate"];
+export type SharePermission = components["schemas"]["SharePermission"];
 type TransactionPage = operations["listTransactions"]["responses"]["200"]["content"]["application/json"];
 
 const client = createClient<paths>({ baseUrl: "/api/v1" });
@@ -49,8 +54,49 @@ const meQuery = { queryKey: ["me"], queryFn: () => unwrap(client.GET("/me")), st
 
 export const useMe = () => useQuery(meQuery);
 
-export const useAccounts = () =>
-  useQuery({ queryKey: ["accounts"], queryFn: async () => (await unwrap(client.GET("/accounts"))).accounts });
+export const useAccounts = (include_inactive = false) =>
+  useQuery({
+    queryKey: ["accounts", include_inactive],
+    queryFn: async () => (await unwrap(client.GET("/accounts", { params: { query: { include_inactive } } }))).accounts,
+  });
+
+export const useAccount = (id: string) =>
+  useQuery({
+    queryKey: ["account", id, "details"],
+    queryFn: async () => {
+      const wasSyncing = queryClient.getQueryData<AccountDetails>(["account", id, "details"])?.details.syncing;
+      const account = await unwrap(client.GET("/accounts/{id}", { params: { path: { id } } }));
+      // The chart and the lists show old balances until the sync is done.
+      if (wasSyncing && !account.details.syncing) {
+        for (const queryKey of [["account", id, "balances"], ["account", id, "updates"], ["accounts"]]) {
+          queryClient.invalidateQueries({ queryKey });
+        }
+      }
+      return account;
+    },
+    refetchInterval: ({ state }) => (state.data?.details.syncing ? 2_000 : false),
+  });
+
+export const useBalances = (id: string, period?: PeriodKey) =>
+  useQuery({
+    queryKey: ["account", id, "balances", period],
+    queryFn: () => unwrap(client.GET("/accounts/{id}/balances", { params: { path: { id }, query: { period } } })),
+    placeholderData: keepPreviousData,
+  });
+
+export const useBalanceUpdates = (account_id: string, page: number) =>
+  useQuery({
+    queryKey: ["account", account_id, "updates", page],
+    queryFn: () =>
+      unwrap(client.GET("/accounts/{account_id}/balance_updates", { params: { path: { account_id }, query: { page, per_page: 10 } } })),
+    placeholderData: keepPreviousData,
+  });
+
+export const useSharing = (account_id: string) =>
+  useQuery({
+    queryKey: ["account", account_id, "sharing"],
+    queryFn: () => unwrap(client.GET("/accounts/{account_id}/sharing", { params: { path: { account_id } } })),
+  });
 
 export const useCategories = () =>
   useQuery({ queryKey: ["categories"], queryFn: async () => (await unwrap(client.GET("/categories"))).categories });
@@ -83,7 +129,7 @@ export const useTransaction = (id: string) =>
 const csrfHeader = async () => ({ "X-CSRF-Token": (await queryClient.ensureQueryData(meQuery)).csrf_token });
 
 const refreshLists = () =>
-  Promise.all(["transactions", "dashboard", "accounts"].map((key) => queryClient.invalidateQueries({ queryKey: [key] })));
+  Promise.all(["transactions", "dashboard", "accounts", "account"].map((key) => queryClient.invalidateQueries({ queryKey: [key] })));
 
 export function useUpdateTransaction() {
   return useMutation({
@@ -103,7 +149,7 @@ export function useUpdateTransaction() {
         },
       );
       queryClient.invalidateQueries({ queryKey: ["transactions"], refetchType: "none" });
-      queryClient.invalidateQueries({ queryKey: ["dashboard"] });
+      for (const key of ["dashboard", "accounts", "account"]) queryClient.invalidateQueries({ queryKey: [key] });
     },
   });
 }
@@ -133,6 +179,61 @@ export function useBulkDelete() {
   return useMutation({
     mutationFn: async (transaction_ids: string[]) =>
       unwrap(client.POST("/transactions/bulk_delete", { params: { header: await csrfHeader() }, body: { transaction_ids } })),
+    onSuccess: refreshLists,
+  });
+}
+
+export function useUpdateAccount(id: string) {
+  return useMutation({
+    scope: { id: "account" },
+    mutationFn: async (body: AccountChanges) =>
+      unwrap(client.PATCH("/accounts/{id}", { params: { path: { id }, header: await csrfHeader() }, body })),
+    onSuccess: (saved) => {
+      queryClient.setQueryData(["account", id, "details"], saved);
+      queryClient.invalidateQueries({ queryKey: ["account", id, "updates"] });
+      for (const key of ["transactions", "dashboard", "accounts"]) queryClient.invalidateQueries({ queryKey: [key] });
+    },
+  });
+}
+
+export function useDeleteAccount(id: string) {
+  return useMutation({
+    mutationFn: async () => {
+      const { error, response } = await client.DELETE("/accounts/{id}", { params: { path: { id }, header: await csrfHeader() } });
+      if (!response.ok) await unwrap(Promise.resolve({ error, response }));
+    },
+    onSuccess: () => {
+      for (const key of ["transactions", "dashboard", "accounts"]) queryClient.invalidateQueries({ queryKey: [key] });
+    },
+  });
+}
+
+export function useShareAccount(account_id: string) {
+  return useMutation({
+    scope: { id: "sharing" },
+    mutationFn: async (body: { user_id: string; permission: SharePermission | null }) =>
+      unwrap(client.PATCH("/accounts/{account_id}/sharing", { params: { path: { account_id }, header: await csrfHeader() }, body })),
+    onSuccess: (sharing) => queryClient.setQueryData(["account", account_id, "sharing"], sharing),
+  });
+}
+
+// Adds a balance update, or corrects the one with the given id.
+export function useSaveBalanceUpdate(account_id: string) {
+  return useMutation({
+    mutationFn: async ({ id, ...body }: { id?: string; date: string; amount: string }) =>
+      id
+        ? unwrap(client.PATCH("/balance_updates/{id}", { params: { path: { id }, header: await csrfHeader() }, body }))
+        : unwrap(client.POST("/accounts/{account_id}/balance_updates", { params: { path: { account_id }, header: await csrfHeader() }, body })),
+    onSuccess: refreshLists,
+  });
+}
+
+export function useDeleteBalanceUpdate() {
+  return useMutation({
+    mutationFn: async (id: string) => {
+      const { error, response } = await client.DELETE("/balance_updates/{id}", { params: { path: { id }, header: await csrfHeader() } });
+      if (!response.ok) await unwrap(Promise.resolve({ error, response }));
+    },
     onSuccess: refreshLists,
   });
 }

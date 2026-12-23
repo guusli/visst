@@ -18,7 +18,7 @@ class Api::V1::TransactionsController < Api::V1::BaseController
 
     render json: {
       transactions: transactions.map { |transaction| transaction_json(transaction) },
-      pagination: { page: pagy.page, per_page: pagy.limit, total_pages: pagy.pages, total_count: pagy.count }
+      pagination: pagination_json(pagy)
     }
   end
 
@@ -97,20 +97,6 @@ class Api::V1::TransactionsController < Api::V1::BaseController
       names
     end
 
-    def per_page
-      limit = positive_integer_param(:per_page, default: 50)
-      raise InvalidParam, :per_page unless limit.in?(User::TRANSACTIONS_PER_PAGE_OPTIONS)
-      limit
-    end
-
-    def positive_integer_param(name, default:)
-      return default if params[name].blank?
-
-      value = Integer(params[name], 10, exception: false) if params[name].is_a?(String)
-      raise InvalidParam, name unless value&.positive?
-      value
-    end
-
     def entry
       @entry ||= Current.accessible_entries.transactions.find(params[:id])
     end
@@ -138,10 +124,10 @@ class Api::V1::TransactionsController < Api::V1::BaseController
       when :category_id then value && (Current.family.categories.find_by(id: value.to_s)&.id || raise(InvalidParam, field))
       when :merchant_id then value && (Current.family.available_merchants_for(Current.user).find_by(id: value.to_s)&.id || raise(InvalidParam, field))
       when :date then date_param(field) || raise(InvalidParam, field)
-      when :excluded, :one_time then value.in?([ true, false ]) ? value : raise(InvalidParam, field)
-      when :amount then value.to_s.match?(/\A-?\d{1,15}(\.\d{1,4})?\z/) ? value.to_d : raise(InvalidParam, field)
-      when :name then value.is_a?(String) && value.present? ? value : raise(InvalidParam, field)
-      when :notes then value.is_a?(String) ? value : raise(InvalidParam, field)
+      when :excluded, :one_time then boolean_param(field)
+      when :amount then amount_param(field)
+      when :name then text_param(field).presence || raise(InvalidParam, field)
+      when :notes then text_param(field)
       end
     end
 

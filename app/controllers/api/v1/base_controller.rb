@@ -15,6 +15,10 @@ class Api::V1::BaseController < ActionController::Base
   rescue_from ActiveRecord::RecordInvalid do |error|
     render_error :unprocessable_entity, error.record.errors.full_messages.to_sentence
   end
+  # A number with more digits than its column holds.
+  rescue_from ActiveRecord::RangeError do
+    render_error :unprocessable_entity, t("api.errors.number_too_large")
+  end
   rescue_from InvalidParam do |error|
     render_error :unprocessable_entity, t("api.errors.invalid_param", param: error.message)
   end
@@ -45,6 +49,55 @@ class Api::V1::BaseController < ActionController::Base
       raise InvalidParam, name unless valid
 
       values.uniq
+    end
+
+    def amount_param(name)
+      raise InvalidParam, name unless params[name].to_s.match?(/\A-?\d{1,15}(\.\d{1,4})?\z/)
+      params[name].to_d
+    end
+
+    def boolean_param(name)
+      raise InvalidParam, name unless params[name].in?([ true, false ])
+      params[name]
+    end
+
+    def text_param(name)
+      raise InvalidParam, name unless params[name].is_a?(String)
+      params[name]
+    end
+
+    def positive_integer_param(name, default:)
+      return default if params[name].blank?
+
+      value = Integer(params[name], 10, exception: false) if params[name].is_a?(String)
+      raise InvalidParam, name unless value&.positive?
+      value
+    end
+
+    def per_page
+      limit = positive_integer_param(:per_page, default: 50)
+      raise InvalidParam, :per_page unless limit.in?(User::TRANSACTIONS_PER_PAGE_OPTIONS)
+      limit
+    end
+
+    # Unlike the Rails pages this doesn't save the period as the user's
+    # default, and refuses a bad one instead of falling back.
+    def requested_period
+      start_date, end_date = date_param(:start_date), date_param(:end_date)
+      return Period.for_family(params[:period].presence || Current.user.default_period, Current.family) unless start_date || end_date
+
+      raise InvalidParam, :start_date unless start_date && end_date && start_date <= end_date
+      Period.custom(start_date: start_date, end_date: end_date)
+    rescue Period::InvalidKeyError
+      raise InvalidParam, :period
+    end
+
+    def pagination_json(pagy)
+      { page: pagy.page, per_page: pagy.limit, total_pages: pagy.pages, total_count: pagy.count }
+    end
+
+    def period_json(period)
+      { key: period.key, start_date: period.start_date, end_date: period.end_date }
     end
 
     def money(amount)

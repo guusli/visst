@@ -50,6 +50,83 @@ class FrontendTest < ApplicationSystemTestCase
     assert_text "Salary"
   end
 
+  test "an account's page shows its own transactions, and edits are saved" do
+    account = accounts(:savings)
+    sign_in @user
+    visit "/next/accounts"
+    click_link account.name
+
+    assert_text "Rent"
+    assert_no_text "Salary"
+
+    click_button "Edit", exact: true
+    within("dialog") do
+      fill_in "Name", with: "Buffer\n"
+      select "Money Market", from: "Type"
+      find("textarea").click.send_keys("For a new roof", :escape)
+    end
+
+    assert_no_selector "dialog"
+    assert_selector "h1", text: "Buffer"
+    wait_until { account.reload.notes == "For a new roof" }
+    assert_equal [ "Buffer", "money_market", "For a new roof" ], [ account.name, account.subtype, account.notes ]
+  end
+
+  test "a balance can be set, corrected and deleted" do
+    account = accounts(:savings)
+    sign_in @user
+    visit "/next/accounts/#{account.id}"
+    find("summary", text: "Balance updates").click
+
+    click_button "Set balance"
+    within("dialog") do
+      fill_in "Balance (USD)", with: "1234.5"
+      click_button "Save"
+    end
+    assert_no_selector "dialog"
+    assert_text "$1,234.50"
+
+    find("button[aria-label^='Edit balance on']").click
+    within("dialog") do
+      fill_in "Balance (USD)", with: "2000"
+      click_button "Save"
+    end
+    assert_no_selector "dialog"
+    assert_text "$2,000.00"
+
+    find("button[aria-label^='Edit balance on']").click
+    accept_confirm { within("dialog") { click_button "Delete" } }
+    assert_no_selector "button[aria-label^='Edit balance on']"
+    assert_empty account.entries.valuations
+  end
+
+  test "an account can be shared with a member" do
+    account = accounts(:savings)
+    member = users(:family_member)
+    sign_in @user
+    visit "/next/accounts/#{account.id}"
+
+    click_button "Sharing"
+    select "Can view", from: member.display_name
+
+    wait_until { account.account_shares.exists?(user: member, permission: "read_only") }
+    assert account.shared_with?(member)
+  end
+
+  test "a member who may only view an account can't edit it" do
+    sign_in users(:family_member)
+    visit "/next/accounts/#{accounts(:credit_card).id}"
+
+    assert_selector "h1", text: accounts(:credit_card).name
+    assert_no_button "Sharing"
+    assert_no_button "Set balance"
+    click_button "Edit", exact: true
+    within("dialog") do
+      assert_text "Count in my totals"
+      assert_no_field "Name"
+    end
+  end
+
   test "a category change is saved" do
     sign_in @user
     visit "/next/transactions"

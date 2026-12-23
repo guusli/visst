@@ -1,5 +1,5 @@
 import { type SankeyLink, type SankeyNode, sankey, sankeyCenter, sankeyLinkHorizontal } from "d3-sankey";
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import { useId, useState } from "react";
 import { sankeyLabelOnRight } from "utils/sankey_align";
 import { hiddenSankeyLabels } from "utils/sankey_labels";
 import { withoutSankeySubcategories } from "utils/sankey_subcategories";
@@ -7,6 +7,7 @@ import { Link } from "wouter";
 import type { Dashboard } from "./api";
 import { transactionsPath } from "./dashboard";
 import { formatMoney } from "./format";
+import { useWidth } from "./ui";
 
 type Cashflow = Dashboard["cashflow"];
 type NodeData = Cashflow["nodes"][number];
@@ -37,19 +38,9 @@ function layout(cashflow: Cashflow, width: number) {
 }
 
 export function CashflowChart({ dashboard: { cashflow, currency, period } }: { dashboard: Dashboard }) {
-  const container = useRef<HTMLElement>(null);
-  const [width, setWidth] = useState(0);
+  const [container, width] = useWidth<HTMLElement>();
   const [active, setActive] = useState<string>();
   const gradientId = useId();
-
-  useLayoutEffect(() => {
-    const element = container.current;
-    if (!element) return;
-    const observer = new ResizeObserver(() => setWidth(element.clientWidth));
-    observer.observe(element);
-    setWidth(element.clientWidth);
-    return () => observer.disconnect();
-  }, []);
 
   if (width === 0) return <figure ref={container} style={{ height: HEIGHT }} />;
 

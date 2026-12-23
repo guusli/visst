@@ -1,4 +1,3 @@
-import type { InputHTMLAttributes, ReactNode } from "react";
 import {
   type TransactionChanges,
   type TransactionDetails,
@@ -8,8 +7,8 @@ import {
   useTags,
   useTransaction,
 } from "./api";
-import { formatDate, formatMoney } from "./format";
-import { Drawer, ErrorMessage, Field, Message, MultiSelect, categoryLabel } from "./ui";
+import { amountInput, formatDate, formatMoney } from "./format";
+import { Drawer, ErrorMessage, Field, Message, MultiSelect, SavedInput, SavedNotes, Toggle, categoryLabel } from "./ui";
 
 type Save = (changes: TransactionChanges) => void;
 
@@ -40,8 +39,7 @@ function Details({ transaction, details, onSave, onClose }: TransactionDetails &
   const { id, name, date, currency, account, category, merchant, pending } = transaction;
   const locked = (field: TransactionDetails["details"]["editable_fields"][number]) => !details.editable_fields.includes(field);
   const income = transaction.amount.startsWith("-");
-  // The API sends four decimals; the field shows only the ones in use, and at least two.
-  const amount = transaction.amount.replace("-", "").replace(/0{1,2}$/, "");
+  const amount = amountInput(transaction.amount.replace("-", ""));
   const tagIds = details.tags.map((tag) => tag.id);
   const saveAmount = (value: string, isIncome: boolean) => onSave({ amount: `${isIncome ? "-" : ""}${value}` });
 
@@ -145,14 +143,7 @@ function Details({ transaction, details, onSave, onClose }: TransactionDetails &
         )}
       </div>
       <Field label="Notes">
-        <textarea
-          key={details.notes}
-          rows={4}
-          className="control h-auto w-full py-2 disabled:opacity-50"
-          defaultValue={details.notes}
-          disabled={locked("notes")}
-          onBlur={({ target }) => target.value !== details.notes && onSave({ notes: target.value })}
-        />
+        <SavedNotes value={details.notes} disabled={locked("notes")} onSave={(notes) => onSave({ notes })} />
       </Field>
 
       <Toggle
@@ -183,44 +174,5 @@ function Details({ transaction, details, onSave, onClose }: TransactionDetails &
         )}
       </div>
     </div>
-  );
-}
-
-function Toggle({
-  label,
-  checked,
-  disabled,
-  onChange,
-  children,
-}: { label: string; checked: boolean; disabled: boolean; onChange: (checked: boolean) => void; children: ReactNode }) {
-  return (
-    <label className="flex items-center justify-between gap-4 text-sm has-[:disabled]:opacity-50">
-      <span>
-        {label}
-        <span className="block text-secondary text-xs">{children}</span>
-      </span>
-      <input type="checkbox" className="size-5 shrink-0" checked={checked} disabled={disabled} onChange={({ target }) => onChange(target.checked)} />
-    </label>
-  );
-}
-
-// Saves on Enter or when it loses focus. An unusable value is put back.
-function SavedInput({
-  value,
-  onSave,
-  ...props
-}: Omit<InputHTMLAttributes<HTMLInputElement>, "value"> & { value: string; onSave: (value: string) => void }) {
-  return (
-    <input
-      {...props}
-      key={value}
-      defaultValue={value}
-      className="control w-full disabled:opacity-50"
-      onKeyDown={({ key, currentTarget }) => key === "Enter" && currentTarget.blur()}
-      onBlur={({ target }) => {
-        if (!target.value.trim() || !target.checkValidity()) target.value = value;
-        else if (target.value !== value) onSave(target.value);
-      }}
-    />
   );
 }

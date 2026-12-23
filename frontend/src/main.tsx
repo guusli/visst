@@ -1,8 +1,10 @@
 import { QueryClientProvider } from "@tanstack/react-query";
 import { StrictMode, useEffect } from "react";
 import { createRoot } from "react-dom/client";
-import { Link, Redirect, Route, Router, Switch } from "wouter";
+import { Link, Redirect, Route, Router, Switch, useRoute } from "wouter";
 import { queryClient, useMe } from "./api";
+import { AccountPage } from "./account";
+import { AccountsPage } from "./accounts";
 import { DashboardPage } from "./dashboard";
 import { TransactionsPage } from "./transactions";
 import "./style.css";
@@ -30,6 +32,7 @@ const navLink = (active: boolean) =>
   `rounded-lg px-3 py-1.5 font-medium text-sm focus-ring ${active ? "bg-container shadow-border-xs" : "text-secondary hover:bg-surface-hover"}`;
 
 function App() {
+  const [inAccounts] = useRoute("/accounts/*?");
   const me = useMe();
   useTheme(me.data?.theme);
 
@@ -43,6 +46,9 @@ function App() {
           <Link href="/transactions" className={navLink}>
             Transactions
           </Link>
+          <Link href="/accounts" className={navLink(inAccounts)}>
+            Accounts
+          </Link>
         </nav>
         <a href="/" className="ml-auto rounded-lg px-3 py-1.5 text-secondary text-sm hover:underline focus-ring">
           Full app
@@ -52,6 +58,8 @@ function App() {
         <Switch>
           <Route path="/" component={DashboardPage} />
           <Route path="/transactions" component={TransactionsPage} />
+          <Route path="/accounts" component={AccountsPage} />
+          <Route path="/accounts/:id">{({ id }) => <AccountPage key={id} id={id} />}</Route>
           <Route>
             <Redirect to="/" replace />
           </Route>

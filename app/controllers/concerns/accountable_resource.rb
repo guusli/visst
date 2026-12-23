@@ -26,51 +26,10 @@ module AccountableResource
     update_params[:logo_selection] = "automatic" if account_params[:logo].present?
     @account.logo_chosen = logo_chosen?
 
-    # The balance change and the attribute update are one form, so they commit
-    # or roll back as one. `set_current_balance` writes a valuation and the
-    # account's cached balance, so a validation failing on the attributes must
-    # undo both.
-    saved =
-      Account.transaction(requires_new: true) do
-        # Handle balance update if the value actually changed
-        if account_params[:balance].present? && account_params[:balance].to_d != @account.balance
-          result = @account.set_current_balance(account_params[:balance].to_d)
-          unless result.success?
-            @account.assign_attributes(update_params)
-            @error_message = result.error
-            raise ActiveRecord::Rollback
-          end
-        end
+    account_update = Account::UserUpdate.new(@account)
 
-        # Update remaining account attributes. Note: currency is intentionally allowed
-        # here so all account types (depositories, credit cards, loans, etc.) can
-        # have their currency changed via this shared update path.
-        # One save: lock_saved_attributes! below locks what this save changed,
-        # and a second save would leave it nothing to lock.
-        @account.assign_attributes(update_params)
-        # Saving the accountable touches the account through another instance
-        # of it, and Rails runs after_commit only on the last instance saved in
-        # the transaction: the logo upload and the domain's logo fetch would
-        # run on that copy and do nothing. Hold those touches back and touch
-        # this instance instead.
-        unless Account.no_touching { @account.save }
-          @error_message = @account.errors.full_messages.join(", ")
-          raise ActiveRecord::Rollback
-        end
-
-        # Inside the transaction: the locks are saved with
-        # `update!`, and a raise there after the commit left the balance and the
-        # attributes above in place behind a failed request.
-        Account.no_touching { @account.lock_saved_attributes! }
-        @account.touch
-
-        true
-      rescue ActiveRecord::RecordInvalid => e
-        @error_message = e.record.errors.full_messages.join(", ").presence || e.message
-        raise ActiveRecord::Rollback
-      end
-
-    unless saved
+    unless account_update.save(update_params, balance: account_params[:balance].presence&.to_d)
+      @error_message = account_update.error
       render :edit, status: :unprocessable_entity
       return
     end

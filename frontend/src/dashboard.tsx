@@ -1,34 +1,16 @@
 import { arc, pie } from "d3-shape";
 import { useState } from "react";
-import { Link, useSearchParams } from "wouter";
-import { type Dashboard, type PeriodKey, useDashboard, useMe } from "./api";
+import { Link } from "wouter";
+import { type Dashboard, useDashboard } from "./api";
 import { CashflowChart } from "./cashflow-chart";
 import { formatMoney } from "./format";
-import { Card, CategoryIcon, ErrorMessage, Message } from "./ui";
-
-const PERIODS: Record<PeriodKey, string> = {
-  last_day: "Last day",
-  current_week: "Current week",
-  last_7_days: "Last 7 days",
-  current_month: "Current month",
-  last_month: "Last month",
-  last_30_days: "Last 30 days",
-  last_90_days: "Last 90 days",
-  current_year: "Current year",
-  last_365_days: "Last 365 days",
-  last_5_years: "Last 5 years",
-  last_10_years: "Last 10 years",
-  all_time: "All time",
-};
+import { Card, CategoryIcon, ErrorMessage, Message, PeriodSelect, usePeriod } from "./ui";
 
 export const transactionsPath = (categoryId: string, { start_date, end_date }: Dashboard["period"]) =>
   `/transactions?${new URLSearchParams({ category_ids: categoryId, start_date, end_date })}`;
 
 export function DashboardPage() {
-  const [params, setParams] = useSearchParams();
-  const me = useMe();
-  const requested = params.get("period");
-  const period = requested && requested in PERIODS ? (requested as PeriodKey) : undefined;
+  const period = usePeriod();
   const { data, error, refetch, isPlaceholderData } = useDashboard(period ? { period } : {});
 
   return (
@@ -36,18 +18,7 @@ export function DashboardPage() {
       <title>Dashboard | visst</title>
       <div className="flex items-center justify-between gap-4">
         <h1 className="font-medium text-xl lg:text-3xl">Dashboard</h1>
-        <select
-          aria-label="Period"
-          className="control"
-          value={period ?? me.data?.default_period ?? ""}
-          onChange={({ target }) => setParams({ period: target.value })}
-        >
-          {Object.entries(PERIODS).map(([key, label]) => (
-            <option key={key} value={key}>
-              {label}
-            </option>
-          ))}
-        </select>
+        <PeriodSelect />
       </div>
 
       {error && <ErrorMessage error={error} onRetry={refetch} />}

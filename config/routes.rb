@@ -124,12 +124,19 @@ Rails.application.routes.draw do
   # The new frontend. Its files are under public/next, its pages are in frontend/src/main.tsx.
   get "next", to: "frontend#show"
   get "next/transactions", to: "frontend#show"
+  get "next/accounts(/:id)", to: "frontend#show"
 
   # JSON API, described in docs/api/openapi.yml
   namespace :api do
     namespace :v1 do
       resource :me, only: :show, controller: :me
-      resources :accounts, :categories, :merchants, :tags, only: :index
+      resources :categories, :merchants, :tags, only: :index
+      resources :accounts, only: %i[index show update destroy] do
+        get :balances, on: :member
+        resource :sharing, only: %i[show update], controller: :account_sharings
+        resources :balance_updates, only: %i[index create]
+      end
+      resources :balance_updates, only: %i[update destroy]
       resource :dashboard, only: :show, controller: :dashboard
       resources :transactions, only: %i[index show update destroy] do
         collection do

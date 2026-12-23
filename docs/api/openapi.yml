@@ -32,6 +32,11 @@ paths:
     get:
       operationId: listAccounts
       summary: Active accounts the user owns or has been given access to, by name
+      parameters:
+        - name: include_inactive
+          in: query
+          description: Also list accounts that are turned off
+          schema: { type: boolean, default: false }
       responses:
         "200":
           description: Accounts
@@ -46,6 +51,280 @@ paths:
                     type: array
                     items: { $ref: "#/components/schemas/Account" }
         "401": { $ref: "#/components/responses/Error" }
+  /accounts/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      operationId: getAccount
+      summary: One account with its details
+      responses:
+        "200":
+          description: The account with its details
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AccountDetails" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+    patch:
+      operationId: updateAccount
+      summary: Change an account
+      description: >-
+        Send only the fields to change. Everything needs can_edit, except
+        include_in_finances, which is each user's own choice on an account
+        shared with them.
+      parameters:
+        - { $ref: "#/components/parameters/CsrfToken" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              minProperties: 1
+              properties:
+                name: { type: string, minLength: 1 }
+                subtype: { type: string, description: An id from subtypes or an empty string }
+                institution_name: { type: string }
+                institution_domain: { type: string }
+                notes: { type: string }
+                active: { type: boolean }
+                exclude_from_reports: { type: boolean }
+                include_in_finances: { type: boolean }
+                balance:
+                  type: string
+                  pattern: '^-?\d{1,15}(\.\d{1,4})?$'
+                  description: Today's balance. Not for linked accounts.
+                available_credit:
+                  type: [string, "null"]
+                  pattern: '^\d{1,8}(\.\d{1,4})?$'
+                  description: Credit cards only
+      responses:
+        "200":
+          description: The changed account
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AccountDetails" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+    delete:
+      operationId: deleteAccount
+      summary: Delete an account and everything in it
+      description: Only by its owner, and only when it isn't linked to a bank.
+      parameters:
+        - { $ref: "#/components/parameters/CsrfToken" }
+      responses:
+        "204": { description: Hidden now and deleted shortly }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /accounts/{id}/balances:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      operationId: listAccountBalances
+      summary: Balance over a period, for a chart
+      description: Give either a period or both dates, as for the dashboard.
+      parameters:
+        - name: period
+          in: query
+          schema: { $ref: "#/components/schemas/PeriodKey" }
+        - { $ref: "#/components/parameters/StartDate" }
+        - { $ref: "#/components/parameters/EndDate" }
+      responses:
+        "200":
+          description: Balances, oldest first
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [period, currency, balances]
+                properties:
+                  period: { $ref: "#/components/schemas/Period" }
+                  currency: { type: string }
+                  balances:
+                    type: array
+                    items:
+                      type: object
+                      additionalProperties: false
+                      required: [date, balance]
+                      properties:
+                        date: { type: string, format: date }
+                        balance: { type: number }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /accounts/{account_id}/sharing:
+    parameters:
+      - name: account_id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      operationId: getAccountSharing
+      summary: Who else may see the account
+      description: Only for its owner.
+      responses:
+        "200":
+          description: The other members of the family
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AccountSharing" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+    patch:
+      operationId: updateAccountSharing
+      summary: Share with one member, change what they may do, or stop sharing
+      parameters:
+        - { $ref: "#/components/parameters/CsrfToken" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [user_id, permission]
+              properties:
+                user_id: { type: string, format: uuid }
+                permission:
+                  description: Null stops sharing
+                  oneOf:
+                    - $ref: "#/components/schemas/SharePermission"
+                    - type: "null"
+      responses:
+        "200":
+          description: The other members of the family
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AccountSharing" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /accounts/{account_id}/balance_updates:
+    parameters:
+      - name: account_id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      operationId: listBalanceUpdates
+      summary: Balances set on a date, newest first
+      parameters:
+        - { $ref: "#/components/parameters/Page" }
+        - { $ref: "#/components/parameters/PerPage" }
+      responses:
+        "200":
+          description: One page of balance updates
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [balance_updates, pagination]
+                properties:
+                  balance_updates:
+                    type: array
+                    items: { $ref: "#/components/schemas/BalanceUpdate" }
+                  pagination: { $ref: "#/components/schemas/Pagination" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+    post:
+      operationId: createBalanceUpdate
+      summary: Set the balance on a date
+      description: >-
+        Replaces a balance already set on that date. Not for linked accounts.
+      parameters:
+        - { $ref: "#/components/parameters/CsrfToken" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [date, amount]
+              properties:
+                date: { type: string, format: date, description: Today or earlier }
+                amount: { type: string, pattern: '^-?\d{1,15}(\.\d{1,4})?$' }
+      responses:
+        "201":
+          description: The new balance update
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [balance_update]
+                properties:
+                  balance_update: { $ref: "#/components/schemas/BalanceUpdate" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /balance_updates/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    patch:
+      operationId: updateBalanceUpdate
+      summary: Correct a balance update
+      parameters:
+        - { $ref: "#/components/parameters/CsrfToken" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              minProperties: 1
+              properties:
+                date: { type: string, format: date, description: Today or earlier }
+                amount: { type: string, pattern: '^-?\d{1,15}(\.\d{1,4})?$' }
+                notes: { type: string }
+      responses:
+        "200":
+          description: The changed balance update
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [balance_update]
+                properties:
+                  balance_update: { $ref: "#/components/schemas/BalanceUpdate" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+    delete:
+      operationId: deleteBalanceUpdate
+      summary: Remove a balance update
+      description: The opening balance can't be removed.
+      parameters:
+        - { $ref: "#/components/parameters/CsrfToken" }
+      responses:
+        "204": { description: Deleted }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
   /categories:
     get:
       operationId: listCategories
@@ -158,13 +437,8 @@ paths:
           schema:
             type: array
             items: { type: string, enum: [pending, confirmed] }
-        - name: page
-          in: query
-          description: A page past the last one returns the last page
-          schema: { type: integer, minimum: 1, default: 1 }
-        - name: per_page
-          in: query
-          schema: { type: integer, enum: [10, 20, 30, 50, 100], default: 50 }
+        - { $ref: "#/components/parameters/Page" }
+        - { $ref: "#/components/parameters/PerPage" }
       responses:
         "200":
           description: One page of transactions
@@ -333,6 +607,15 @@ components:
       name: session_token
       description: Set by the normal sign-in page
   parameters:
+    Page:
+      name: page
+      in: query
+      description: A page past the last one returns the last page
+      schema: { type: integer, minimum: 1, default: 1 }
+    PerPage:
+      name: per_page
+      in: query
+      schema: { type: integer, enum: [10, 20, 30, 50, 100], default: 50 }
     CsrfToken:
       name: X-CSRF-Token
       in: header
@@ -404,16 +687,21 @@ components:
     Account:
       type: object
       additionalProperties: false
-      required: [id, name, type, subtype, classification, balance, currency, institution_name]
+      required: [id, name, type, subtype, type_label, classification, balance, currency, institution_name, active, linked]
       properties:
         id: { type: string, format: uuid }
         name: { type: string }
         type: { type: string, examples: [depository, credit_card, loan] }
         subtype: { type: [string, "null"] }
+        type_label: { type: string, description: The subtype or type in words }
         classification: { type: string, enum: [asset, liability] }
-        balance: { $ref: "#/components/schemas/Money" }
+        balance:
+          description: For a liability, positive when money is owed
+          $ref: "#/components/schemas/Money"
         currency: { type: string }
         institution_name: { type: [string, "null"] }
+        active: { type: boolean }
+        linked: { type: boolean, description: Synced with a bank }
     Category:
       type: object
       additionalProperties: false
@@ -525,23 +813,91 @@ components:
         per_page: { type: integer, minimum: 1 }
         total_pages: { type: integer, minimum: 1 }
         total_count: { type: integer, minimum: 0 }
+    Period:
+      type: object
+      additionalProperties: false
+      required: [key, start_date, end_date]
+      properties:
+        key:
+          description: Null for a custom range
+          oneOf:
+            - $ref: "#/components/schemas/PeriodKey"
+            - type: "null"
+        start_date: { type: string, format: date }
+        end_date: { type: string, format: date }
+    AccountDetails:
+      type: object
+      additionalProperties: false
+      required: [account, details]
+      properties:
+        account: { $ref: "#/components/schemas/Account" }
+        details:
+          type: object
+          additionalProperties: false
+          required: [institution_domain, notes, exclude_from_reports, subtypes, available_credit, syncing, can_edit, owned, include_in_finances]
+          properties:
+            institution_domain: { type: [string, "null"] }
+            notes: { type: string }
+            exclude_from_reports: { type: boolean }
+            subtypes:
+              type: array
+              description: What subtype can be set to
+              items:
+                type: object
+                additionalProperties: false
+                required: [id, name]
+                properties:
+                  id: { type: string }
+                  name: { type: string }
+            available_credit:
+              oneOf:
+                - $ref: "#/components/schemas/Money"
+                - type: "null"
+            syncing: { type: boolean, description: Balances are being worked out again }
+            can_edit: { type: boolean }
+            owned: { type: boolean, description: Whether this user may share and delete it }
+            include_in_finances:
+              type: [boolean, "null"]
+              description: Whether a shared account counts in this user's totals. Null when it isn't shared with them.
+    SharePermission:
+      type: string
+      enum: [full_control, read_write, read_only]
+    AccountSharing:
+      type: object
+      additionalProperties: false
+      required: [members]
+      properties:
+        members:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [id, name, permission]
+            properties:
+              id: { type: string, format: uuid }
+              name: { type: string }
+              permission:
+                description: Null when the account isn't shared with them
+                oneOf:
+                  - $ref: "#/components/schemas/SharePermission"
+                  - type: "null"
+    BalanceUpdate:
+      type: object
+      additionalProperties: false
+      required: [id, date, amount, currency, notes, opening]
+      properties:
+        id: { type: string, format: uuid }
+        date: { type: string, format: date }
+        amount: { $ref: "#/components/schemas/Money" }
+        currency: { type: string }
+        notes: { type: string }
+        opening: { type: boolean, description: The balance the account started with }
     Dashboard:
       type: object
       additionalProperties: false
       required: [period, currency, currency_symbol, cashflow, outflows]
       properties:
-        period:
-          type: object
-          additionalProperties: false
-          required: [key, start_date, end_date]
-          properties:
-            key:
-              description: Null for a custom range
-              oneOf:
-                - $ref: "#/components/schemas/PeriodKey"
-                - type: "null"
-            start_date: { type: string, format: date }
-            end_date: { type: string, format: date }
+        period: { $ref: "#/components/schemas/Period" }
         currency: { type: string }
         currency_symbol: { type: string }
         cashflow:

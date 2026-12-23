@@ -5,5 +5,11 @@ en:
       unauthenticated: Sign in to continue.
       invalid_csrf_token: Your session token is out of date. Reload and try again.
       not_found: Not found.
+      number_too_large: That number is too large.
+      synced_account: This account gets its balance from the bank.
+      unlink_first: Unlink the account from its bank before deleting it.
+      not_deleted: The account couldn't be deleted. Try again.
+      not_shareable: An account can only be shared with other active members of the family.
+      opening_balance: The opening balance can be changed, but not deleted.
       invalid_param: "Invalid value for %{param}."
       not_editable: "These fields can't be changed on this transaction: %{fields}."

@@ -284,6 +284,142 @@ class Api::V1Test < ActionDispatch::IntegrationTest
     assert_equal 0, api_bulk("bulk_delete", [ entries(:valuation) ])["count"]
   end
 
+  test "accounts can include those turned off" do
+    accounts(:savings).disable!
+
+    assert_not_includes api_get("/accounts")["accounts"].pluck("id"), accounts(:savings).id
+    row = api_get("/accounts", include_inactive: true)["accounts"].find { |account| account["id"] == accounts(:savings).id }
+    assert_not row["active"]
+  end
+
+  test "accounts does not query per row" do
+    before = capture_sql_queries { api_get "/accounts" }.size
+    3.times { |n| @admin.family.accounts.create!(name: "Extra #{n}", balance: 0, currency: "USD", owner: @admin, accountable: Depository.new) }
+
+    assert_operator capture_sql_queries { api_get "/accounts" }.size, :<=, before
+  end
+
+  test "an account's fields can be changed" do
+    account = accounts(:savings)
+    body = api_account(:patch, account, name: "Buffer", subtype: "savings", notes: "for rent", institution_domain: "https://www.bank.se/x", exclude_from_reports: true, active: false)
+
+    assert_equal [ "Buffer", "Savings", false ], body["account"].values_at("name", "type_label", "active")
+    assert_equal [ "for rent", "bank.se", true ], body["details"].values_at("notes", "institution_domain", "exclude_from_reports")
+    assert account.reload.locked?(:name)
+
+    assert api_account(:patch, account, active: true)["account"]["active"]
+  end
+
+  test "setting an account's balance works its history out again" do
+    assert_enqueued_with(job: SyncJob) do
+      assert_equal "123.4500", api_account(:patch, accounts(:savings), balance: "123.45")["account"]["balance"]
+    end
+
+    link accounts(:savings)
+    api_account :patch, accounts(:savings), balance: "1", expect: 422
+  end
+
+  test "account values that make no sense are refused, and nothing is saved" do
+    [
+      {}, { name: "" }, { subtype: "nope" }, { active: "yes" }, { balance: "a lot" }, { available_credit: "10" }, { include_in_finances: true }
+    ].each { |body| api_account :patch, accounts(:savings), **body, expect: 422 }
+    api_account :patch, accounts(:credit_card), available_credit: "999999999999", expect: 422
+    assert_equal "2500.0000", api_account(:patch, accounts(:credit_card), available_credit: "2500")["details"]["available_credit"]
+
+    Account.any_instance.stubs(:save).returns(false)
+    api_account :patch, accounts(:savings), name: "Half", balance: "1", expect: 422
+    Account.any_instance.unstub(:save)
+    assert_equal [ "Savings Account", 10000 ], [ accounts(:savings).reload.name, accounts(:savings).balance ]
+  end
+
+  test "an account can be deleted by its owner, unless it is linked" do
+    link accounts(:savings)
+    api_account :delete, accounts(:savings), expect: 422
+
+    assert_enqueued_with(job: DestroyJob) { api_account :delete, accounts(:loan), expect: 204 }
+    api_account :get, accounts(:loan), expect: 404
+  end
+
+  test "a member may change a shared account only as far as it was shared" do
+    sign_in users(:family_member)
+
+    assert_equal [ true, false, true ], api_account(:get, accounts(:depository))["details"].values_at("can_edit", "owned", "include_in_finances")
+    api_account :patch, accounts(:depository), name: "Ours"
+    api_account :delete, accounts(:depository), expect: 403
+    api_account :patch, accounts(:credit_card), name: "Ours", expect: 403
+    assert_equal false, api_account(:patch, accounts(:credit_card), include_in_finances: false)["details"]["include_in_finances"]
+    api_account :get, accounts(:savings), expect: 404
+    api_sharing :get, accounts(:depository), expect: 403
+    api_sharing :patch, accounts(:depository), user_id: users(:family_member).id, permission: nil, expect: 403
+    api_balance_updates :post, accounts(:credit_card), date: Date.current, amount: "1", expect: 403
+  end
+
+  test "the owner decides who sees an account" do
+    member = users(:family_member)
+    permission = ->(body) { body["members"].find { |row| row["id"] == member.id }["permission"] }
+
+    assert_nil permission.(api_sharing(:get, accounts(:savings)))
+    assert_equal "read_only", permission.(api_sharing(:patch, accounts(:savings), user_id: member.id, permission: "read_only"))
+    assert_equal "read_write", permission.(api_sharing(:patch, accounts(:savings), user_id: member.id, permission: "read_write"))
+    2.times { assert_nil permission.(api_sharing(:patch, accounts(:savings), user_id: member.id, permission: nil)) }
+
+    api_sharing :patch, accounts(:savings), user_id: member.id, permission: "owner", expect: 422
+    api_sharing :patch, accounts(:savings), user_id: member.id, expect: 422
+    [ @admin, users(:empty) ].each { |user| api_sharing :patch, accounts(:savings), user_id: user.id, permission: "read_only", expect: 422 }
+  end
+
+  test "balances returns a series for the period" do
+    account = accounts(:savings)
+    [ 2, 1, 0 ].each { |days| account.balances.create!(date: days.days.ago.to_date, balance: 100 + days, currency: "USD", start_cash_balance: 100 + days, flows_factor: 1) }
+
+    get "/api/v1/accounts/#{account.id}/balances", params: { period: "last_7_days" }
+    body = assert_contract("get", "/accounts/{id}/balances", 200)
+
+    assert_equal "last_7_days", body["period"]["key"]
+    assert_not_empty body["balances"]
+    assert_equal body["balances"].pluck("date").sort, body["balances"].pluck("date")
+    get "/api/v1/accounts/#{account.id}/balances", params: { period: "nope" }
+    assert_contract("get", "/accounts/{id}/balances", 422)
+  end
+
+  test "balance updates can be added, corrected and removed" do
+    account = accounts(:savings)
+
+    assert_enqueued_with(job: SyncJob) { api_balance_updates(:post, account, date: 3.days.ago.to_date, amount: "900", expect: 201) }
+    added = api_balance_updates(:get, account)["balance_updates"].sole
+    assert_equal [ 3.days.ago.to_date.to_s, "900.0000", false ], added.values_at("date", "amount", "opening")
+    # The same date again replaces it.
+    api_balance_updates(:post, account, date: 3.days.ago.to_date, amount: "950", expect: 201)
+    assert_equal "950.0000", api_balance_updates(:get, account)["balance_updates"].sole["amount"]
+
+    body = api_balance_update(:patch, added["id"], date: 2.days.ago.to_date, notes: "from the app")
+    assert_equal [ 2.days.ago.to_date.to_s, "950.0000", "from the app" ], body["balance_update"].values_at("date", "amount", "notes")
+    api_balance_updates :post, account, date: Date.current + 2, amount: "1", expect: 422
+    api_balance_updates :post, account, date: Date.current, amount: "x", expect: 422
+
+    api_balance_update :delete, added["id"], expect: 204
+    assert_empty api_balance_updates(:get, account)["balance_updates"]
+  end
+
+  test "the opening balance can be corrected but not removed" do
+    accounts(:savings).set_opening_anchor_balance(balance: 50)
+    opening = api_balance_updates(:get, accounts(:savings))["balance_updates"].sole
+
+    assert opening["opening"]
+    assert_equal "75.0000", api_balance_update(:patch, opening["id"], amount: "75")["balance_update"]["amount"]
+    api_balance_update :delete, opening["id"], expect: 422
+  end
+
+  test "a synced account's balance can't be set by hand" do
+    link accounts(:savings)
+    api_balance_updates :post, accounts(:savings), date: Date.current, amount: "1", expect: 422
+  end
+
+  test "balance updates never reach a transaction" do
+    api_balance_update :delete, @entry.id, expect: 404
+    assert Entry.exists?(@entry.id)
+  end
+
   test "a write needs the token from me" do
     with_forgery_protection do
       api_patch @entry, { category_id: nil }, expect: 403
@@ -299,6 +435,34 @@ class Api::V1Test < ActionDispatch::IntegrationTest
       inflow = create_transaction(account: accounts(:loan), amount: -500, kind: "funds_movement")
       Transfer.create!(outflow_transaction: outflow.transaction, inflow_transaction: inflow.transaction, status: "confirmed")
       [ outflow, inflow ]
+    end
+
+    def link(account)
+      item = @admin.family.enable_banking_items.create!(name: "Bank", country_code: "SE", application_id: "app", client_certificate: "cert")
+      provider = item.enable_banking_accounts.create!(name: "Bank account", uid: SecureRandom.uuid, currency: "USD")
+      AccountProvider.create!(account: account, provider: provider)
+    end
+
+    def api_account(verb, account, expect: 200, **body)
+      api_request(verb, "/accounts/{id}", account.id, expect, body)
+    end
+
+    def api_sharing(verb, account, expect: 200, **body)
+      api_request(verb, "/accounts/{account_id}/sharing", account.id, expect, body)
+    end
+
+    def api_balance_updates(verb, account, expect: 200, **body)
+      api_request(verb, "/accounts/{account_id}/balance_updates", account.id, expect, body)
+    end
+
+    def api_balance_update(verb, id, expect: 200, **body)
+      api_request(verb, "/balance_updates/{id}", id, expect, body)
+    end
+
+    def api_request(verb, path, id, expect, body)
+      options = verb == :get ? {} : { params: body, as: :json }
+      public_send(verb, "/api/v1#{path.sub(/\{\w+\}/, id)}", **options)
+      expect == 204 ? assert_response(204) : assert_contract(verb.to_s, path, expect)
     end
 
     def api_details(entry, expect: 200)

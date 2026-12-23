@@ -1,5 +1,5 @@
 import { ArrowRightLeft, ChevronDown } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "wouter";
 import {
   type Category,
@@ -13,7 +13,7 @@ import {
 import { BulkBar } from "./bulk-edit";
 import { formatDate, formatMoney } from "./format";
 import { TransactionDrawer } from "./transaction-drawer";
-import { Card, CategoryIcon, ErrorMessage, Message, MultiSelect, categoryLabel } from "./ui";
+import { Card, CategoryIcon, ErrorMessage, Message, MultiSelect, Pages, categoryLabel } from "./ui";
 
 const TYPES = [
   { value: "income", label: "Income" },
@@ -27,6 +27,17 @@ const STATUSES = [
 const UNCATEGORIZED = { value: "uncategorized", label: "Uncategorized" };
 
 export function TransactionsPage() {
+  return (
+    <div className="space-y-4">
+      <title>Transactions | visst</title>
+      <h1 className="font-medium text-xl lg:text-3xl">Transactions</h1>
+      <Transactions />
+    </div>
+  );
+}
+
+// The filters and the list, for every account or for one.
+export function Transactions({ accountId }: { accountId?: string }) {
   const [params, setParams] = useSearchParams();
   const accounts = useAccounts();
   const categories = useCategories();
@@ -35,7 +46,7 @@ export function TransactionsPage() {
     search: params.get("search") ?? undefined,
     start_date: params.get("start_date") ?? undefined,
     end_date: params.get("end_date") ?? undefined,
-    "account_ids[]": params.getAll("account_ids"),
+    "account_ids[]": accountId ? [accountId] : params.getAll("account_ids"),
     "category_ids[]": params.getAll("category_ids"),
     // The API refuses values it doesn't know, so an edited address shows its message.
     "types[]": params.getAll("types") as TransactionQuery["types[]"],
@@ -73,23 +84,23 @@ export function TransactionsPage() {
       return next;
     }, options);
 
+  const list = useRef<HTMLDivElement>(null);
   const setPage = (page: number) => {
     setParams((current) => {
       const next = new URLSearchParams(current);
       next.set("page", String(page));
       return next;
     });
-    window.scrollTo(0, 0);
+    list.current?.scrollIntoView();
   };
 
-  const filtered = [...params.keys()].some((name) => name !== "page" && name !== "transaction");
+  // The period belongs to the chart on an account's page.
+  const clearFilters = () => setParams((current) => new URLSearchParams([...current].filter(([name]) => name === "period")));
+  const filtered = [...params.keys()].some((name) => !["page", "transaction", "period"].includes(name));
   const days = Map.groupBy(data?.transactions ?? [], ({ date }) => date);
 
   return (
     <div className="space-y-4">
-      <title>Transactions | visst</title>
-      <h1 className="font-medium text-xl lg:text-3xl">Transactions</h1>
-
       <search className="flex flex-wrap items-center gap-2">
         <SearchField value={query.search ?? ""} onChange={(value) => setFilter("search", value, { replace: true })} />
         <input
@@ -108,12 +119,14 @@ export function TransactionsPage() {
           min={query.start_date}
           onChange={({ target }) => setFilter("end_date", target.value)}
         />
-        <MultiSelect
-          label="Accounts"
-          options={(accounts.data ?? []).map(({ id, name }) => ({ value: id, label: name }))}
-          selected={query["account_ids[]"]}
-          onChange={(value) => setFilter("account_ids", value)}
-        />
+        {!accountId && (
+          <MultiSelect
+            label="Accounts"
+            options={(accounts.data ?? []).map(({ id, name }) => ({ value: id, label: name }))}
+            selected={query["account_ids[]"]}
+            onChange={(value) => setFilter("account_ids", value)}
+          />
+        )}
         <MultiSelect
           label="Categories"
           options={[UNCATEGORIZED, ...(categories.data ?? []).map((category) => ({ value: category.id, label: categoryLabel(category) }))]}
@@ -123,7 +136,7 @@ export function TransactionsPage() {
         <MultiSelect label="Type" options={TYPES} selected={params.getAll("types")} onChange={(value) => setFilter("types", value)} />
         <MultiSelect label="Status" options={STATUSES} selected={params.getAll("status")} onChange={(value) => setFilter("status", value)} />
         {filtered && (
-          <button type="button" className="px-2 text-secondary text-sm underline" onClick={() => setParams({})}>
+          <button type="button" className="px-2 text-secondary text-sm underline" onClick={clearFilters}>
             Clear filters
           </button>
         )}
@@ -135,7 +148,7 @@ export function TransactionsPage() {
       {!data && !error && <Message>Loading…</Message>}
       {data && !error && (
         <Card>
-          <div className={isPlaceholderData ? "opacity-60" : ""} aria-busy={isPlaceholderData}>
+          <div ref={list} className={isPlaceholderData ? "opacity-60" : ""} aria-busy={isPlaceholderData}>
             {data.transactions.length === 0 && <Message>{filtered ? "No transactions match these filters." : "No transactions yet."}</Message>}
             {rowIds.length > 0 && (
               <label className="mb-2 inline-flex cursor-pointer items-center gap-3 px-3 text-secondary text-sm">
@@ -168,7 +181,7 @@ export function TransactionsPage() {
                 </ul>
               </section>
             ))}
-            <Pages {...data.pagination} onChange={setPage} />
+            <Pages {...data.pagination} noun="transactions" onChange={setPage} />
           </div>
         </Card>
       )}
@@ -324,28 +337,5 @@ function CategoryPicker({ transaction, categories }: { transaction: Transaction;
         </p>
       )}
     </div>
-  );
-}
-
-function Pages({
-  page,
-  total_pages,
-  total_count,
-  onChange,
-}: { page: number; total_pages: number; total_count: number; onChange: (page: number) => void }) {
-  if (total_pages < 2) return null;
-
-  return (
-    <nav aria-label="Pages" className="flex items-center justify-between gap-4 pt-2 text-sm">
-      <button type="button" className="control disabled:opacity-50" disabled={page <= 1} onClick={() => onChange(page - 1)}>
-        Previous
-      </button>
-      <span className="text-secondary">
-        Page {page} of {total_pages}, {total_count.toLocaleString()} transactions
-      </span>
-      <button type="button" className="control disabled:opacity-50" disabled={page >= total_pages} onClick={() => onChange(page + 1)}>
-        Next
-      </button>
-    </nav>
   );
 }

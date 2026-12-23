@@ -1,6 +1,7 @@
 import { X } from "lucide-react";
-import { type ReactNode, useEffect, useLayoutEffect, useRef } from "react";
-import type { Category } from "./api";
+import { type InputHTMLAttributes, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useSearchParams } from "wouter";
+import { type Category, type PeriodKey, useMe } from "./api";
 import { CATEGORY_ICONS } from "./icons";
 
 export function Card({ title, children }: { title?: string; children: ReactNode }) {
@@ -159,5 +160,147 @@ export function Drawer({ title, onClose, children }: { title: string; onClose: (
         {children}
       </div>
     </dialog>
+  );
+}
+
+export function Toggle({
+  label,
+  checked,
+  disabled,
+  onChange,
+  children,
+}: { label: string; checked: boolean; disabled: boolean; onChange: (checked: boolean) => void; children: ReactNode }) {
+  return (
+    <label className="flex items-center justify-between gap-4 text-sm has-[:disabled]:opacity-50">
+      <span>
+        {label}
+        <span className="block text-secondary text-xs">{children}</span>
+      </span>
+      <input type="checkbox" className="size-5 shrink-0" checked={checked} disabled={disabled} onChange={({ target }) => onChange(target.checked)} />
+    </label>
+  );
+}
+
+// Saves on Enter or when it loses focus. An unusable value is put back.
+export function SavedInput({
+  value,
+  onSave,
+  ...props
+}: Omit<InputHTMLAttributes<HTMLInputElement>, "value"> & { value: string; onSave: (value: string) => void }) {
+  return (
+    <input
+      {...props}
+      key={value}
+      defaultValue={value}
+      className="control w-full disabled:opacity-50"
+      onKeyDown={({ key, currentTarget }) => key === "Enter" && currentTarget.blur()}
+      onBlur={({ target }) => {
+        // checkValidity lets a required field hold only spaces.
+        if (!target.checkValidity() || (props.required && !target.value.trim())) target.value = value;
+        else if (target.value !== value) onSave(target.value);
+      }}
+    />
+  );
+}
+
+export function SavedNotes({ value, disabled, onSave }: { value: string; disabled: boolean; onSave: (value: string) => void }) {
+  return (
+    <textarea
+      key={value}
+      rows={4}
+      className="control h-auto w-full py-2 disabled:opacity-50"
+      defaultValue={value}
+      disabled={disabled}
+      onBlur={({ target }) => target.value !== value && onSave(target.value)}
+    />
+  );
+}
+
+const PERIODS: Record<PeriodKey, string> = {
+  last_day: "Last day",
+  current_week: "Current week",
+  last_7_days: "Last 7 days",
+  current_month: "Current month",
+  last_month: "Last month",
+  last_30_days: "Last 30 days",
+  last_90_days: "Last 90 days",
+  current_year: "Current year",
+  last_365_days: "Last 365 days",
+  last_5_years: "Last 5 years",
+  last_10_years: "Last 10 years",
+  all_time: "All time",
+};
+
+// The chosen period lives in the address. Without one the API uses the user's default.
+export function usePeriod() {
+  const [params] = useSearchParams();
+  const requested = params.get("period");
+  return requested && requested in PERIODS ? (requested as PeriodKey) : undefined;
+}
+
+export function PeriodSelect() {
+  const [, setParams] = useSearchParams();
+  const period = usePeriod();
+  const me = useMe();
+
+  return (
+    <select
+      aria-label="Period"
+      className="control"
+      value={period ?? me.data?.default_period ?? ""}
+      onChange={({ target }) =>
+        setParams((current) => {
+          const next = new URLSearchParams(current);
+          next.set("period", target.value);
+          return next;
+        })
+      }
+    >
+      {Object.entries(PERIODS).map(([key, label]) => (
+        <option key={key} value={key}>
+          {label}
+        </option>
+      ))}
+    </select>
+  );
+}
+
+export function useWidth<TElement extends HTMLElement>() {
+  const ref = useRef<TElement>(null);
+  const [width, setWidth] = useState(0);
+
+  useLayoutEffect(() => {
+    const element = ref.current;
+    if (!element) return;
+    const observer = new ResizeObserver(() => setWidth(element.clientWidth));
+    observer.observe(element);
+    setWidth(element.clientWidth);
+    return () => observer.disconnect();
+  }, []);
+
+  return [ref, width] as const;
+}
+
+export function Pages({
+  page,
+  total_pages,
+  total_count,
+  noun,
+  onChange,
+}: { page: number; total_pages: number; total_count: number; noun: string; onChange: (page: number) => void }) {
+  if (total_pages < 2) return null;
+
+  return (
+    <nav aria-label={`Pages of ${noun}`} className="flex items-center justify-between gap-4 pt-2 text-sm">
+      <button type="button" className="control disabled:opacity-50" disabled={page <= 1} onClick={() => onChange(page - 1)}>
+        Previous
+      </button>
+      <span className="text-secondary">
+        Page {page} of {total_pages}, {total_count.toLocaleString()} {noun}
+      </span>
+      <button type="button" className="control disabled:opacity-50" disabled={page >= total_pages} onClick={() => onChange(page + 1)}>
+        Next
+      </button>
+    </nav>
   );
 }
