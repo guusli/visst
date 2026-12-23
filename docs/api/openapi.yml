@@ -388,6 +388,7 @@ paths:
     get:
       operationId: getSync
       summary: Whether everything is being synced
+      description: The first call of the day starts the daily sync, unless there was a sync today or the family turned it off.
       responses:
         "200":
           description: State of the family's sync

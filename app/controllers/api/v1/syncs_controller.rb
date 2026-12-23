@@ -1,5 +1,8 @@
 # The sync of the whole family, one bank connection or one account.
 class Api::V1::SyncsController < Api::V1::BaseController
+  include AutoSync
+
+  skip_before_action :sync_family, except: :show
   before_action :require_admin, if: -> { params[:bank_connection_id] }
 
   def show

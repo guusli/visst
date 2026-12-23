@@ -3,7 +3,7 @@ import { Settings } from "lucide-react";
 import { StrictMode, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { Link, Redirect, Route, Router, Switch, useRoute } from "wouter";
-import { type Label, queryClient, useMe } from "./api";
+import { type Label, queryClient, useMe, useSync } from "./api";
 import { AccountPage } from "./account";
 import { AccountsPage } from "./accounts";
 import { CategorizePage } from "./categorize";
@@ -42,6 +42,8 @@ function App() {
   const [inSettings] = useRoute("/settings/*?");
   const me = useMe();
   useTheme(me.data?.theme);
+  // Asked on every page: it starts the daily sync, also when the app was left open since yesterday.
+  useSync();
 
   return (
     <div className="mx-auto max-w-5xl px-4 pb-24">

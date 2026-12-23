@@ -1297,6 +1297,18 @@ class Api::V1Test < ActionDispatch::IntegrationTest
     assert_not api_request(:delete, "/bank_connections/{bank_connection_id}/sync", item.id, 200, nil)["syncing"]
   end
 
+  test "the first look at the sync each day starts one, unless the family turned that off" do
+    family = @admin.family
+    family.syncs.update_all(created_at: 2.days.ago)
+
+    family.update!(auto_sync_on_login: false)
+    assert_no_difference(-> { family.syncs.count }) { api_get("/sync") }
+
+    family.update!(auto_sync_on_login: true)
+    assert_no_difference(-> { family.syncs.count }) { api_json(:delete, "/sync") }
+    assert_difference(-> { family.syncs.count }, 1) { 2.times { assert api_get("/sync")["syncing"] } }
+  end
+
   test "an account syncs with its bank until it's unlinked" do
     account = accounts(:depository)
     AccountProvider.delete_all
