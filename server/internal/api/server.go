@@ -44,6 +44,14 @@ func (s *Server) Handler(rails http.Handler) http.Handler {
 	mux.Handle("GET /api/v1/accounts", s.authenticated(s.listAccounts))
 	mux.Handle("GET /api/v1/dashboard", s.authenticated(s.getDashboard))
 	mux.Handle("GET /api/v1/transactions", s.authenticated(s.listTransactions))
+	// settings reads
+	mux.Handle("GET /api/v1/tags", s.authenticated(s.listTags))
+	mux.Handle("GET /api/v1/categories", s.authenticated(s.listCategories))
+	mux.Handle("GET /api/v1/merchants", s.authenticated(s.listMerchants))
+	mux.Handle("GET /api/v1/family", s.authenticated(s.getFamily))
+	mux.Handle("GET /api/v1/server_settings", s.authenticated(s.getServerSettings))
+	mux.Handle("GET /api/v1/sync", s.authenticated(s.getSync))
+	mux.Handle("GET /api/v1/me/passkeys", s.authenticated(s.listPasskeys))
 	return mux
 }
 

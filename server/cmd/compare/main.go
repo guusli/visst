@@ -33,6 +33,10 @@ type result struct {
 	took   time.Duration
 }
 
+// hostHeader, when set, is the Host both backends see, so that URLs Rails
+// builds from it (invitation links) come out the same.
+var hostHeader = flag.String("host", "", "Host header to send to both backends")
+
 func main() {
 	railsURL := flag.String("rails", "http://localhost:33000", "Rails base URL")
 	goURL := flag.String("go", "http://localhost:3001", "Go base URL")
@@ -108,6 +112,9 @@ func fetch(client *http.Client, t target, path, cookie string) (result, error) {
 	}
 	req.Header.Set("Cookie", cookie)
 	req.Header.Set("Accept", "application/json")
+	if *hostHeader != "" {
+		req.Host = *hostHeader
+	}
 	start := time.Now()
 	resp, err := client.Do(req)
 	if err != nil {

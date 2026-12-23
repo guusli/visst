@@ -21,6 +21,11 @@ before using one, and compare it with Rails first.
 | `GET /api/v1/accounts` | |
 | `GET /api/v1/dashboard` | Every period preset, custom ranges, the family's month start and time zone. |
 | `GET /api/v1/transactions` | Filters, paging (past the last page gives the last page, as Pagy does) and transfer hints. |
+| `GET /api/v1/tags`, `GET /api/v1/categories`, `GET /api/v1/me/passkeys` | |
+| `GET /api/v1/merchants` | Own, assigned and recently unlinked merchants, with `removed_ids`. |
+| `GET /api/v1/family` | Invitation links are built from the request's host the way Rails does. Rails answers when a member has a profile picture, when the family's time zone is not in the usual list, when `SMTP_ADDRESS` is set on a self-hosted server (whether invitations are emailed) and for a request with a `Forwarded` header. The time zone list is Rails' for its image's tzdata: regenerate `internal/api/family_options.go` from Rails' answer when that changes. |
+| `GET /api/v1/server_settings` | Reads the settings table as rails-settings-cached does, with the same environment overrides. |
+| `GET /api/v1/sync` | The family's sync. Rails answers with `account_id` or `bank_connection_id`, and when AutoSync would start a sync first. |
 
 ## Layout
 
@@ -56,7 +61,7 @@ go run ./cmd/compare -rails http://localhost:3000 -go http://localhost:3001 \
   -cookie-file cookie.txt -paths compare/paths.txt -repeat 20
 ```
 
-Numbers compare by value (Ruby's `10.0` equals Go's `10`). `csrf_token` is skipped, because it is random on every request.
+Numbers compare by value (Ruby's `10.0` equals Go's `10`). `csrf_token` is skipped, because it is random on every request. Add `-host localhost:3001` (Go's address) so both backends build invitation links on `/family` from the same host.
 
 ## Not ported, or different on purpose
 
