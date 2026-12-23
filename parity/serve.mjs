@@ -23,7 +23,7 @@ function forward(request, body, target) {
         port: target.port,
         path: request.url,
         method: request.method,
-        headers: { ...request.headers, host: `localhost:${PORT}` },
+        headers: { ...request.headers, host: request.headers.host ?? `localhost:${PORT}` },
       },
       (response) => {
         const chunks = [];
@@ -110,7 +110,7 @@ const server = http.createServer(async (request, response) => {
 });
 
 await mkdir(new URL("./report/", import.meta.url).pathname, { recursive: true });
-server.listen(PORT, "127.0.0.1", () => {
+server.listen(PORT, process.env.HOST ?? "127.0.0.1", () => {
   console.log(`Open http://localhost:${PORT}/next  (reads: Go ${GO_URL.origin}, everything else: Rails ${RAILS_URL.origin})`);
 });
 setInterval(() => {
