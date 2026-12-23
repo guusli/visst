@@ -119,3 +119,20 @@ func mustDecryptor(t *testing.T) *Decryptor {
 	}
 	return decryptor
 }
+
+func TestDecryptModeTellsDeterministicColumns(t *testing.T) {
+	decryptor := mustDecryptor(t)
+	cases := map[string]bool{
+		`{"p":"Pcs5","h":{"iv":"ARNAkcByMd3dlpJI","at":"WmMfWJf7mMIWWtuQCfwNig=="}}`:                 false,
+		`{"p":"sFuXQgsjRNZJAc5uZbEZ","h":{"iv":"x4TGHSoJjEcp0Qm0","at":"6pDw+KxrybnnCYOE+ZAqtw=="}}`: true,
+	}
+	for stored, want := range cases {
+		_, deterministic, err := decryptor.DecryptMode(stored)
+		if err != nil {
+			t.Fatalf("%s: %v", stored, err)
+		}
+		if deterministic != want {
+			t.Errorf("%s: deterministic %v, want %v", stored, deterministic, want)
+		}
+	}
+}

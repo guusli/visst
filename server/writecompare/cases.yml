@@ -1,0 +1,109 @@
+# Write-compare cases: see README.md next to this file.
+# Cookie names are given on the command line: -cookie admin=... -cookie member=...
+# Fixture ids (visst_spike): the Dylan family 0b631e3a-…, admin Bob Dylan,
+# a member of the same family.
+cases:
+  - name: "transactions: change category (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b
+    body: { category_id: b9e1e220-a3e4-539f-81ee-03ef49f1b64b }
+
+  - name: "transactions: change category (member)"
+    cookie: member
+    method: PATCH
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b
+    body: { category_id: b9e1e220-a3e4-539f-81ee-03ef49f1b64b }
+
+  - name: "family: rename (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/family
+    body: { name: "The Renamed Family" }
+
+  - name: "family: rename (member)"
+    cookie: member
+    method: PATCH
+    path: /api/v1/family
+    body: { name: "The Renamed Family" }
+
+  - name: "tags: create (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/tags
+    body: { name: "Groceries", color: "#4da568" }
+
+  - name: "tags: create (member)"
+    cookie: member
+    method: POST
+    path: /api/v1/tags
+    body: { name: "Groceries", color: "#4da568" }
+
+  - name: "tags: delete (admin)"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/tags/b6a70f99-d077-5de1-8522-725ced0fdfbb
+
+  - name: "tags: delete (member)"
+    cookie: member
+    method: DELETE
+    path: /api/v1/tags/b6a70f99-d077-5de1-8522-725ced0fdfbb
+
+  # Writes that enqueue Sidekiq jobs.
+  - name: "transactions: delete, enqueues SyncJob (admin)"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b
+
+  - name: "transactions: move to a future date, schedules EntryScheduledSyncJob (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b
+    body: { date: "2027-01-10" }
+
+  - name: "family: clear cache, enqueues DataCacheClearJob (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/family/clear_cache
+
+  # Setup SQL runs on both copies before the request.
+  # Without a color Rails picks one at random (Tag::COLORS.sample), so the
+  # color is left out of the comparison.
+  - name: "tags: create next to a tag made by setup SQL (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/tags
+    body: { name: "Second" }
+    ignore_columns: [tags.color]
+    ignore_body: [color]
+    setup_sql: |
+      INSERT INTO tags (id, name, color, family_id, created_at, updated_at)
+      VALUES ('11111111-2222-4333-8444-555555555555', 'First', '#e99537',
+              '0b631e3a-088a-52b3-a227-d61eba1c12fd', now(), now());
+
+  # Sabotage: these make the two sides do different things on purpose and
+  # pass only when the tool reports the difference.
+  - name: "sabotage: Go gets another family name"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/family
+    body: { name: "The Renamed Family" }
+    go_body: { name: "Not The Same Family" }
+    expect_different: true
+
+  - name: "sabotage: setup SQL changes a tag on the Go side only"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/tags/b6a70f99-d077-5de1-8522-725ced0fdfbb
+    go_setup_sql: UPDATE tags SET color = '#000000' WHERE id = '37f7eeff-831b-5c41-984a-254965f58c0f'
+    expect_different: true
+
+  - name: "sabotage: Go side already has a pending sync, so enqueues no SyncJob"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b
+    go_setup_sql: |
+      INSERT INTO syncs (id, syncable_type, syncable_id, status, created_at, updated_at)
+      VALUES ('aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee', 'Account', '720db67d-edd7-5941-9160-d7f03e14fdac',
+              'pending', now(), now());
+    expect_different: true

@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/guusli/visst/server/internal/railscompat"
+	"github.com/guusli/visst/server/internal/railsjobs"
 	"github.com/guusli/visst/server/internal/store"
 )
 
@@ -27,10 +28,13 @@ type Server struct {
 	decryptor *railscompat.Decryptor
 	config    Config
 	rails     http.Handler
+	// jobs enqueues Sidekiq jobs for the Rails worker. It is nil without
+	// REDIS_URL: a write that has to enqueue then goes to Rails.
+	jobs *railsjobs.Client
 }
 
-func NewServer(pool *pgxpool.Pool, cookies *railscompat.Cookies, decryptor *railscompat.Decryptor, config Config) *Server {
-	return &Server{pool: pool, queries: store.New(pool), cookies: cookies, decryptor: decryptor, config: config}
+func NewServer(pool *pgxpool.Pool, cookies *railscompat.Cookies, decryptor *railscompat.Decryptor, jobs *railsjobs.Client, config Config) *Server {
+	return &Server{pool: pool, queries: store.New(pool), cookies: cookies, decryptor: decryptor, jobs: jobs, config: config}
 }
 
 // Handler serves the endpoints ported to Go. Every other request, including

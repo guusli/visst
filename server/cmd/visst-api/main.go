@@ -15,6 +15,7 @@ import (
 
 	"github.com/guusli/visst/server/internal/api"
 	"github.com/guusli/visst/server/internal/railscompat"
+	"github.com/guusli/visst/server/internal/railsjobs"
 )
 
 func main() {
@@ -57,7 +58,15 @@ func run() error {
 	}
 	defer pool.Close()
 
-	server := api.NewServer(pool, cookies, decryptor, api.Config{
+	jobs, err := newJobs(os.Getenv("REDIS_URL"))
+	if err != nil {
+		return err
+	}
+	if jobs != nil {
+		defer jobs.Close()
+	}
+
+	server := api.NewServer(pool, cookies, decryptor, jobs, api.Config{
 		SelfHosted:    os.Getenv("SELF_HOSTED") == "true" || os.Getenv("SELF_HOSTING_ENABLED") == "true",
 		SecureCookies: os.Getenv("RAILS_ASSUME_SSL") != "false" && os.Getenv("RAILS_FORCE_SSL") != "false",
 		AssumeSSL:     railsBoolEnv("RAILS_ASSUME_SSL", true),
@@ -79,6 +88,16 @@ func newDecryptor(secretKeyBase string) (*railscompat.Decryptor, error) {
 		primary, deterministic, salt = railscompat.DerivedEncryptionKeys(secretKeyBase)
 	}
 	return railscompat.NewDecryptor(primary, deterministic, salt)
+}
+
+// newJobs connects to the Sidekiq Redis Rails uses. Without REDIS_URL Go
+// enqueues nothing, and writes that enqueue jobs are left to Rails.
+func newJobs(redisURL string) (*railsjobs.Client, error) {
+	if redisURL == "" {
+		slog.Info("REDIS_URL is not set: writes that enqueue jobs go to Rails")
+		return nil, nil
+	}
+	return railsjobs.New(redisURL)
 }
 
 func serve(ctx context.Context, addr string, handler http.Handler) error {

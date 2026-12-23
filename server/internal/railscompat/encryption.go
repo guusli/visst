@@ -39,28 +39,37 @@ type encryptedPayload struct {
 }
 
 func (d *Decryptor) Decrypt(value string) (string, error) {
+	plain, _, err := d.DecryptMode(value)
+	return plain, err
+}
+
+// DecryptMode also says which key opened the value: deterministic is true for
+// a column declared `encrypts ..., deterministic: true`. A value that is not
+// an encrypted payload comes back as it is.
+func (d *Decryptor) DecryptMode(value string) (plain string, deterministic bool, err error) {
 	if !strings.HasPrefix(value, `{"p":`) {
-		return value, nil
+		return value, false, nil
 	}
 	var payload encryptedPayload
 	if err := json.Unmarshal([]byte(value), &payload); err != nil {
-		return value, nil
+		return value, false, nil
 	}
 	body, iv, tag, err := decodeAll(payload.P, payload.H.IV, payload.H.AT)
 	if err != nil {
-		return "", fmt.Errorf("decrypt: %w", err)
+		return "", false, fmt.Errorf("decrypt: %w", err)
 	}
-	for _, key := range d.keys {
-		plain, err := openGCM(key, iv, append(body, tag...))
+	for i, key := range d.keys {
+		opened, err := openGCM(key, iv, append(body, tag...))
 		if err != nil {
 			continue
 		}
 		if payload.H.C {
-			return inflate(plain)
+			inflated, err := inflate(opened)
+			return inflated, i == 1, err
 		}
-		return string(plain), nil
+		return string(opened), i == 1, nil
 	}
-	return "", fmt.Errorf("decrypt: no key opens the value")
+	return "", false, fmt.Errorf("decrypt: no key opens the value")
 }
 
 func decodeAll(values ...string) (body, iv, tag []byte, err error) {

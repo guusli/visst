@@ -250,8 +250,12 @@ services:
       <<: *rails_env
       DATABASE_URL: postgres://${POSTGRES_USER:-sure_user}:${POSTGRES_PASSWORD:-sure_password}@db:5432/${POSTGRES_DB:-sure_production}?sslmode=disable
       RAILS_URL: http://web:3000
+      # Sidekiq's Redis, as Rails uses it: Go enqueues jobs for the Rails worker.
+      REDIS_URL: redis://redis:6379/1
     depends_on:
       db:
+        condition: service_healthy
+      redis:
         condition: service_healthy
       web:
         condition: service_started

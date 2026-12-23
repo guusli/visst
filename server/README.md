@@ -40,14 +40,16 @@ before using one, and compare it with Rails first.
 
 - `cmd/visst-api`: the server.
 - `cmd/compare`: sends the same requests to Rails and Go, reports differences in the JSON and times both.
+- `cmd/writecompare` and `writecompare/`: checks that a write has the same effects in Go as in Rails (response, database rows, Sidekiq jobs), on two resettable copies of the database. See [writecompare/README.md](writecompare/README.md).
 - `internal/railscompat`: signed and encrypted cookies, CSRF tokens and Active Record encryption, as Rails 8.1 writes them.
+- `internal/railsjobs`: enqueues Active Job jobs into Sidekiq byte for byte as Rails' `perform_later` does, for write handlers.
 - `internal/api`: the handlers, one file per area.
 - `db/queries`: SQL for `sqlc`, which generates `internal/store`. `db/schema.sql` is `pg_dump --schema-only` of the Rails schema.
 - `internal/api/transfer_candidates.sql`: the transfer-matching SQL from `Family::AutoTransferMatchable`, as Rails renders it for the "Transfer?" hint.
 
 ## Run it
 
-Go needs the same `SECRET_KEY_BASE` as Rails, plus the `ACTIVE_RECORD_ENCRYPTION_*` keys if Rails has them set explicitly.
+Go needs the same `SECRET_KEY_BASE` as Rails, plus the `ACTIVE_RECORD_ENCRYPTION_*` keys if Rails has them set explicitly. `REDIS_URL` (Rails' Sidekiq Redis) is optional: without it Go enqueues no jobs, and a write that would have to goes to Rails.
 
 With Docker Compose, next to the Rails app: `docker compose --profile go up -d --build`, then open port 3001 (`GO_PORT` in `.env` changes it). Plain `docker compose up` leaves Go out.
 
@@ -72,6 +74,16 @@ go run ./cmd/compare -rails http://localhost:3000 -go http://localhost:3001 \
 
 Numbers compare by value (Ruby's `10.0` equals Go's `10`). `csrf_token` is skipped, because it is random on every request. Add `-host localhost:3001` (Go's address) so both backends build invitation links on `/family` from the same host.
 Numbers compare by value (Ruby's `10.0` equals Go's `10`). `csrf_token` is skipped, because it is random on every request. Go gets the Host of the Rails address, as Rails does when Go passes a request on, so URLs built from it agree.
+
+## Compare writes with Rails
+
+A ported write must have the same effects as Rails: same response, same rows changed in every table, same Sidekiq jobs. `writecompare/wc.sh` sets up two copies of the database that reset in milliseconds, a Rails on one, and runs Go on the other; `cmd/writecompare` sends each case to both and diffs everything. Setup, cases, how to read the output and what is normalized: [writecompare/README.md](writecompare/README.md).
+
+```sh
+writecompare/wc.sh create-dbs && writecompare/wc.sh up
+writecompare/wc.sh go &   # Go on :33011 against wc_go
+writecompare/wc.sh compare -cookie admin=/path/to/cookie -cookie member=/path/to/cookie-member
+```
 
 ## Not ported, or different on purpose
 
