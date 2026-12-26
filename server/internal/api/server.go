@@ -76,6 +76,10 @@ func (s *Server) Handler(rails http.Handler) http.Handler {
 	mux.Handle("POST /api/v1/transactions/bulk_update", s.jobsWriteRoute(s.bulkUpdateTransactions))
 	mux.Handle("POST /api/v1/transactions/bulk_delete", s.jobsWriteRoute(s.bulkDestroyTransactions))
 	mux.Handle("POST /api/v1/transactions/{id}/unlock", s.jobsWriteRoute(s.unlockTransaction))
+	// split writes
+	mux.Handle("PUT /api/v1/transactions/{id}/split", s.jobsWriteRoute(s.splitTransaction))
+	mux.Handle("DELETE /api/v1/transactions/{id}/split", s.jobsWriteRoute(s.unsplitTransaction))
+	mux.Handle("POST /api/v1/transactions/auto_categorize", s.jobsWriteRoute(s.autoCategorize))
 	// catalog writes
 	mux.Handle("POST /api/v1/categories", s.writeRoute(s.createCategory))
 	mux.Handle("PATCH /api/v1/categories/{id}", s.writeRoute(s.updateCategory))

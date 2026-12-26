@@ -150,15 +150,8 @@ func newUncategorizedGroup(transactionType string, entries []store.Uncategorized
 
 // UncategorizedTransactionsController#auto_categorize_refusal is nil.
 func (s *Server) canAutoCategorize(ctx context.Context, current *Current) (bool, error) {
-	configured, err := s.openaiConfigured(ctx)
-	if err != nil || !configured || !current.User.AiEnabled {
-		return false, err
-	}
-	hasCategories, err := s.queries.FamilyHasCategories(ctx, current.Family.ID)
-	if err != nil {
-		return false, fmt.Errorf("family categories: %w", err)
-	}
-	return hasCategories, nil
+	refusal, err := s.autoCategorizeRefusal(ctx, current)
+	return err == nil && refusal == "", err
 }
 
 // Provider::Openai.configured?: environment variables win over settings.
