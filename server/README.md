@@ -88,6 +88,7 @@ before using one, and compare it with Rails first.
 - `internal/webauthn`: passkey registration checks as the webauthn gem makes them; `webauthntest` is a software authenticator for tests and the harness. `cmd/webauthndiff` runs thousands of credentials (valid, edge cases, random corruptions) through Go and, with `writecompare/webauthn_diff.rb`, through the gem, and lists every disagreement.
 - `internal/enablebanking`: the Enable Banking client as `Provider::EnableBanking` calls the API: URLs, headers, the RS256 JWT, bodies, the 120 s timeout and its error messages.
 - `internal/railsjobs`: enqueues Active Job jobs into Sidekiq byte for byte as Rails' `perform_later` does, for write handlers.
+- `internal/balance`: an account's daily balances, materialized as Rails' account sync does (see [Balances](#balances)); `cmd/balancecompare` checks it against Rails.
 - `internal/api`: the handlers, one file per area.
 - `db/queries`: SQL for `sqlc`, which generates `internal/store`. `db/schema.sql` is `pg_dump --schema-only` of the Rails schema.
 - `internal/api/transfer_candidates.sql`: the transfer-matching SQL from `Family::AutoTransferMatchable`, as Rails renders it for the "Transfer?" hint.
@@ -147,6 +148,111 @@ user is inactive is destroyed and the write refused with a 401, as
 as Rails does inside `Localize`. Syncs go through one `sync_later`
 (`internal/api/sync_later.go`): joining, window widening and full resync
 requests as `Syncable#sync_later` and `Sync#take_request` do.
+
+## Balances
+
+`internal/balance` is the balance step of an account sync
+(`Account::Syncer#perform_sync`): `balance.SyncAccount(ctx, pool, accountID,
+balance.Options{WindowStartDate, Today})` computes the account's daily
+balances and stores them as `Balance::Materializer` does, in one transaction.
+Nothing calls it yet: it is for a Go job runner. The caller passes `Today`,
+the date in the family's zone (`api.FamilyLocation`), as `Sync#perform` runs
+in `Time.use_zone(family.resolved_time_zone)`, and the sync's
+`window_start_date`.
+
+What it reproduces:
+
+- The strategy from `Account#linked?`: forward (`Balance::ForwardCalculator`)
+  for manual accounts, reverse from the current anchor
+  (`Balance::ReverseCalculator`) for linked ones, with the opening anchor,
+  reconciliation waypoints, the opening-boundary adjustment, the window
+  start bounded by `calculation_start_date` (entries older than the opening
+  anchor), cash versus non-cash components (`Loan` is non-cash) and the
+  liability sign (`flows_factor`). `CreditCard`, `Depository` and `Loan` are
+  the only account types, as in Rails (holdings and trades do not exist in
+  this app).
+- The anchors as the managers read them: the opening anchor by
+  `valuations.id`, the newest current anchor by entry date, created_at, id;
+  without one, the cached `accounts.balance` (no balance at all fails, as in
+  Rails).
+- `Balance::SyncCache`: pending transactions (`enable_banking.pending`) and
+  split parents left out, nothing after today, valuations and transactions
+  converted into the account's currency. A transaction's own
+  `extra.exchange_rate` comes first, read as Ruby does (`present?` then
+  `to_d`: a JSON float keeps 16 digits of its shortest form, a string is read
+  loosely, `"NaN"` and `0` are no rate, `true` or a non-empty array fails the
+  sync), then the stored rate of the day, then the newest within five days
+  before (`ExchangeRate.find_or_fetch_rate`, rates of zero or less skipped).
+  The converted amount is rounded to 4 places, as assigning it to the
+  entry's `decimal(19, 4)` attribute does in Rails. An entry with no rate is
+  left out and one `debug_log_entries` row says so, as
+  `report_missing_rates` writes it. An unknown currency fails the sync, as
+  `Money::Currency.new` raises.
+- Incremental forward syncs: seeded from the persisted balance of the day
+  before the window, unless the account has entries in another currency or
+  its currency is not the family's, or that day has no balance (full
+  recalculation then).
+- `Balance::Materializer`: the account row locked, upserts in batches of
+  2000 with Rails' columns (`updated_at` the same for every row,
+  `created_at` the transaction's `CURRENT_TIMESTAMP` for new rows, ids kept
+  on conflict), values rounded half away from zero to 4 places, then the
+  purge of every balance row (any currency) outside the calculated range;
+  with nothing calculated only an incremental sync purges, beyond the day
+  before its window. Forward syncs then set `accounts.balance` and
+  `cash_balance` from the newest balance through today (0 without one) as
+  `account.update!` does: only changed columns and `updated_at` are written;
+  an account without owner gets the default owner; the validations run
+  (blank name, an owner from another family: the sync fails), including the
+  `FOR UPDATE` on the owner's user row.
+
+Left out:
+
+- `import_market_data` and the exchange rate provider: Go never asks
+  Frankfurter. A rate that is not stored is missing, as in Rails when the
+  provider does not answer; Rails would fetch it, store it and enqueue
+  `ExchangeRate::BalanceRefresh`. Running the importer (daily market data
+  job) before Go syncs narrows the gap.
+- The `Sync` record's lifecycle (locks, state machine, child syncs), the post
+  sync (`auto_match_transfers!`) and the sync complete broadcast: the job
+  runner's part.
+- Logging, and Rails' `log_invalid_timezone_once` debug log for a family
+  whose time zone Rails does not know.
+
+### Compare with Rails
+
+`cmd/balancecompare` runs Rails' balance step (`runner.rb` in `bin/rails
+runner`, with the provider replaced by one that never answers) on one copy
+of the database and Go's on the other, for every account in scope, then
+compares `balances` and `accounts` row by row, the `debug_log_entries` the
+runs added, and every other table either side changed. Ids and timestamps
+compare by what happened to them (kept, or written by the run). It uses the
+writecompare snapshot to reset the copies before each scenario (`wc.sh
+create-dbs`).
+
+```sh
+# Rails container on the Rails copy (wc.sh up):
+go run ./cmd/balancecompare -rails-container visst-wc-rails \
+  -rails-db postgres://visst:spike@localhost:55432/wc_rails?sslmode=disable \
+  -go-db postgres://visst:spike@localhost:55432/wc_go?sslmode=disable \
+  -scenarios cmd/balancecompare/scenarios.yml
+
+# Any other pair of copies with the snapshot, Rails in a one-off container
+# from visst-spike-rails' image and environment:
+go run ./cmd/balancecompare -rails-db .../bal_sbx_rails -go-db .../bal_sbx_go \
+  -rails-run-db-url postgres://visst:spike@visst-spike-db:5432/bal_sbx_rails \
+  -scenarios cmd/balancecompare/scenarios-all-accounts.yml
+```
+
+`scenarios.yml` covers the fixtures (full and incremental windows) and
+setups built with the helpers in `prelude.sql`: entries around a
+reconciliation, opening anchor only, entries older than the anchor, current
+anchor only, linked accounts with waypoints, no anchors, two current
+anchors, future entries and anchors, foreign currencies with and without
+rates and custom rates, liabilities, empty accounts, stale balances purged,
+very old dates, 600 entries on one day with rounding, pending and split
+entries, owners and validation failures, and a family in another time zone.
+`-run REGEXP` picks scenarios. A scenario with `expect: error` passes when
+both sides fail.
 
 ## Not ported, or different on purpose
 
