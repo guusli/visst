@@ -92,6 +92,7 @@ before using one, and compare it with Rails first.
 - `internal/ebimport`: an Enable Banking item's import, as `EnableBankingItem::Syncer#perform_sync` runs it (see [Enable Banking import](#enable-banking-import)); `cmd/importcompare` checks it against Rails, `cmd/ebrecord` records a real connection's answers for it.
 - `internal/syncs`: `SyncJob` and `EntryScheduledSyncJob` as Rails performs them: the `Sync` lifecycle, the family, account and item syncers and the post sync (see [Go job runner](#go-job-runner)).
 - `internal/jobqueue`: Go's job queue (`go_jobs.jobs`), its worker and the router that hands syncs Go cannot run to Sidekiq; `cmd/synccompare` checks a sync's effects against Rails.
+- `internal/scheduler`: Go's cron (`go_jobs.schedule`) and its handover from sidekiq-cron; `cmd/schedhandover` checks the handover against a real sidekiq-cron. `internal/maintenance` and `internal/debuglog`: the cleaner jobs and Rails' debug log entries.
 - `internal/api`: the handlers, one file per area.
 - `db/queries`: SQL for `sqlc`, which generates `internal/store`. `db/schema.sql` is `pg_dump --schema-only` of the Rails schema.
 - `internal/api/transfer_candidates.sql`: the transfer-matching SQL from `Family::AutoTransferMatchable`, as Rails renders it for the "Transfer?" hint.
@@ -258,23 +259,61 @@ both sides fail.
 
 ## Go job runner
 
-With `GO_JOBS=1` (or `true`) the sync jobs Go's writes enqueue run in Go:
-`SyncJob` and `EntryScheduledSyncJob`. Off by default: then every write
-enqueues into Rails' Sidekiq as before. Rails' own jobs and its cron
-(`SyncAllJob` from the auto-sync schedule, `SyncScheduledItemsJob`,
-`SyncCleanerJob`'s stale and hung sync sweeps)
-stay on Sidekiq either way, and syncs Rails enqueues run there.
+With `GO_JOBS=1` (or `true`) Go runs, on its own queue, the jobs it has
+ported, and with them the cron schedule:
+
+- `SyncJob` and `EntryScheduledSyncJob` (see [What runs in Go](#what-runs-in-go));
+- the scheduled jobs: `SyncAllJob`, `SyncScheduledItemsJob`,
+  `SyncCleanerJob`, `DataCleanerJob`, `DebugLogCleanupJob`,
+  `SessionCleanerJob` (see [Scheduled jobs](#scheduled-jobs));
+- `AutoMatchTransfersJob` and `DataCacheClearJob`;
+- the cron schedule itself, taken over from sidekiq-cron (see
+  [Cron schedule](#cron-schedule-and-the-handover-from-sidekiq-cron)).
+
+Go runs these when Go enqueues them (its writes, its scheduler, its own
+jobs). What Rails enqueues still runs on Sidekiq, as does every class Go
+has not registered: `DestroyJob`, `UserPurgeJob`, `ImportMarketDataJob`,
+the logo jobs, `CategorizeTransactionsJob` and the rest. Off by default:
+then every job is enqueued into Rails' Sidekiq and sidekiq-cron runs the
+schedule, as before.
 
 Turn it on in Compose with `GO_JOBS=1` in `.env` (the `api-go` service
-passes it and `GO_JOBS_CONCURRENCY`, how many jobs run at once, default 2,
-through), then `docker compose --profile go up -d`. To turn it off, remove
-it or set `GO_JOBS=0` and restart `api-go`: on start with GO_JOBS off, Go
-hands every job still on its queue to Sidekiq (same class, queue, arguments,
-zone and run time; Active Job's retry counters start again), so no sync is
-stranded. `GO_JOBS` needs `REDIS_URL`: syncs Go cannot run go to Sidekiq.
-Without Go running at all, jobs left on its queue wait until the next start
-(their syncs stay pending; Rails' stale cleaner marks them stale after a day,
-as for a lost Sidekiq job).
+passes it, `GO_SCHEDULER` and `GO_JOBS_CONCURRENCY`, how many jobs run at
+once, default 2, through), then `docker compose --profile go up -d`. To turn
+it off, remove it or set `GO_JOBS=0` and restart `api-go`: on start with
+GO_JOBS off, Go hands every job still on its queue to Sidekiq (same class,
+queue, arguments, zone and run time; Active Job's retry counters start
+again), so no job is stranded, and gives the cron schedule back to
+sidekiq-cron. `GO_SCHEDULER=0` with `GO_JOBS=1` keeps the jobs in Go but
+the schedule on sidekiq-cron. `GO_JOBS` needs `REDIS_URL`: jobs Go cannot
+run go to Sidekiq. Without Go running at all, jobs left on its queue wait
+until the next start (their syncs stay pending; Rails' stale cleaner marks
+them stale after a day, as for a lost Sidekiq job), and the schedule's ticks
+are missed until Go is back or the schedule is given back (below).
+
+### Adding a job class
+
+A class runs in Go once it is registered, one file per area
+(`internal/jobqueue/jobs_<area>.go`, e.g. `jobs_sync.go`, `jobs_sched.go`):
+
+```go
+func init() {
+	Register(JobType{
+		Class:     "ImportMarketDataJob",
+		Perform:   func(ctx context.Context, run *Run) error { ... },
+		RailsArgs: ..., // Go's arguments -> Active Job's, for a hand-off to Sidekiq
+		FromRails: ..., // Active Job's arguments -> Go's; without it the class
+		                // is only known (handed back), not run, in Go
+		RetryOn:   ..., // optional: Rails' retry_on for this class
+	})
+}
+```
+
+`Router.Enqueue` then sends the class to Go's queue instead of Sidekiq, for
+every enqueue Go makes, the scheduler's included. `Perform` gets the job, a
+connection, the sync runner, the router and the Rails client;
+`ErrDiscard` drops the job (Active Job's `discard_on`), a `*syncs.HandOff`
+hands it to Sidekiq, any other error retries as Sidekiq would.
 
 ### Queue
 
@@ -311,15 +350,16 @@ inside a sync is not one of those: it is recorded on the `Sync` record (failed,
 - Auto-matching transfers takes Rails' family lock
   (`SHA1("auto_match_transfers:<family>") % 2**63`, transaction-level) and,
   when it is held, Rails' Redis guard (`auto_match_transfers:retry:<family>`,
-  50 s) and `AutoMatchTransfersJob` in a minute, on Sidekiq.
+  50 s) and `AutoMatchTransfersJob` in a minute (on Go's queue).
 - A sync is routed when it is enqueued and checked again when it runs: one
   that needs something Go does not run goes to Sidekiq as the `SyncJob` Rails
   would have enqueued (and leaves Go's queue). Joining works across both:
   Rails' `sync_later` can join a sync Go queued and the other way round; the
   job already queued runs it.
-- Jobs the sync enqueues for Rails (`CategorizeTransactionsJob`,
-  `AutoMatchTransfersJob`) go to Sidekiq after the commit, carrying the
-  family's zone as Rails' do.
+- Jobs the sync enqueues (`CategorizeTransactionsJob`,
+  `AutoMatchTransfersJob`) are enqueued after the commit, carrying the
+  family's zone as Rails' do: a class Go has registered on Go's queue, any
+  other into Sidekiq.
 
 ### What runs in Go
 
@@ -359,6 +399,106 @@ Not done, on purpose: the Turbo Stream broadcasts at the end of a sync
 controls, `Account::SyncCompleteEvent`'s family broadcast and
 `broadcast_refresh`, `EnableBankingItem::SyncCompleteEvent`). They only
 refresh Rails' pages over Action Cable; the React app polls `/api/v1/sync`.
+
+### Scheduled jobs
+
+Each is the Rails job's `perform`, in the job's zone:
+
+- `SyncAllJob`: every family's `sync_later`, in id order (a family that
+  fails is logged and skipped).
+- `SyncScheduledItemsJob`: each due `SyncSchedule` advanced to its next
+  interval boundary under the row lock, then its connection's
+  `sync_later`; a schedule whose type or connection is gone is destroyed, a
+  connection scheduled for deletion skipped, a failure written to the debug
+  log as Rails does.
+- `SyncCleanerJob` (`Sync.clean`): hung execution locks of recently staled
+  syncs released (an idle holder's backend terminated, with Rails' debug log
+  entry), then every sync incomplete for a day marked stale, which finalizes
+  parents and queues a requested full resync.
+- `DataCleanerJob`: unlinked merchant associations older than 30 days
+  deleted; a PSU IP kept past the consent window
+  (`ENABLE_BANKING_CONSENT_DAYS`, default 180) cleared, with its debug log
+  entry (an item that fails validation raises, as `update!` does).
+- `DebugLogCleanupJob`: entries older than `DEBUG_LOG_RETENTION_DAYS`
+  (default 90) deleted.
+- `SessionCleanerJob`: sessions idle for 30 days deleted and the user's
+  `sessions_count` decremented, each under the row lock.
+- `AutoMatchTransfersJob(family)`: `family.auto_match_transfers!`.
+- `DataCacheClearJob(family)`: retried in a minute while a sync of the
+  family runs; then balances deleted and the family synced, under the family
+  and account locks. A family whose accounts need exchange rates goes to
+  Sidekiq (the market-data refresh calls the provider).
+
+A family or record that is gone discards the job, as Active Job's
+deserialization error does. `DestroyJob` and `UserPurgeJob` stay on
+Sidekiq: their cascades run dozens of model callbacks and purge Active
+Storage files (logos, attachments, profile pictures), which Go does not
+port. Rails enqueues them itself; Go's account delete and user purge write
+them into Sidekiq.
+
+### Cron schedule and the handover from sidekiq-cron
+
+`internal/scheduler` enqueues the cron jobs Go owns:
+
+| Name | When | Class |
+|---|---|---|
+| `clean_syncs` | `0 * * * *` | `SyncCleanerJob` |
+| `sync_scheduled_items` | `*/15 * * * *` | `SyncScheduledItemsJob` (unique) |
+| `clean_data` | `0 3 * * *` | `DataCleanerJob` |
+| `clean_debug_log_entries` | `30 3 * * *` | `DebugLogCleanupJob` |
+| `clean_sessions` | `15 4 * * *` | `SessionCleanerJob` |
+| `sync_all_accounts` | `auto_sync_time` daily, in `auto_sync_timezone` | `SyncAllJob` (unique) |
+| `import_market_data` | `market_data_sync_time` Mon–Fri, in its zone | `ImportMarketDataJob` |
+
+The first five are `config/schedule.yml`'s (UTC, as sidekiq-cron reads a
+line without a zone). The last two are `AutoSyncScheduler`'s and
+`MarketDataScheduler`'s: Go reads the settings (`Setting.auto_sync_*`,
+`market_data_sync_*`, with the same env defaults, `AUTO_SYNC_ENABLED`,
+`AUTO_SYNC_TIME`, `AUTO_SYNC_TIMEZONE`, `MARKET_DATA_SYNC_*`) on every
+poll, so a change in the settings is picked up without a restart; a time
+that is not `HH:MM` falls back to the default as Rails does, a Rails zone
+name (`Stockholm`) maps to its IANA zone. `ImportMarketDataJob` is
+enqueued into Sidekiq until a Go class is registered for it.
+`backfill_account_logos` stays on sidekiq-cron.
+
+How a tick is fired: every 15 s Go computes each entry's latest tick
+(fugit's `previous_time`: a time a DST change skips does not fire that day,
+a repeated one fires once per occurrence) and fires it if it is no older
+than `SIDEKIQ_CRON_GRACE_PERIOD_SECONDS` (default 600, as Rails'). In one
+transaction it locks the entry's row in `go_jobs.schedule`, skips a tick at
+or before its `last_tick`, records the tick, claims it in sidekiq-cron's own
+`cron_job:default:<name>:enqueued` set (the `ZADD` sidekiq-cron uses for
+the same purpose) and enqueues the job; a tick already in that set
+(sidekiq-cron or another Go took it) is recorded and not enqueued. So each
+tick is enqueued once across restarts, across Go processes (the row lock),
+and across Go and a sidekiq-cron that still fires it. A unique job
+(`SyncAllJob`, `SyncScheduledItemsJob`, `lock: :until_executed`) is
+skipped while one is queued or running in Go. Go also keeps sidekiq-cron's
+`last_enqueue_time` and jid history, so the Sidekiq web UI shows the runs.
+
+The handover: on every poll Go disables the jobs above in sidekiq-cron and
+records each in the Redis hash `go_scheduler:owned` (name → its status
+before: `enabled`, `disabled` or `absent`), atomically (Lua). Rails would
+re-enable them on its own: Sidekiq's boot reloads `schedule.yml`, and
+`AutoSyncScheduler`/`MarketDataScheduler` recreate their job on a settings
+change. So `CronScheduler` (app/services/cron_scheduler.rb) creates a job
+Go owns as `disabled`, and a third Sidekiq `on(:startup)` hook
+(config/initializers/sidekiq.rb) runs `CronScheduler.disable_go_owned_jobs!`
+after sidekiq-cron's loader. Without Go the hash is absent and nothing
+changes in Rails (test/services/cron_scheduler_test.rb).
+
+Turning it off: start `api-go` with `GO_JOBS=0`, or `GO_SCHEDULER=0`. On
+start Go gives the jobs back: each one that was enabled before (or that
+Rails created while Go owned it) is enabled again, one disabled by hand
+before stays disabled, and `go_scheduler:owned` is deleted. If Go is gone
+for good, do the same by hand: enable the jobs in the Sidekiq web UI
+(Cron tab) and `DEL go_scheduler:owned` in Sidekiq's Redis (else the
+next Sidekiq boot disables them again).
+
+Go and Rails must agree on `SIDEKIQ_CRON_GRACE_PERIOD_SECONDS`,
+`AUTO_SYNC_*`, `MARKET_DATA_SYNC_*`, `DEBUG_LOG_RETENTION_DAYS` and
+`ENABLE_BANKING_CONSENT_DAYS` (the `api-go` service shares Rails' env in
+Compose).
 
 ### Compare with Rails
 
@@ -406,6 +546,34 @@ go run ./cmd/synccompare -scenarios cmd/synccompare/scenarios-eb.yml \
   -go-db 'postgres://visst:spike@localhost:55432/wc_go_split?sslmode=disable' \
   -rails-redis redis://localhost:36379/4 -go-redis redis://localhost:36379/5
 ```
+
+`scenarios-jobs.yml` runs the scheduled and family jobs (`perform_job`:
+`ActiveJob::Base.execute` of the job's payload in Rails, the worker's
+`PerformNow` in Go): `SyncAllJob` (joining a pending sync), due, not due
+and broken `SyncSchedule`s, stale syncs and hung locks, each
+`DataCleanerJob` case including a failing validation, the debug log and
+session cleaners, auto-match, `DataCacheClearJob` (waiting for a running
+sync) and families that are gone. Same flags as `scenarios.yml`
+(`-scenarios cmd/synccompare/scenarios-jobs.yml`).
+
+`cmd/schedhandover` checks the handover against a real sidekiq-cron:
+Rails' Sidekiq boot (`schedule.yml`, `AutoSyncScheduler`,
+`MarketDataScheduler`, this checkout's `CronScheduler`) in a Rails
+container, Go's scheduler, both on a Redis DB of their own (15, emptied
+first; never DB 0). It checks that the takeover disables the jobs, that a
+Sidekiq reboot and a settings change keep them disabled, that each tick is
+enqueued once across two Go schedulers, a restart and a sidekiq-cron that
+still fires it, that a unique job is skipped while queued, that Go's
+`ImportMarketDataJob` push is sidekiq-cron's payload, and that the release
+gives back each job's status:
+
+```sh
+go run ./cmd/schedhandover   # defaults: visst-wc-rails-transfer, Redis DB 15, wc_go_transfer
+```
+
+The tick computation is checked against fugit's `previous_time` over
+10,000 recorded cases (`internal/scheduler/testdata`, regenerated with
+`fugit_previous.rb`), DST transitions included.
 
 Risks: an error Go raises outside the validations Rails spells (a database
 error in the balance step, say) is recorded with Go's text, not Ruby's; a
