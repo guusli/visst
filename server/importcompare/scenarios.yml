@@ -771,7 +771,7 @@ scenarios:
         path: /sessions/5e55e55e-0000-4000-8000-000000000001
         body:
           status: AUTHORIZED
-          access: { valid_until: "2027-04-01T08:00:00.123456+02:00" }
+          access: { valid_until: "2028-04-01T08:00:00.123456+02:00" }
           accounts: ["eb0eb0eb-0000-4000-8000-000000000001"]
       - method: GET
         path: /accounts/eb0eb0eb-0000-4000-8000-000000000001/transactions
