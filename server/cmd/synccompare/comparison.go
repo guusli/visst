@@ -362,7 +362,7 @@ func (c *comparison) runRails(ctx context.Context, steps []Step, jar cookieJar, 
 }
 
 func (c *comparison) runnerRB(steps []Step) ([]string, error) {
-	data, err := json.Marshal(steps)
+	data, err := json.Marshal(map[string]any{"classes": jobqueue.RegisteredClasses(), "steps": steps})
 	if err != nil {
 		return nil, err
 	}

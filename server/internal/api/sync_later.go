@@ -235,10 +235,19 @@ func (s *Server) enqueue(ctx context.Context, current *Current, job railsjobs.Jo
 		job.Queue = queue
 	}
 	job.Timezone = jobTimezone(current)
-	if _, err := s.jobs.Enqueue(ctx, job); err != nil {
+	if _, err := s.enqueueJobAnywhere(ctx, job); err != nil {
 		return fmt.Errorf("enqueue %s: %w", job.Class, err)
 	}
 	return nil
+}
+
+// enqueueJobAnywhere is perform_later: on Go's queue for the classes it
+// runs when GO_JOBS is on, else into Sidekiq.
+func (s *Server) enqueueJobAnywhere(ctx context.Context, job railsjobs.Job) (railsjobs.Enqueued, error) {
+	if s.config.SyncJobs != nil {
+		return s.config.SyncJobs.Enqueue(ctx, job)
+	}
+	return s.jobs.Enqueue(ctx, job)
 }
 
 // inTx runs work in one transaction, as Rails runs a write.

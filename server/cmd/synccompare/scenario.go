@@ -35,6 +35,10 @@ type Step struct {
 	// Sidekiq had not got to its queue yet. It shows what Go's runner does
 	// with a job it must hand to Rails at run time.
 	GoWorker bool `yaml:"go_worker" json:"go_worker,omitempty"`
+	// PerformJob runs a job as Sidekiq runs its payload
+	// (ActiveJob::Base.execute): retry_on and discard_on apply, other
+	// errors raise. Go runs it with its worker's PerformNow.
+	PerformJob *JobStep `yaml:"perform_job" json:"perform_job,omitempty"`
 	// Enqueue is SyncJob.perform_later(Sync.find(id)): Go routes it to its
 	// queue or to Rails' Sidekiq.
 	Enqueue string `yaml:"enqueue" json:"enqueue,omitempty"`
@@ -52,6 +56,14 @@ type Step struct {
 	// Go's runner then runs what it enqueued; Rails' jobs run with the next
 	// perform_queued step.
 	Request *Request `yaml:"request" json:"-"`
+}
+
+// JobStep is a job class with its arguments: Family is a family record
+// argument (by id, which need not exist).
+type JobStep struct {
+	Class    string `yaml:"class" json:"class"`
+	Family   string `yaml:"family" json:"family,omitempty"`
+	Timezone string `yaml:"timezone" json:"timezone,omitempty"`
 }
 
 type LockTarget struct {

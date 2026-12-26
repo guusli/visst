@@ -14,6 +14,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/guusli/visst/server/internal/maintenance"
 	"github.com/guusli/visst/server/internal/syncs"
 )
 
@@ -28,6 +29,9 @@ type WorkerConfig struct {
 	// ShutdownTimeout is how long Run waits for running jobs once its
 	// context ends, as Sidekiq's shutdown timeout.
 	ShutdownTimeout time.Duration
+	// Maintenance runs the clean-up jobs; nil reads its settings from the
+	// environment.
+	Maintenance *maintenance.Cleaner
 }
 
 func (c WorkerConfig) withDefaults() WorkerConfig {
@@ -42,6 +46,9 @@ func (c WorkerConfig) withDefaults() WorkerConfig {
 	}
 	if c.ShutdownTimeout <= 0 {
 		c.ShutdownTimeout = 25 * time.Second
+	}
+	if c.Maintenance == nil {
+		c.Maintenance = maintenance.New(maintenance.ConfigFromEnv(os.Getenv))
 	}
 	return c
 }
@@ -244,6 +251,7 @@ func (w *Worker) perform(ctx context.Context, job *Job) error {
 	defer conn.Release()
 	return jobType.Perform(ctx, &Run{
 		Job: job, Conn: conn.Conn(), Pool: w.pool, Runner: w.runner, Router: w.router, Rails: w.router.rails,
+		Maintenance: w.config.Maintenance,
 	})
 }
 

@@ -15,6 +15,7 @@ import (
 
 	"github.com/guusli/visst/server/internal/api"
 	"github.com/guusli/visst/server/internal/jobqueue"
+	"github.com/guusli/visst/server/internal/railsjobs"
 	"github.com/guusli/visst/server/internal/syncs"
 )
 
@@ -38,6 +39,8 @@ func (c *comparison) runGo(ctx context.Context, steps []Step, jar cookieJar, tok
 			err = c.worker.PerformNow(ctx, jobqueue.NewJob{
 				Class: jobqueue.SyncJobClass, Queue: "high_priority", Args: jobqueue.SyncJobArgs{SyncID: step.Perform}, Timezone: "UTC",
 			})
+		case step.PerformJob != nil:
+			err = c.performJob(ctx, step.PerformJob)
 		case step.PerformQueued:
 			err = c.runQueued(ctx, false)
 		case step.RunScheduled:
@@ -80,6 +83,27 @@ func (c *comparison) runGo(ctx context.Context, steps []Step, jar cookieJar, tok
 		}
 	}
 	return notes, nil
+}
+
+// performJob is ActiveJob::Base.execute of the job's payload.
+func (c *comparison) performJob(ctx context.Context, step *JobStep) error {
+	queue, ok := railsjobs.QueueFor(step.Class)
+	if !ok {
+		return fmt.Errorf("no queue known for %s", step.Class)
+	}
+	var args []any
+	if step.Family != "" {
+		args = append(args, railsjobs.Record("Family", step.Family))
+	}
+	timezone := step.Timezone
+	if timezone == "" {
+		timezone = "UTC"
+	}
+	jobArgs, err := jobqueue.ArgsFromRails(step.Class, args)
+	if err != nil {
+		return err
+	}
+	return c.worker.PerformNow(ctx, jobqueue.NewJob{Class: step.Class, Queue: queue, Args: jobArgs, Timezone: timezone})
 }
 
 func (c *comparison) cancel(ctx context.Context, step int, syncID string) (string, error) {

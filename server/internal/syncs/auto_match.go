@@ -384,6 +384,7 @@ type recordInvalid struct{ message string }
 
 func (e *recordInvalid) Error() string       { return e.message }
 func (e *recordInvalid) RubyMessage() string { return e.message }
+func (e *recordInvalid) RubyClass() string   { return "ActiveRecord::RecordInvalid" }
 
 func (m matcher) leg(ctx context.Context, transactionID string) (transferLeg, error) {
 	var leg transferLeg

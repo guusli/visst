@@ -1,8 +1,8 @@
 # Runs a synccompare scenario's steps in Rails (bin/rails runner), as Rails'
-# worker would: SyncJob.perform_now, the Sidekiq jobs queued for SyncJob and
-# EntryScheduledSyncJob executed in order, request_cancel!, SQL, and a
-# second connection holding a syncable's execution lock. Prints one JSON
-# line per step.
+# worker would: SyncJob.perform_now, a job's payload executed as Sidekiq
+# executes it, the Sidekiq jobs queued for the classes Go runs executed in
+# order, request_cancel!, SQL, and a second connection holding a syncable's
+# execution lock. Prints one JSON line per step.
 require "json"
 
 # Point Provider::EnableBanking at the fake when the container names one
@@ -13,8 +13,9 @@ if base_url && Provider::EnableBanking::BASE_URL != base_url
   Provider::EnableBanking.const_set(:BASE_URL, base_url.freeze)
 end
 
-steps = JSON.parse(File.read(ARGV.fetch(0)))
-JOB_CLASSES = %w[SyncJob EntryScheduledSyncJob].freeze
+input = JSON.parse(File.read(ARGV.fetch(0)))
+steps = input.fetch("steps")
+JOB_CLASSES = input.fetch("classes").freeze
 QUEUES = %w[high_priority medium_priority low_priority].freeze
 
 def lock_key(type, id)
@@ -58,12 +59,27 @@ def run_scheduled
   ran + run_queued
 end
 
+# The payload Sidekiq would hand ActiveJob::Base.execute for perform_later
+# of the job, in the job's zone.
+def job_payload(step)
+  job_class = step.fetch("class").constantize
+  arguments = step["family"] ? [ { "_aj_globalid" => "gid://#{GlobalID.app}/Family/#{step["family"]}" } ] : []
+  {
+    "job_class" => job_class.name, "job_id" => SecureRandom.uuid, "provider_job_id" => nil,
+    "queue_name" => job_class.new.queue_name, "priority" => nil, "arguments" => arguments,
+    "executions" => 0, "exception_executions" => {}, "locale" => "en",
+    "timezone" => step["timezone"] || "UTC", "enqueued_at" => Time.now.utc.iso8601(9), "scheduled_at" => nil
+  }
+end
+
 holder = nil
 steps.each_with_index do |step, index|
   result = { step: index }
   begin
     if step["perform"]
       SyncJob.perform_now(Sync.find(step["perform"]))
+    elsif step["perform_job"]
+      ActiveJob::Base.execute(job_payload(step["perform_job"]))
     elsif step["perform_queued"]
       result[:ran] = run_queued
     elsif step["run_scheduled"]

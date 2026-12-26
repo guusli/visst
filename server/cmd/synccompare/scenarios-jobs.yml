@@ -1,0 +1,147 @@
+# synccompare scenarios for the scheduled and family jobs Go runs with
+# GO_JOBS=1 (internal/jobqueue/jobs_sched.go). Each perform_job step is
+# ActiveJob::Base.execute of the job's payload in Rails and the worker's
+# PerformNow in Go. Setups count back from the hour, so the rows they write
+# are the same on both copies. Fixture ids: see scenarios.yml; the other families are
+#   e399eaed-c2b1-5fd8-848f-7700a53754dc (Family, no accounts)
+#   c2939838-58a7-59b3-8de7-2859d3ba4b85 (Inactive Trial Family, no accounts)
+scenarios:
+  # SyncAllJob
+  - name: "SyncAllJob: every family gets a sync (the item's family is handed to Rails)"
+    steps:
+      - perform_job: { class: SyncAllJob }
+
+  - name: "SyncAllJob: joins a recent pending family sync, then the queued syncs run"
+    setup_sql: |
+      UPDATE enable_banking_items SET scheduled_for_deletion = true;
+      INSERT INTO syncs (id, syncable_type, syncable_id, status, window_start_date, created_at, updated_at)
+      VALUES ('5c000000-0000-4000-8000-000000000010', 'Family', '0b631e3a-088a-52b3-a227-d61eba1c12fd', 'pending', '2026-12-20', now(), now());
+    steps:
+      - perform_job: { class: SyncAllJob }
+      - perform_queued: true
+
+  # SyncScheduledItemsJob
+  - name: "SyncScheduledItemsJob: a due schedule advances and syncs its item"
+    setup_sql: |
+      INSERT INTO sync_schedules (id, syncable_type, syncable_id, interval_minutes, next_run_at, created_at, updated_at)
+      VALUES ('5c5c0000-0000-4000-8000-000000000001', 'EnableBankingItem', 'aa67c98c-d81f-5a9c-b0bc-26caa0051aea', 60, date_trunc('hour', now()) - interval '3 hours', date_trunc('hour', now()) - interval '1 day', date_trunc('hour', now()) - interval '1 day');
+    steps:
+      - perform_job: { class: SyncScheduledItemsJob }
+
+  - name: "SyncScheduledItemsJob: not due, gone item, unknown type, item being deleted, invalid interval"
+    setup_sql: |
+      UPDATE enable_banking_items SET scheduled_for_deletion = true;
+      INSERT INTO sync_schedules (id, syncable_type, syncable_id, interval_minutes, next_run_at, created_at, updated_at) VALUES
+        ('5c5c0000-0000-4000-8000-000000000001', 'EnableBankingItem', 'aa67c98c-d81f-5a9c-b0bc-26caa0051aea', 720, date_trunc('hour', now()) - interval '1 minute', date_trunc('hour', now()) - interval '1 day', date_trunc('hour', now()) - interval '1 day'),
+        ('5c5c0000-0000-4000-8000-000000000002', 'EnableBankingItem', '5c5c1111-0000-4000-8000-000000000002', 15, date_trunc('hour', now()) - interval '1 minute', date_trunc('hour', now()) - interval '1 day', date_trunc('hour', now()) - interval '1 day'),
+        ('5c5c0000-0000-4000-8000-000000000003', 'SimplefinItem', '5c5c1111-0000-4000-8000-000000000003', 15, date_trunc('hour', now()) - interval '1 minute', date_trunc('hour', now()) - interval '1 day', date_trunc('hour', now()) - interval '1 day'),
+        ('5c5c0000-0000-4000-8000-000000000004', 'EnableBankingItem', '5c5c1111-0000-4000-8000-000000000004', 30, date_trunc('hour', now()) + interval '2 hours', date_trunc('hour', now()) - interval '1 day', date_trunc('hour', now()) - interval '1 day'),
+        ('5c5c0000-0000-4000-8000-000000000005', 'EnableBankingItem', '5c5c1111-0000-4000-8000-000000000005', 45, date_trunc('hour', now()) - interval '1 minute', date_trunc('hour', now()) - interval '1 day', date_trunc('hour', now()) - interval '1 day');
+    steps:
+      - perform_job: { class: SyncScheduledItemsJob }
+
+  # SyncCleanerJob
+  - name: "SyncCleanerJob: day-old pending and syncing syncs go stale, a requested full resync is queued"
+    setup_sql: |
+      INSERT INTO syncs (id, syncable_type, syncable_id, status, full_resync_requested, created_at, updated_at, syncing_at) VALUES
+        ('5c000000-0000-4000-8000-000000000001', 'Account', '720db67d-edd7-5941-9160-d7f03e14fdac', 'pending', true, date_trunc('hour', now()) - interval '25 hours', date_trunc('hour', now()) - interval '25 hours', NULL),
+        ('5c000000-0000-4000-8000-000000000002', 'Account', 'd39209a6-df5b-5a21-aab2-21641a771c60', 'syncing', false, date_trunc('hour', now()) - interval '30 hours', date_trunc('hour', now()) - interval '29 hours', date_trunc('hour', now()) - interval '29 hours'),
+        ('5c000000-0000-4000-8000-000000000003', 'Family', '0b631e3a-088a-52b3-a227-d61eba1c12fd', 'pending', false, date_trunc('hour', now()) - interval '2 hours', date_trunc('hour', now()) - interval '2 hours', NULL),
+        ('5c000000-0000-4000-8000-000000000004', 'Account', 'e78f39ef-f10d-543b-bcb0-783bc9c18cd9', 'stale', false, date_trunc('hour', now()) - interval '40 hours', date_trunc('hour', now()) - interval '1 hour', date_trunc('hour', now()) - interval '39 hours'),
+        ('5c000000-0000-4000-8000-000000000005', 'Account', '31c59c3c-28bf-5aad-8fd6-6f8e79e846c7', 'completed', false, date_trunc('hour', now()) - interval '3 days', date_trunc('hour', now()) - interval '3 days', date_trunc('hour', now()) - interval '3 days');
+    steps:
+      - perform_job: { class: SyncCleanerJob }
+
+  - name: "SyncCleanerJob: a stale sync's lock held by a session that is not idle long enough stays"
+    setup_sql: |
+      INSERT INTO syncs (id, syncable_type, syncable_id, status, created_at, updated_at, syncing_at)
+      VALUES ('5c000000-0000-4000-8000-000000000002', 'Account', 'd39209a6-df5b-5a21-aab2-21641a771c60', 'syncing', date_trunc('hour', now()) - interval '30 hours', date_trunc('hour', now()) - interval '29 hours', date_trunc('hour', now()) - interval '29 hours');
+    steps:
+      - hold_lock: { type: Account, id: d39209a6-df5b-5a21-aab2-21641a771c60 }
+      - perform_job: { class: SyncCleanerJob }
+      - release_locks: true
+
+  # DataCleanerJob
+  - name: "DataCleanerJob: old unlinked merchant associations go, an expired session's PSU IP is cleared"
+    setup_sql: |
+      INSERT INTO family_merchant_associations (id, family_id, merchant_id, unlinked_at, created_at, updated_at)
+      SELECT ('5c5c2222-0000-4000-8000-00000000000' || n)::uuid, '0b631e3a-088a-52b3-a227-d61eba1c12fd', m.id, u, date_trunc('hour', now()) - interval '90 days', date_trunc('hour', now()) - interval '90 days'
+      FROM (SELECT id, row_number() OVER (ORDER BY id) AS n FROM merchants) m
+      JOIN (VALUES (1, date_trunc('hour', now()) - interval '40 days'), (2, date_trunc('hour', now()) - interval '10 days'), (3, NULL::timestamp)) AS v(k, u) ON v.k = m.n;
+      UPDATE enable_banking_items SET last_psu_ip = '203.0.113.7', session_expires_at = date_trunc('hour', now()) - interval '1 day';
+    steps:
+      - perform_job: { class: DataCleanerJob }
+
+  - name: "DataCleanerJob: PSU IP kept while the session is valid"
+    setup_sql: |
+      UPDATE enable_banking_items SET last_psu_ip = '203.0.113.7', session_expires_at = date_trunc('hour', now()) + interval '1 day';
+    steps:
+      - perform_job: { class: DataCleanerJob }
+
+  - name: "DataCleanerJob: no session, the requested consent has run out"
+    setup_sql: |
+      UPDATE enable_banking_items SET last_psu_ip = '203.0.113.7', session_expires_at = NULL, requested_consent_valid_until = date_trunc('hour', now()) - interval '1 hour';
+    steps:
+      - perform_job: { class: DataCleanerJob }
+
+  - name: "DataCleanerJob: no session or consent date, untouched past the consent days"
+    setup_sql: |
+      UPDATE enable_banking_items SET last_psu_ip = '203.0.113.7', session_expires_at = NULL, requested_consent_valid_until = NULL, updated_at = date_trunc('hour', now()) - interval '200 days';
+    steps:
+      - perform_job: { class: DataCleanerJob }
+
+  - name: "DataCleanerJob: an invalid item fails the job"
+    setup_sql: |
+      UPDATE enable_banking_items SET last_psu_ip = '203.0.113.7', session_expires_at = date_trunc('hour', now()) - interval '1 day', name = '';
+    steps:
+      - perform_job: { class: DataCleanerJob }
+
+  # DebugLogCleanupJob
+  - name: "DebugLogCleanupJob: entries past the retention go"
+    setup_sql: |
+      INSERT INTO debug_log_entries (id, category, level, message, source, metadata, created_at, updated_at) VALUES
+        ('5c5c3333-0000-4000-8000-000000000001', 'sync', 'info', 'old', 'Test', '{}', date_trunc('hour', now()) - interval '100 days', date_trunc('hour', now()) - interval '100 days'),
+        ('5c5c3333-0000-4000-8000-000000000002', 'sync', 'info', 'recent', 'Test', '{}', date_trunc('hour', now()) - interval '10 days', date_trunc('hour', now()) - interval '10 days');
+    steps:
+      - perform_job: { class: DebugLogCleanupJob }
+
+  # SessionCleanerJob
+  - name: "SessionCleanerJob: an inactive session goes, its user's count drops"
+    setup_sql: |
+      UPDATE sessions SET updated_at = date_trunc('hour', now()) - interval '40 days' WHERE id = 'aa67c98c-d81f-5a9c-b0bc-26caa0051aea';
+    steps:
+      - perform_job: { class: SessionCleanerJob }
+
+  # AutoMatchTransfersJob
+  - name: "AutoMatchTransfersJob: matches the family's transfer pair"
+    steps:
+      - perform_job: { class: AutoMatchTransfersJob, family: 0b631e3a-088a-52b3-a227-d61eba1c12fd }
+
+  - name: "AutoMatchTransfersJob: in the family's zone"
+    setup_sql: |
+      UPDATE families SET timezone = 'Pacific/Auckland' WHERE id = '0b631e3a-088a-52b3-a227-d61eba1c12fd';
+    steps:
+      - perform_job: { class: AutoMatchTransfersJob, family: 0b631e3a-088a-52b3-a227-d61eba1c12fd, timezone: Auckland }
+
+  - name: "AutoMatchTransfersJob: a family that is gone is discarded"
+    steps:
+      - perform_job: { class: AutoMatchTransfersJob, family: 5c5c4444-0000-4000-8000-000000000001 }
+
+  # DataCacheClearJob
+  - name: "DataCacheClearJob: balances deleted and the family synced"
+    setup_sql: |
+      UPDATE enable_banking_items SET scheduled_for_deletion = true;
+    steps:
+      - perform_job: { class: DataCacheClearJob, family: 0b631e3a-088a-52b3-a227-d61eba1c12fd }
+      - perform_queued: true
+
+  - name: "DataCacheClearJob: waits a minute for a running account sync"
+    setup_sql: |
+      INSERT INTO syncs (id, syncable_type, syncable_id, status, created_at, updated_at, syncing_at)
+      VALUES ('5c000000-0000-4000-8000-000000000001', 'Account', '720db67d-edd7-5941-9160-d7f03e14fdac', 'syncing', now(), now(), now());
+    steps:
+      - perform_job: { class: DataCacheClearJob, family: 0b631e3a-088a-52b3-a227-d61eba1c12fd }
+
+  - name: "DataCacheClearJob: a family that is gone is discarded"
+    steps:
+      - perform_job: { class: DataCacheClearJob, family: 5c5c4444-0000-4000-8000-000000000001 }

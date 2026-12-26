@@ -656,7 +656,7 @@ func (s *Server) clearCache(w http.ResponseWriter, r *http.Request, _ *writeRequ
 	}
 	familyID := currentFrom(r.Context()).Family.ID
 	job := railsjobs.Job{Class: "DataCacheClearJob", Queue: "low_priority", Args: []any{railsjobs.Record("Family", familyID)}}
-	if _, err := s.jobs.Enqueue(r.Context(), job); err != nil {
+	if _, err := s.enqueueJobAnywhere(r.Context(), job); err != nil {
 		internalError(w, r, fmt.Errorf("enqueue DataCacheClearJob: %w", err))
 		return
 	}

@@ -42,6 +42,45 @@ func (r *Router) EnqueueSyncJob(ctx context.Context, syncID, timezone string) er
 	return nil
 }
 
+// Enqueue is perform_later of any job class: on Go's queue when Go runs
+// the class (it registered FromRails), into Sidekiq as Rails would push it
+// otherwise. SyncJob is routed as EnqueueSyncJob routes it. An empty queue
+// is the class's queue_as.
+func (r *Router) Enqueue(ctx context.Context, job railsjobs.Job) (railsjobs.Enqueued, error) {
+	if job.Queue == "" {
+		queue, ok := railsjobs.QueueFor(job.Class)
+		if !ok {
+			return railsjobs.Enqueued{}, fmt.Errorf("no queue known for %s", job.Class)
+		}
+		job.Queue = queue
+	}
+	if job.Class == SyncJobClass {
+		syncID, err := RecordID(job.Args, 0, "Sync")
+		if err != nil {
+			return railsjobs.Enqueued{}, fmt.Errorf("SyncJob: %w", err)
+		}
+		return railsjobs.Enqueued{}, r.EnqueueSyncJob(ctx, syncID, job.Timezone)
+	}
+	jobType, ok := runsInGo(job.Class)
+	if !ok {
+		return r.rails.Enqueue(ctx, job)
+	}
+	args, err := jobType.FromRails(job.Args)
+	if err != nil {
+		return railsjobs.Enqueued{}, fmt.Errorf("%s arguments: %w", job.Class, err)
+	}
+	if _, err := Enqueue(ctx, r.pool, NewJob{Class: job.Class, Queue: job.Queue, Args: args, Timezone: job.Timezone, RunAt: job.RunAt}); err != nil {
+		return railsjobs.Enqueued{}, err
+	}
+	r.wake()
+	return railsjobs.Enqueued{}, nil
+}
+
+// SetIfAbsent is the Sidekiq Redis guard Rails code takes (SET NX EX).
+func (r *Router) SetIfAbsent(ctx context.Context, key, value string, ttl time.Duration) (bool, error) {
+	return r.rails.SetIfAbsent(ctx, key, value, ttl)
+}
+
 // EnqueueRailsSyncJob enqueues Rails' SyncJob for the sync into Sidekiq.
 func (r *Router) EnqueueRailsSyncJob(ctx context.Context, syncID, timezone string) error {
 	_, err := r.rails.Enqueue(ctx, railsjobs.Job{
@@ -69,7 +108,7 @@ func (r *Router) EnqueueEntryScheduledSyncJob(ctx context.Context, entryID, acco
 func New(pool *pgxpool.Pool, rails *railsjobs.Client, config syncs.Config, workerConfig WorkerConfig) (*Router, *Worker) {
 	router := &Router{pool: pool, rails: rails, wake: func() {}}
 	config.Enqueuer = router
-	config.RailsJobs = rails
+	config.RailsJobs = router
 	router.runner = syncs.NewRunner(config)
 	return router, NewWorker(pool, router.runner, router, workerConfig)
 }
