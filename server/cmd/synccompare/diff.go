@@ -146,6 +146,9 @@ func (n *normalizer) mask(v any) any {
 		if timestampPattern.MatchString(v) {
 			return "<t>"
 		}
+		// Timestamps inside a string (sync_stats' window) differ by when
+		// each side ran, so they do not order rows either.
+		v = embeddedTimestamp.ReplaceAllString(v, "<t>")
 		return uuidPattern.ReplaceAllStringFunc(v, func(id string) string {
 			if n.known[strings.ToLower(id)] {
 				return id
