@@ -27,6 +27,9 @@ func familyLocation(timezone *string) *time.Location {
 	return location
 }
 
+// FamilyLocation is Family#resolved_time_zone, the zone Sync#perform runs in.
+func FamilyLocation(timezone *string) *time.Location { return familyLocation(timezone) }
+
 // Date is a calendar day, as Ruby's Date.
 type Date struct{ time.Time }
 

@@ -1,0 +1,6 @@
+# Every account of whatever database the copies hold (e.g. a copy of the
+# sandbox): a full sync, then incremental syncs from a week and a month back.
+scenarios:
+  - name: "every account: full sync"
+  - name: "every account: full, then windows"
+    windows: ["", "today-7", "today-30", "today"]
