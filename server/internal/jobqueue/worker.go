@@ -179,12 +179,28 @@ func (w *Worker) PerformNow(ctx context.Context, job NewJob) error {
 		transient.Timezone = "UTC"
 	}
 	performErr := w.perform(ctx, transient)
-	var handOff *syncs.HandOff
-	if performErr == nil || errors.Is(performErr, syncs.ErrSyncNotFound) || errors.As(performErr, &handOff) ||
-		errors.Is(performErr, syncs.ErrConcurrentSync) {
+	if w.settlesInQueue(transient, performErr) {
 		return w.settle(ctx, transient, performErr)
 	}
 	return performErr
+}
+
+// settlesInQueue says whether Active Job handles the outcome of a
+// perform_now itself (done, discarded, handed off or retried by the
+// class's retry_on) rather than raising it.
+func (w *Worker) settlesInQueue(job *Job, err error) bool {
+	var handOff *syncs.HandOff
+	if err == nil || errors.Is(err, ErrDiscard) || errors.As(err, &handOff) {
+		return true
+	}
+	jobType, typeErr := jobTypeOf(job.Class)
+	if typeErr != nil || jobType.RetryOn == nil {
+		return false
+	}
+	probe := *job
+	probe.ExceptionExecutions = map[string]int{}
+	_, retried := jobType.RetryOn(&probe, err, time.Now())
+	return retried
 }
 
 // execute runs a claimed job and settles it: finished, retried or dead.
@@ -217,59 +233,64 @@ func (w *Worker) keepLease(ctx context.Context, id int64) func() {
 }
 
 func (w *Worker) perform(ctx context.Context, job *Job) error {
+	jobType, err := jobTypeOf(job.Class)
+	if err != nil {
+		return err
+	}
 	conn, err := w.pool.Acquire(ctx)
 	if err != nil {
 		return fmt.Errorf("acquire connection: %w", err)
 	}
 	defer conn.Release()
-	switch job.Class {
-	case SyncJobClass:
-		var args SyncJobArgs
-		if err := json.Unmarshal(job.Args, &args); err != nil {
-			return fmt.Errorf("SyncJob arguments: %w", err)
-		}
-		return w.runner.PerformSyncJob(ctx, conn.Conn(), syncs.SyncJob{
-			SyncID: args.SyncID, Executions: job.Executions + 1, Timezone: job.Timezone,
-		})
-	case EntryScheduledSyncJobClass:
-		var args EntryScheduledSyncJobArgs
-		if err := json.Unmarshal(job.Args, &args); err != nil {
-			return fmt.Errorf("EntryScheduledSyncJob arguments: %w", err)
-		}
-		return w.runner.PerformEntryScheduledSyncJob(ctx, conn.Conn(), syncs.EntryScheduledSyncJob{
-			EntryID: args.EntryID, AccountID: args.AccountID, Timezone: job.Timezone,
-		})
-	}
-	return fmt.Errorf("no handler for job class %s", job.Class)
+	return jobType.Perform(ctx, &Run{
+		Job: job, Conn: conn.Conn(), Pool: w.pool, Runner: w.runner, Router: w.router, Rails: w.router.rails,
+	})
 }
 
 // settle applies the outcome as Active Job and Sidekiq would: done or
-// discarded jobs go, a hand-off becomes Rails' SyncJob, ConcurrentSyncError
-// and Deadlocked retry per their retry_on, any other error retries as
-// Sidekiq does and ends in the dead jobs.
+// discarded jobs go, a hand-off goes to Sidekiq as the same job, the
+// class's retry_on and ApplicationJob's Deadlocked retry reschedule it, any
+// other error retries as Sidekiq does and ends in the dead jobs.
 func (w *Worker) settle(ctx context.Context, job *Job, err error) error {
 	var handOff *syncs.HandOff
 	switch {
 	case err == nil:
 		return finish(ctx, w.pool, job.ID)
-	case errors.Is(err, syncs.ErrSyncNotFound):
-		slog.Warn("job discarded: its sync no longer exists", "job", job.ID)
+	case errors.Is(err, ErrDiscard):
+		slog.Warn("job discarded", "job", job.ID, "class", job.Class, "err", err)
 		return finish(ctx, w.pool, job.ID)
 	case errors.As(err, &handOff):
-		var args SyncJobArgs
-		if decodeErr := json.Unmarshal(job.Args, &args); decodeErr != nil {
-			return fmt.Errorf("SyncJob arguments: %w", decodeErr)
-		}
-		slog.Info("sync handed to Rails", "sync", args.SyncID, "reason", handOff.Reason)
-		if enqueueErr := w.router.EnqueueRailsSyncJob(ctx, args.SyncID, job.Timezone); enqueueErr != nil {
+		slog.Info("job handed to Rails", "class", job.Class, "args", string(job.Args), "reason", handOff.Reason)
+		if enqueueErr := w.handToRails(ctx, job); enqueueErr != nil {
 			return w.fail(ctx, job, enqueueErr)
 		}
 		return finish(ctx, w.pool, job.ID)
-	case errors.Is(err, syncs.ErrConcurrentSync):
-		runAt, _ := retryOn(job, concurrentSyncKey, concurrentSyncWait, 0, time.Now())
+	}
+	if runAt, retried := w.classRetry(job, err); retried {
 		return retry(ctx, w.pool, job, runAt, err)
 	}
 	return w.fail(ctx, job, err)
+}
+
+func (w *Worker) classRetry(job *Job, err error) (time.Time, bool) {
+	jobType, typeErr := jobTypeOf(job.Class)
+	if typeErr != nil || jobType.RetryOn == nil {
+		return time.Time{}, false
+	}
+	return jobType.RetryOn(job, err, time.Now())
+}
+
+// handToRails enqueues the job into Sidekiq as Rails would have, now.
+func (w *Worker) handToRails(ctx context.Context, job *Job) error {
+	railsJob, err := asRailsJob(job)
+	if err != nil {
+		return err
+	}
+	railsJob.RunAt = time.Time{}
+	if _, err := w.router.rails.Enqueue(ctx, railsJob); err != nil {
+		return fmt.Errorf("hand %s to Sidekiq: %w", job.Class, err)
+	}
+	return nil
 }
 
 func (w *Worker) fail(ctx context.Context, job *Job, err error) error {
