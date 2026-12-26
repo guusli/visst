@@ -73,6 +73,9 @@ func minDate(dates ...Date) Date {
 	return result
 }
 
+// FromNumeric reads a NUMERIC exactly; ok is false for NULL.
+func FromNumeric(n pgtype.Numeric) (decimal.Decimal, bool, error) { return fromNumeric(n) }
+
 // fromNumeric reads a NUMERIC exactly; ok is false for NULL.
 func fromNumeric(n pgtype.Numeric) (decimal.Decimal, bool, error) {
 	if !n.Valid {
@@ -102,6 +105,10 @@ func pgTimestamp(t time.Time) pgtype.Timestamp {
 func rubyBlank(s string) bool {
 	return strings.TrimFunc(s, unicode.IsSpace) == ""
 }
+
+// FloatToD is Float#to_d, which is also what BigDecimal arithmetic and a
+// decimal column make of a Float.
+func FloatToD(f float64) (decimal.Decimal, error) { return floatToD(f) }
 
 // floatToD is Float#to_d (bigdecimal 3.1): the shortest representation of
 // the float, cut (not rounded) to 16 significant digits.

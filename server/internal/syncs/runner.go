@@ -17,6 +17,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/guusli/visst/server/internal/exchangerates"
 	"github.com/guusli/visst/server/internal/railsjobs"
 )
 
@@ -55,6 +56,10 @@ type Config struct {
 	// wired: syncs of Enable Banking items, and family syncs that have
 	// any, are then handed to Rails.
 	ItemImporter ItemImporter
+	// ExchangeRates fetches and stores exchange rates for account syncs and
+	// the market data jobs. Nil until wired: an account sync that needs
+	// rates is then handed to Rails.
+	ExchangeRates *exchangerates.Service
 	// ExchangeRateTolerance is Family::AutoTransferMatchable.exchange_rate_tolerance
 	// (TRANSFER_MATCH_EXCHANGE_RATE_TOLERANCE); ExchangeRateToleranceFromEnv reads it.
 	ExchangeRateTolerance float64

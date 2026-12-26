@@ -43,6 +43,7 @@ changes mean equal tables.
 | `cases-transfer.yml` | transfer link/unlink, pending-duplicate merge and dismiss writes, and deleting transfer legs with fees. |
 | `cases-bank.yml` | Enable Banking writes: bank connections (create, update, delete, banks, authorize, account set-up), their syncs and unlinking an account. Needs `up-eb` and `-fake-eb` (see [Enable Banking](#enable-banking)). |
 | `enable_banking_base_url.rb` | an initializer mounted only into `visst-wc-rails-eb`: points `Provider::EnableBanking::BASE_URL` at `ENABLE_BANKING_BASE_URL`. The app's code is not changed. |
+| `frankfurter_base_url.rb` | an initializer mounted only into `visst-wc-rails-rates`: refuses to boot unless `FRANKFURTER_URL` is the fake Frankfurter's `/rails` URL (the app already reads `FRANKFURTER_URL`). The app's code is not changed. |
 | `enable_banking_test_key.pem` | an RSA key made for `cases-bank.yml` only (no Enable Banking application knows it): the fixture connection's key, and what the fake checks JWT signatures with. |
 | `../cmd/writecompare` | the comparison. |
 | `../internal/railsjobs` | enqueues Active Job jobs into Sidekiq as Rails does, for Go write handlers. |
@@ -57,6 +58,8 @@ What runs where (all on the docker network of `visst-spike-rails`):
 | `visst-wc-redis-proxy` (socat, Redis has no host port) | localhost:36379 | | → `visst-spike-redis` |
 | `visst-wc-rails-eb` (`wc.sh up-eb`, Rails whose Enable Banking calls go to the fake) | localhost:33022 | `RAILS_DB` | `RAILS_REDIS_DB` |
 | fake Enable Banking (started by `compare -fake-eb`, on the host) | localhost:33023 | | |
+| `visst-wc-rails-rates` (`wc.sh up-rates`, Rails whose Frankfurter calls go to the fake) | localhost:33024 | `RAILS_DB` | `RAILS_REDIS_DB` |
+| fake Frankfurter (started by `synccompare -fake-frankfurter`, on the host) | localhost:33025 | | |
 
 Nothing here writes to `visst_spike` or Redis DB 0 (the spike Rails'): the
 copies are made with `pg_dump`, and the tool refuses a database without the

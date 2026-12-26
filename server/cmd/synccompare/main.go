@@ -19,20 +19,21 @@ import (
 var runnerScript []byte
 
 type options struct {
-	scenarios      string
-	run            string
-	railsContainer string
-	railsDB        string
-	goDB           string
-	railsRedis     string
-	goRedis        string
-	railsURL       string
-	goURL          string
-	cookie         string
-	slack          time.Duration
-	show           bool
-	fakeEB         string
-	secretKeyBase  string
+	scenarios       string
+	run             string
+	railsContainer  string
+	railsDB         string
+	goDB            string
+	railsRedis      string
+	goRedis         string
+	railsURL        string
+	goURL           string
+	cookie          string
+	slack           time.Duration
+	show            bool
+	fakeEB          string
+	fakeFrankfurter string
+	secretKeyBase   string
 }
 
 func main() {
@@ -50,6 +51,7 @@ func main() {
 	flag.DurationVar(&opts.slack, "slack", 2*time.Second, "clock slack between the host and the containers")
 	flag.BoolVar(&opts.show, "show", false, "print each scenario's effects (Rails side)")
 	flag.StringVar(&opts.fakeEB, "fake-eb", "", "address for a fake Enable Banking (host:port) answering the scenarios' enable_banking; Rails must call it at /rails (the EB container), Go calls it at /go. Empty: Enable Banking items are handed to Rails")
+	flag.StringVar(&opts.fakeFrankfurter, "fake-frankfurter", "127.0.0.1:33025", "address for the fake Frankfurter (host:port) both sides call: Rails at /rails, Go at /go")
 	flag.StringVar(&opts.secretKeyBase, "secret-key-base", envOr("SECRET_KEY_BASE", "spike-only-not-secret"), "Rails' SECRET_KEY_BASE, for the item import's encrypted columns")
 	flag.Parse()
 	failed, err := run(opts)

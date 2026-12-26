@@ -89,6 +89,7 @@ before using one, and compare it with Rails first.
 - `internal/enablebanking`: the Enable Banking client as `Provider::EnableBanking` calls the API: URLs, headers, the RS256 JWT, bodies, the 120 s timeout and its error messages.
 - `internal/railsjobs`: enqueues Active Job jobs into Sidekiq byte for byte as Rails' `perform_later` does, for write handlers.
 - `internal/balance`: an account's daily balances, materialized as Rails' account sync does (see [Balances](#balances)); `cmd/balancecompare` checks it against Rails.
+- `internal/exchangerates`: exchange rates as Rails gets and stores them: the Frankfurter client (`Provider::Frankfurter`), `ExchangeRate::Importer`, `find_or_fetch_rate`, `ExchangeRate::BalanceRefresh` and `MarketDataImporter` (see [Exchange rates](#exchange-rates)); `cmd/synccompare` with `scenarios-rates.yml` checks it against Rails.
 - `internal/ebimport`: an Enable Banking item's import, as `EnableBankingItem::Syncer#perform_sync` runs it (see [Enable Banking import](#enable-banking-import)); `cmd/importcompare` checks it against Rails, `cmd/ebrecord` records a real connection's answers for it.
 - `internal/syncs`: `SyncJob` and `EntryScheduledSyncJob` as Rails performs them: the `Sync` lifecycle, the family, account and item syncers and the post sync (see [Go job runner](#go-job-runner)).
 - `internal/jobqueue`: Go's job queue (`go_jobs.jobs`), its worker and the router that hands syncs Go cannot run to Sidekiq; `cmd/synccompare` checks a sync's effects against Rails.
@@ -186,7 +187,9 @@ What it reproduces:
   `to_d`: a JSON float keeps 16 digits of its shortest form, a string is read
   loosely, `"NaN"` and `0` are no rate, `true` or a non-empty array fails the
   sync), then the stored rate of the day, then the newest within five days
-  before (`ExchangeRate.find_or_fetch_rate`, rates of zero or less skipped).
+  before (`ExchangeRate.find_or_fetch_rate`, rates of zero or less skipped),
+  then Frankfurter, asked on demand as Rails does (see
+  [Exchange rates](#exchange-rates)).
   The converted amount is rounded to 4 places, as assigning it to the
   entry's `decimal(19, 4)` attribute does in Rails. An entry with no rate is
   left out and one `debug_log_entries` row says so, as
@@ -211,11 +214,6 @@ What it reproduces:
 
 Left out:
 
-- `import_market_data` and the exchange rate provider: Go never asks
-  Frankfurter. A rate that is not stored is missing, as in Rails when the
-  provider does not answer; Rails would fetch it, store it and enqueue
-  `ExchangeRate::BalanceRefresh`. Running the importer (daily market data
-  job) before Go syncs narrows the gap.
 - The `Sync` record's lifecycle (locks, state machine, child syncs) and the
   post sync: see [Go job runner](#go-job-runner).
 - Logging, and Rails' `log_invalid_timezone_once` debug log for a family
@@ -267,12 +265,14 @@ ported, and with them the cron schedule:
   `SyncCleanerJob`, `DataCleanerJob`, `DebugLogCleanupJob`,
   `SessionCleanerJob` (see [Scheduled jobs](#scheduled-jobs));
 - `AutoMatchTransfersJob` and `DataCacheClearJob`;
+- the exchange rate jobs `ImportMarketDataJob` and
+  `ExchangeRateBalanceRefreshJob` (see [Exchange rates](#exchange-rates));
 - the cron schedule itself, taken over from sidekiq-cron (see
   [Cron schedule](#cron-schedule-and-the-handover-from-sidekiq-cron)).
 
 Go runs these when Go enqueues them (its writes, its scheduler, its own
 jobs). What Rails enqueues still runs on Sidekiq, as does every class Go
-has not registered: `DestroyJob`, `UserPurgeJob`, `ImportMarketDataJob`,
+has not registered: `DestroyJob`, `UserPurgeJob`,
 the logo jobs, `CategorizeTransactionsJob` and the rest. Off by default:
 then every job is enqueued into Rails' Sidekiq and sidekiq-cron runs the
 schedule, as before.
@@ -373,8 +373,9 @@ report for a job waiting longer than an hour, `Family::Syncer` (child syncs
 for active Enable Banking items and manual accounts, cancel checks, then
 auto-match, the Brandfetch logo backfill for provider merchants and
 `CategorizeTransactionsJob`), `Account::Syncer` (balances through
-`internal/balance` in the family's zone, then auto-match from the window
-start), `EnableBankingItem::Syncer` around an `ItemImporter` (child account
+`Account::MarketDataImporter` (rescued and logged, as Rails does), then
+`internal/balance` in the family's zone with rates fetched on demand, then
+auto-match from the window start), `EnableBankingItem::Syncer` around an `ItemImporter` (child account
 syncs, post-sync, the full-history follow-up), and `EntryScheduledSyncJob`.
 
 Handed to Sidekiq (`syncs.handOffReason`), when the sync is pending:
@@ -384,9 +385,9 @@ Handed to Sidekiq (`syncs.handOffReason`), when the sync is pending:
   Banking item syncs, and family syncs with an active item, run in Go. A
   runner built without an `ItemImporter` (`syncs.Config.ItemImporter` nil)
   still hands those to Sidekiq;
-- an account that needs exchange rates (an entry in another currency, or an
-  account currency other than the family's): `Account::MarketDataImporter`
-  calls Frankfurter, which Go does not;
+- an account that needs exchange rates, only when the runner is built
+  without an exchange rate service (`syncs.Config.ExchangeRates` nil);
+  `visst-api` wires one, so these run in Go;
 - a family whose time zone ActiveSupport does not know (Rails logs it and
   runs in UTC);
 - a family sync whose logo backfill would read a merchant website Go cannot
@@ -581,6 +582,91 @@ child Go runs may finalize a parent Rails started and run its post-sync in
 Go (and the other way round); `TRANSFER_MATCH_EXCHANGE_RATE_TOLERANCE`
 must be the same for both; Go reads the family zone from Go's tzdata,
 Rails from `tzinfo-data`.
+
+## Exchange rates
+
+`internal/exchangerates` ports what Rails does to get and store rates:
+
+- `Provider::Frankfurter` (with `RateLimitable` and `RateValidation`):
+  `FRANKFURTER_URL` or `https://api.frankfurter.dev/v2`, the same paths,
+  query, headers (Faraday's user agent) and timeouts (20 s, 5 s to
+  connect); Faraday's retry (3 retries, 0.5 s doubling with
+  jitter) only on timeouts and refused connections, never on 429 or 5xx;
+  the answer read as Ruby's `JSON.parse` and `to_f`/`Date.parse` read it;
+  invalid rates logged as the `exchange_rates` debug log entry. The pacing
+  between requests is per client, as in Rails (a new client per call, so in
+  practice no wait).
+- `ExchangeRate::Importer`: the clamped start, the start rate from the
+  database or the provider, the gap fill (last observation carried forward,
+  weekends and holidays), the inverse pairs (`1 / rate` rounded to 12
+  places), upserts in batches of 200 with Rails' SQL (`updated_at` only when
+  the rate changed) and `ExchangeRate::BalanceRefresh` for the inserted rows.
+  Values are Ruby's: a Float rate becomes a decimal as `Float#to_d` does
+  (`values_test.go` checks 615 values Ruby produced).
+- `ExchangeRate::Provided`: `import_provider_rates` under Rails' cache lock
+  (`exchange_rate_import:FROM:TO:START` in `Rails.cache`'s Redis, written in
+  Rails' cache entry format, so the two lock each other out) and
+  `find_or_fetch_rate`'s provider step: fetch, `find_or_create_by!`, and
+  `ExchangeRateBalanceRefreshJob` after the commit (also when the row was
+  already there, as Rails does).
+- `ExchangeRate::BalanceRefresh` and `ExchangeRateBalanceRefreshJob`: the
+  accounts with entries on or after each stored rate's date, a full resync
+  flagged on a running sync, a new account sync otherwise.
+- `MarketDataImporter` and `ImportMarketDataJob` (full and snapshot modes,
+  every pair the families' accounts and entries need) and
+  `Account::MarketDataImporter` in account syncs.
+
+Go enqueues `ImportMarketDataJob` and `ExchangeRateBalanceRefreshJob` on
+its own queue (`jobqueue.Router.EnqueueImportMarketDataJob`, enqueued as
+Rails would with the zone); with `GO_JOBS` off a job left there goes to
+Sidekiq with Rails' arguments (`ExchangeRateBalanceRefreshJob`'s date and
+time serializers included). Both classes are registered with
+`jobqueue.Register` in `internal/jobqueue/jobs_rates.go`, `FromRails`
+included (sidekiq-cron's string-keyed options or symbol keys, a String or
+Symbol mode), so any enqueue through the router's `Enqueue`, a Go
+scheduler's market data tick included, puts them on Go's queue. Without a Go
+scheduler, Rails' cron still enqueues its own `ImportMarketDataJob` on
+Sidekiq. Handed back to Sidekiq, `ImportMarketDataJob`'s options go as
+sidekiq-cron writes them (string keys), whatever keys Rails used.
+
+Not ported: the provider-down guard (`PROVIDER_DOWN_KEY`) and `rates_for`
+used by request paths that stay on Rails, `Family::MarketDataRefresher`,
+Sentry reporting and logging. `Date.parse` is ported for the forms
+Frankfurter sends (ISO and compact dates); others are skipped as unparsable.
+An error enqueuing the refresh job is logged with Go's text.
+
+### Compare with Rails
+
+`cmd/synccompare -scenarios cmd/synccompare/scenarios-rates.yml` runs the
+rate scenarios against a fake Frankfurter the tool starts (`-fake-frankfurter`,
+default `127.0.0.1:33025`; Rails at `/rails`, Go at `/go`, canned answers per
+scenario, every request recorded and compared). The Rails container
+(`wc.sh up-rates`, `visst-wc-rails-rates` on :33024) mounts
+`writecompare/frankfurter_base_url.rb`, which stops Rails from booting
+unless `FRANKFURTER_URL` points at the fake; the runner refuses too, and the
+Go side only gets the fake's URL, so no run reaches the real Frankfurter.
+
+```sh
+writecompare/wc.sh up-rates
+go run ./cmd/synccompare -scenarios cmd/synccompare/scenarios-rates.yml \
+  -rails-container visst-wc-rails-rates \
+  -rails-db 'postgres://visst:spike@localhost:55432/wc_rails_split?sslmode=disable' \
+  -go-db 'postgres://visst:spike@localhost:55432/wc_go_split?sslmode=disable' \
+  -rails-redis redis://localhost:36379/4 -go-redis redis://localhost:36379/5
+```
+
+The scenarios cover gaps over weekends, rates already stored (equal and
+changed), the start rate from the database and from the provider, inverse
+pairs, 429, 500, a timeout with Faraday's retries, an answer that is not
+JSON, odd values (strings, integers, zero, nulls), an unsupported currency,
+foreign-currency account syncs fetching missing rates on demand (with the
+refresh job and its account syncs), the refresh job with a running sync and
+in a family zone, and the market data job in both modes with several pairs.
+
+Risks: like Rails, an on-demand fetch is an HTTP request inside the balance
+transaction (up to 20 s plus retries per missing day). The sidekiq-cron
+arguments are taken as string-keyed (`{"mode" => "full"}`), as the schedule
+writes them.
 
 ## Enable Banking import
 

@@ -34,7 +34,17 @@ type Options struct {
 	Today Date
 	// Now is Time.now for timestamps; time.Now when nil.
 	Now func() time.Time
+	// FetchRate is the provider step of ExchangeRate.find_or_fetch_rate,
+	// asked when no usable rate is stored for the day or the five days
+	// before it. Nil leaves such an entry without a rate, as when the
+	// provider does not answer.
+	FetchRate RateFetcher
 }
+
+// RateFetcher asks the exchange rate provider for the rate from one
+// currency into another on a day, stores it, and returns the rate Money
+// multiplies by; nil when the provider has none.
+type RateFetcher func(ctx context.Context, from, to string, date Date) (*decimal.Decimal, error)
 
 type Result struct {
 	Strategy    Strategy
@@ -83,6 +93,7 @@ func Materialize(ctx context.Context, q *store.Queries, accountID string, opts O
 		return Result{}, err
 	}
 	a.now = railsNow(opts.Now)
+	a.fetchRate = opts.FetchRate
 	m := materializer{account: a, strategy: strategy, windowStart: opts.WindowStartDate}
 	return m.run(ctx)
 }
