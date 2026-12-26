@@ -201,8 +201,11 @@ func (s *Scheduler) claim(ctx context.Context, entry Entry, tick time.Time) (boo
 		return false, nil, fmt.Errorf("record tick: %w", err)
 	}
 	claimed, err := s.claimInSidekiqCron(ctx, entry.Name, tick)
-	if err != nil || !claimed {
-		return false, nil, errors.Join(err, commit(ctx, tx))
+	if err != nil {
+		return false, nil, err
+	}
+	if !claimed {
+		return false, nil, commit(ctx, tx)
 	}
 	committed := false
 	defer func() {
