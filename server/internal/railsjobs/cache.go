@@ -3,6 +3,8 @@ package railsjobs
 import (
 	"context"
 	"fmt"
+	"strings"
+	"time"
 )
 
 // DeleteCache removes a Rails.cache entry. Rails' cache is a
@@ -13,4 +15,31 @@ func (c *Client) DeleteCache(ctx context.Context, key string) error {
 		return fmt.Errorf("railsjobs: delete cache %s: %w", key, err)
 	}
 	return nil
+}
+
+// IncrementCache is Rails.cache.increment(key, 1, expires_in:) on the
+// redis_cache_store: INCRBY, then an expiry that only a new counter gets
+// (EXPIRE NX, or a TTL check before Redis 7, as Rails falls back to). The
+// counter is a plain Redis integer, which Rails reads back as it is.
+func (c *Client) IncrementCache(ctx context.Context, key string, expiresIn time.Duration) (int64, error) {
+	pipe := c.redis.Pipeline()
+	count := pipe.IncrBy(ctx, key, 1)
+	expire := pipe.ExpireNX(ctx, key, expiresIn)
+	_, err := pipe.Exec(ctx)
+	if err == nil {
+		return count.Val(), nil
+	}
+	if count.Err() != nil || !strings.Contains(strings.ToLower(expire.Err().Error()), "syntax") {
+		return 0, fmt.Errorf("railsjobs: increment cache %s: %w", key, err)
+	}
+	ttl, err := c.redis.TTL(ctx, key).Result()
+	if err != nil {
+		return 0, fmt.Errorf("railsjobs: ttl of %s: %w", key, err)
+	}
+	if ttl < 0 {
+		if err := c.redis.Expire(ctx, key, expiresIn).Err(); err != nil {
+			return 0, fmt.Errorf("railsjobs: expire %s: %w", key, err)
+		}
+	}
+	return count.Val(), nil
 }

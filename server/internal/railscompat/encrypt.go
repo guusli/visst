@@ -27,6 +27,21 @@ var ErrCompressedDeterministic = errors.New("a deterministic value this long is 
 // deterministic column derives the IV from the value, so equal values give
 // equal ciphertexts; any other column gets a random IV.
 func (d *Decryptor) Encrypt(plain string, deterministic bool) (string, error) {
+	return d.encrypt(plain, deterministic, "")
+}
+
+// EncryptBinary encrypts a value Rails holds as a binary (ASCII-8BIT)
+// string, such as a request header: the payload names that encoding, so
+// Rails reads it back as binary. Columns of this kind are never
+// deterministic in this app.
+func (d *Decryptor) EncryptBinary(plain string) (string, error) {
+	return d.encrypt(plain, false, BinaryEncoding)
+}
+
+// BinaryEncoding is Ruby's name for the encoding of binary strings.
+const BinaryEncoding = "ASCII-8BIT"
+
+func (d *Decryptor) encrypt(plain string, deterministic bool, encoding string) (string, error) {
 	key := d.keys[0]
 	if deterministic {
 		key = d.keys[1]
@@ -45,7 +60,7 @@ func (d *Decryptor) Encrypt(plain string, deterministic bool) (string, error) {
 	}
 	sealed := gcm.Seal(nil, iv, clear, nil)
 	body, tag := sealed[:len(sealed)-gcm.Overhead()], sealed[len(sealed)-gcm.Overhead():]
-	return encodeEncryptedPayload(body, iv, tag, compressed)
+	return encodeEncryptedPayload(body, iv, tag, encoding, compressed)
 }
 
 func compressIfWorthIt(plain string, deterministic bool) ([]byte, bool, error) {
@@ -80,10 +95,14 @@ func encryptionIV(key, clear []byte, deterministic bool) ([]byte, error) {
 }
 
 // encodeEncryptedPayload is ActiveRecord::Encryption::MessageSerializer#dump:
-// the headers in the order Rails writes them.
-func encodeEncryptedPayload(body, iv, tag []byte, compressed bool) (string, error) {
+// the headers in the order Rails writes them. The encoding is left out for
+// UTF-8, as Rails does.
+func encodeEncryptedPayload(body, iv, tag []byte, encoding string, compressed bool) (string, error) {
 	encode := base64.StdEncoding.EncodeToString
 	headers := fmt.Sprintf(`"iv":%q,"at":%q`, encode(iv), encode(tag))
+	if encoding != "" {
+		headers += fmt.Sprintf(`,"e":%q`, encode([]byte(encoding)))
+	}
 	if compressed {
 		headers += `,"c":true`
 	}

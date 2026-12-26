@@ -150,3 +150,16 @@ func assertJSON(t *testing.T, got, want any) {
 		t.Errorf("\n got: %s\nwant: %s", gotJSON, wantJSON)
 	}
 }
+
+func TestBcryptDigestsCompareByCostAndPassword(t *testing.T) {
+	n := testNormalizer(t, time.Now())
+	n.passwords = []string{"Other1!", "OldPassw0rd!"}
+	digest := "$2a$04$BZ0SBN.Jrs373iM00ez35uvNvfCSXbB7NKvk.U8UI7fwgv5bLm/O2"
+	if got := n.text(digest, true); got != `<bcrypt $2a$04$ of "OldPassw0rd!">` {
+		t.Errorf("known password: got %q", got)
+	}
+	n.passwords = nil
+	if got := n.text(digest, true); got != "<bcrypt $2a$04$ of an unknown password>" {
+		t.Errorf("unknown password: got %q", got)
+	}
+}

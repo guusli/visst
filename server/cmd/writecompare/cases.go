@@ -26,6 +26,16 @@ type Case struct {
 	DropCookies []string `yaml:"drop_cookies"`
 	// SetupSQL runs on both copies after the reset, before the request.
 	SetupSQL string `yaml:"setup_sql"`
+	// AfterSignInSQL runs on both copies after signing in, for state the
+	// sign-in would undo or refuse, such as an expired session.
+	AfterSignInSQL string `yaml:"after_sign_in_sql"`
+	// SetupRedis are Redis commands run on both Redis DBs after signing in,
+	// such as a rate-limit counter: [[SET, "rate-limit:...", "10", EX, "60"]].
+	SetupRedis [][]string `yaml:"setup_redis"`
+	// BcryptPasswords are the passwords a bcrypt digest in the effects is
+	// checked against: a digest becomes <bcrypt $2a$12$ of "password">, or
+	// <bcrypt $2a$12$ of an unknown password>, since its salt is random.
+	BcryptPasswords []string `yaml:"bcrypt_passwords"`
 	// IgnoreColumns ("table.column") are left out of the database comparison.
 	IgnoreColumns []string `yaml:"ignore_columns"`
 	// IgnoreBody are paths ("details.token", "items[].id") left out of the
@@ -79,6 +89,11 @@ func (c Case) validate() error {
 		return fmt.Errorf("method and path are required")
 	case !strings.HasPrefix(c.Path, "/"):
 		return fmt.Errorf("path must start with /")
+	}
+	for _, command := range c.SetupRedis {
+		if len(command) == 0 {
+			return fmt.Errorf("setup_redis has an empty command")
+		}
 	}
 	for _, column := range c.IgnoreColumns {
 		if !strings.Contains(column, ".") {

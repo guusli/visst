@@ -1,0 +1,481 @@
+# Account and auth writes: PUT /me/password, DELETE /session, DELETE /me and
+# PATCH /me with a new email address. See README.md next to this file.
+# Fixture ids (visst_spike): the Dylan family 0b631e3a-…; admin Bob Dylan
+# e9de5199-… (session aa67c98c-…); member Jakob Dylan d89a82f3-… (session
+# 7be33402-…); another family e399eaed-… with its own users and the only
+# super admin aa15c1ed-….
+#
+# Password changes set a known digest first (cost 4, as the fixtures have)
+# and name digests by the password they match (bcrypt_passwords), since
+# their salt is random: Rails writes cost 12, and so must Go.
+#
+# SecurityAuditLog stores request.remote_ip. Rails sees the Docker gateway
+# as the peer, Go sees localhost: both are trusted proxies, so with an
+# X-Forwarded-For header both take the client's address from it. Without
+# one they would differ, which is why every successful change sends it.
+#
+# The rate limit (10 a minute per user) counts in Rails.cache, the Redis of
+# REDIS_URL: the key rate-limit:api/v1/me:USER_ID, compared as any Redis
+# key, expiry included.
+x-fixtures:
+  old_password: &old_password |
+    UPDATE users SET password_digest = '$2a$04$BZ0SBN.Jrs373iM00ez35uvNvfCSXbB7NKvk.U8UI7fwgv5bLm/O2'
+    WHERE id IN ('e9de5199-45cd-5b37-9e49-6ee5cd75a55b', 'd89a82f3-8140-56df-95b8-e286c0cf8e8e');
+  other_sessions: &other_sessions |
+    UPDATE users SET password_digest = '$2a$04$BZ0SBN.Jrs373iM00ez35uvNvfCSXbB7NKvk.U8UI7fwgv5bLm/O2'
+    WHERE id IN ('e9de5199-45cd-5b37-9e49-6ee5cd75a55b', 'd89a82f3-8140-56df-95b8-e286c0cf8e8e');
+    UPDATE users SET sessions_count = 3 WHERE id = 'e9de5199-45cd-5b37-9e49-6ee5cd75a55b';
+    INSERT INTO sessions (id, user_id, user_agent, ip_address, created_at, updated_at) VALUES
+      ('11111111-2222-4333-8444-00000000a001', 'e9de5199-45cd-5b37-9e49-6ee5cd75a55b', 'phone', '10.0.0.5', '2026-12-01 08:00:00', '2026-12-20 09:30:00'),
+      ('11111111-2222-4333-8444-00000000a002', 'e9de5199-45cd-5b37-9e49-6ee5cd75a55b', 'laptop', '10.0.0.6', '2026-11-02 18:00:00', '2026-12-19 07:15:00'),
+      ('11111111-2222-4333-8444-00000000a003', 'd89a82f3-8140-56df-95b8-e286c0cf8e8e', 'member phone', '10.0.0.7', '2026-12-05 12:00:00', '2026-12-21 22:45:00');
+    INSERT INTO web_push_subscriptions (id, session_id, user_id, endpoint, endpoint_digest, p256dh, auth, created_at, updated_at)
+    VALUES ('11111111-2222-4333-8444-00000000a0f1', '11111111-2222-4333-8444-00000000a001', 'e9de5199-45cd-5b37-9e49-6ee5cd75a55b',
+      'https://push.example/1', 'digest-1', 'k', 'a', '2026-12-01 08:00:00', '2026-12-01 08:00:00');
+  email_unconfirmed: &email_unconfirmed |
+    INSERT INTO settings (var, value, created_at, updated_at) VALUES ('require_email_confirmation', E'--- false\n', '2026-12-01 08:00:00', '2026-12-01 08:00:00');
+  admin_alone: &admin_alone |
+    UPDATE users SET family_id = 'e399eaed-c2b1-5fd8-848f-7700a53754dc' WHERE id = 'd89a82f3-8140-56df-95b8-e286c0cf8e8e';
+
+cases:
+  # --------------------------------------------------------- PUT /me/password
+  - name: "password: change ends the other sessions (admin)"
+    cookie: admin
+    method: PUT
+    path: /api/v1/me/password
+    body: { password: "NewPassw0rd!", current_password: "OldPassw0rd!" }
+    headers: { X-Forwarded-For: "203.0.113.7" }
+    setup_sql: *other_sessions
+    bcrypt_passwords: ["NewPassw0rd!", "OldPassw0rd!"]
+
+  - name: "password: change (member)"
+    cookie: member
+    method: PUT
+    path: /api/v1/me/password
+    body: { password: "Member#Pass9", current_password: "OldPassw0rd!" }
+    headers: { X-Forwarded-For: "198.51.100.23" }
+    setup_sql: *other_sessions
+    bcrypt_passwords: ["Member#Pass9", "OldPassw0rd!"]
+
+  - name: "password: change as a guest"
+    cookie: member
+    method: PUT
+    path: /api/v1/me/password
+    body: { password: "Guest#Pass9", current_password: "OldPassw0rd!" }
+    headers: { X-Forwarded-For: "198.51.100.23" }
+    setup_sql: |
+      UPDATE users SET role = 'guest' WHERE id = 'd89a82f3-8140-56df-95b8-e286c0cf8e8e';
+      UPDATE users SET password_digest = '$2a$04$BZ0SBN.Jrs373iM00ez35uvNvfCSXbB7NKvk.U8UI7fwgv5bLm/O2' WHERE id = 'd89a82f3-8140-56df-95b8-e286c0cf8e8e';
+    bcrypt_passwords: ["Guest#Pass9", "OldPassw0rd!"]
+
+  - name: "password: forwarded chain, proxies skipped, long user agent (admin)"
+    cookie: admin
+    method: PUT
+    path: /api/v1/me/password
+    body: { password: "NewPassw0rd!", current_password: "OldPassw0rd!" }
+    headers:
+      X-Forwarded-For: "198.51.100.1, 203.0.113.9,10.1.2.3 192.168.1.1"
+      User-Agent: "Mozilla/5.0 åäö 0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789"
+    setup_sql: *old_password
+    bcrypt_passwords: ["NewPassw0rd!", "OldPassw0rd!"]
+
+  - name: "password: only trusted proxies forwarded, empty user agent (admin)"
+    cookie: admin
+    method: PUT
+    path: /api/v1/me/password
+    body: { password: "NewPassw0rd!", current_password: "OldPassw0rd!" }
+    headers: { X-Forwarded-For: "10.9.8.7", User-Agent: "" }
+    setup_sql: *old_password
+    bcrypt_passwords: ["NewPassw0rd!", "OldPassw0rd!"]
+
+  - name: "password: confirmation is not checked (admin)"
+    cookie: admin
+    method: PUT
+    path: /api/v1/me/password
+    body: { password: "NewPassw0rd!", current_password: "OldPassw0rd!", password_confirmation: "Something else" }
+    headers: { X-Forwarded-For: "203.0.113.7" }
+    setup_sql: *old_password
+    bcrypt_passwords: ["NewPassw0rd!", "OldPassw0rd!"]
+
+  - name: "password: 72 bytes, current password past 72 bytes is cut (admin)"
+    cookie: admin
+    method: PUT
+    path: /api/v1/me/password
+    body: { password: "Åb1!Åb1!Åb1!Åb1!Åb1!Åb1!Åb1!Åb1!Åb1!Åb1!Åb1!Åb1!Åb1!Xyz12!!", current_password: "Aa1!Aa1!Aa1!Aa1!Aa1!Aa1!Aa1!Aa1!Aa1!Aa1!Aa1!Aa1!Aa1!Aa1!Aa1!Aa1!Aa1!Aa1!XYZ" }
+    headers: { X-Forwarded-For: "203.0.113.7" }
+    setup_sql: |
+      UPDATE users SET password_digest = '$2a$04$SfPpDAFaKMNslomJgQjdRO504c6bAyRhsWO2JfQ/7RE44xQEZyMP6' WHERE id = 'e9de5199-45cd-5b37-9e49-6ee5cd75a55b';
+    bcrypt_passwords: ["Åb1!Åb1!Åb1!Åb1!Åb1!Åb1!Åb1!Åb1!Åb1!Åb1!Åb1!Åb1!Åb1!Xyz12!!", "Aa1!Aa1!Aa1!Aa1!Aa1!Aa1!Aa1!Aa1!Aa1!Aa1!Aa1!Aa1!Aa1!Aa1!Aa1!Aa1!Aa1!Aa1!"]
+
+  - name: "password: wrong current password (admin)"
+    cookie: admin
+    method: PUT
+    path: /api/v1/me/password
+    body: { password: "NewPassw0rd!", current_password: "oldpassw0rd!" }
+    setup_sql: *other_sessions
+
+  - name: "password: empty current password (member)"
+    cookie: member
+    method: PUT
+    path: /api/v1/me/password
+    body: { password: "NewPassw0rd!", current_password: "" }
+    setup_sql: *old_password
+
+  - name: "password: user without a password (member)"
+    cookie: member
+    method: PUT
+    path: /api/v1/me/password
+    body: { password: "NewPassw0rd!", current_password: "" }
+    setup_sql: UPDATE users SET password_digest = NULL WHERE id = 'd89a82f3-8140-56df-95b8-e286c0cf8e8e';
+
+  - name: "password: blank (admin)"
+    cookie: admin
+    method: PUT
+    path: /api/v1/me/password
+    body: { password: "   ", current_password: "OldPassw0rd!" }
+    setup_sql: *old_password
+
+  - name: "password: empty (admin)"
+    cookie: admin
+    method: PUT
+    path: /api/v1/me/password
+    body: { password: "", current_password: "OldPassw0rd!" }
+    setup_sql: *old_password
+
+  - name: "password: too short (admin)"
+    cookie: admin
+    method: PUT
+    path: /api/v1/me/password
+    body: { password: "Ab1!xyz", current_password: "OldPassw0rd!" }
+    setup_sql: *old_password
+
+  - name: "password: seven characters of more bytes is too short (admin)"
+    cookie: admin
+    method: PUT
+    path: /api/v1/me/password
+    body: { password: "Åäö1!aB", current_password: "OldPassw0rd!" }
+    setup_sql: *old_password
+
+  - name: "password: 73 bytes is too long (admin)"
+    cookie: admin
+    method: PUT
+    path: /api/v1/me/password
+    body: { password: "Aa1!Aa1!Aa1!Aa1!Aa1!Aa1!Aa1!Aa1!Aa1!Aa1!Aa1!Aa1!Aa1!Aa1!Aa1!Aa1!Aa1!Aa1!x", current_password: "OldPassw0rd!" }
+    setup_sql: *old_password
+
+  - name: "password: emoji push it past 72 bytes (member)"
+    cookie: member
+    method: PUT
+    path: /api/v1/me/password
+    body: { password: "Aa1!😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀", current_password: "OldPassw0rd!" }
+    setup_sql: *old_password
+
+  - name: "password: no case, number or special character (admin)"
+    cookie: admin
+    method: PUT
+    path: /api/v1/me/password
+    body: { password: "abcdefgh", current_password: "OldPassw0rd!" }
+    setup_sql: *old_password
+
+  - name: "password: non-ASCII letters and digits do not count (admin)"
+    cookie: admin
+    method: PUT
+    path: /api/v1/me/password
+    body: { password: "ÅÄÖåäö١٢٣-_", current_password: "OldPassw0rd!" }
+    setup_sql: *old_password
+
+  - name: "password: every error at once (member)"
+    cookie: member
+    method: PUT
+    path: /api/v1/me/password
+    body: { password: "abc", current_password: "nope" }
+    setup_sql: *old_password
+
+  - name: "password: not text (admin)"
+    cookie: admin
+    method: PUT
+    path: /api/v1/me/password
+    body: { password: 12345678, current_password: "OldPassw0rd!" }
+    setup_sql: *old_password
+
+  - name: "password: current password missing (admin)"
+    cookie: admin
+    method: PUT
+    path: /api/v1/me/password
+    body: { password: "NewPassw0rd!" }
+    setup_sql: *old_password
+
+  - name: "password: current password not text, password checked first (admin)"
+    cookie: admin
+    method: PUT
+    path: /api/v1/me/password
+    body: { password: null, current_password: 5 }
+    setup_sql: *old_password
+
+  - name: "password: blank password checked after current password (admin)"
+    cookie: admin
+    method: PUT
+    path: /api/v1/me/password
+    body: { password: " ", current_password: ["x"] }
+    setup_sql: *old_password
+
+  - name: "password: empty body (member)"
+    cookie: member
+    method: PUT
+    path: /api/v1/me/password
+
+  - name: "password: tenth request in the minute still counts (admin)"
+    cookie: admin
+    method: PUT
+    path: /api/v1/me/password
+    body: { password: "short", current_password: "OldPassw0rd!" }
+    setup_sql: *old_password
+    setup_redis:
+      - [SET, "rate-limit:api/v1/me:e9de5199-45cd-5b37-9e49-6ee5cd75a55b", "9", EX, "60"]
+
+  - name: "password: rate limited before the params (admin)"
+    cookie: admin
+    method: PUT
+    path: /api/v1/me/password
+    body: { password: "NewPassw0rd!", current_password: "OldPassw0rd!" }
+    headers: { X-Forwarded-For: "203.0.113.7" }
+    setup_sql: *old_password
+    setup_redis:
+      - [SET, "rate-limit:api/v1/me:e9de5199-45cd-5b37-9e49-6ee5cd75a55b", "10", EX, "60"]
+
+  - name: "password: rate limit is per user (member)"
+    cookie: member
+    method: PUT
+    path: /api/v1/me/password
+    body: { password: "short", current_password: "OldPassw0rd!" }
+    setup_sql: *old_password
+    setup_redis:
+      - [SET, "rate-limit:api/v1/me:e9de5199-45cd-5b37-9e49-6ee5cd75a55b", "50", EX, "60"]
+
+  - name: "password: counter without expiry gets one (admin)"
+    cookie: admin
+    method: PUT
+    path: /api/v1/me/password
+    body: { password: "x", current_password: "OldPassw0rd!" }
+    setup_sql: *old_password
+    setup_redis:
+      - [SET, "rate-limit:api/v1/me:e9de5199-45cd-5b37-9e49-6ee5cd75a55b", "3"]
+
+  - name: "password: without CSRF token, not counted (admin)"
+    cookie: admin
+    method: PUT
+    path: /api/v1/me/password
+    body: { password: "NewPassw0rd!", current_password: "OldPassw0rd!" }
+    headers: { X-CSRF-Token: "" }
+    setup_sql: *old_password
+
+  - name: "password: other Origin (admin)"
+    cookie: admin
+    method: PUT
+    path: /api/v1/me/password
+    body: { password: "NewPassw0rd!", current_password: "OldPassw0rd!" }
+    headers: { Origin: "http://evil.example" }
+    setup_sql: *old_password
+
+  - name: "password: without session cookie (admin)"
+    cookie: admin
+    method: PUT
+    path: /api/v1/me/password
+    body: { password: "NewPassw0rd!", current_password: "OldPassw0rd!" }
+    drop_cookies: [session_token]
+    setup_sql: *old_password
+
+  - name: "password: expired session is destroyed (admin)"
+    cookie: admin
+    method: PUT
+    path: /api/v1/me/password
+    body: { password: "NewPassw0rd!", current_password: "OldPassw0rd!" }
+    setup_sql: |
+      UPDATE users SET password_digest = '$2a$04$BZ0SBN.Jrs373iM00ez35uvNvfCSXbB7NKvk.U8UI7fwgv5bLm/O2' WHERE id = 'e9de5199-45cd-5b37-9e49-6ee5cd75a55b';
+      UPDATE users SET sessions_count = 1 WHERE id = 'e9de5199-45cd-5b37-9e49-6ee5cd75a55b';
+    after_sign_in_sql: UPDATE sessions SET updated_at = '2026-11-20 10:00:00' WHERE id = 'aa67c98c-d81f-5a9c-b0bc-26caa0051aea';
+
+  - name: "password: session of an inactive user is destroyed (member)"
+    cookie: member
+    method: PUT
+    path: /api/v1/me/password
+    body: { password: "NewPassw0rd!", current_password: "OldPassw0rd!" }
+    after_sign_in_sql: UPDATE users SET active = false WHERE id = 'd89a82f3-8140-56df-95b8-e286c0cf8e8e';
+
+  # ------------------------------------------------------------ DELETE /session
+  - name: "session: sign out keeps other sessions (admin)"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/session
+    setup_sql: *other_sessions
+
+  - name: "session: sign out (member)"
+    cookie: member
+    method: DELETE
+    path: /api/v1/session
+
+  - name: "session: sign out as a guest"
+    cookie: member
+    method: DELETE
+    path: /api/v1/session
+    setup_sql: UPDATE users SET role = 'guest' WHERE id = 'd89a82f3-8140-56df-95b8-e286c0cf8e8e';
+
+  - name: "session: sign out with a body (admin)"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/session
+    body: { anything: 1 }
+
+  - name: "session: without CSRF token (admin)"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/session
+    headers: { X-CSRF-Token: "" }
+
+  - name: "session: without session cookie (admin)"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/session
+    drop_cookies: [session_token]
+
+  - name: "session: expired session (member)"
+    cookie: member
+    method: DELETE
+    path: /api/v1/session
+    after_sign_in_sql: UPDATE sessions SET updated_at = now() - interval '30 days 1 minute' WHERE id = '7be33402-ded6-4fd8-b4b1-4d4aa9aa22a9';
+
+  # ---------------------------------------------------------------- DELETE /me
+  - name: "deactivate: member, purge job, signed out"
+    cookie: member
+    method: DELETE
+    path: /api/v1/me
+    setup_sql: *other_sessions
+
+  - name: "deactivate: guest"
+    cookie: member
+    method: DELETE
+    path: /api/v1/me
+    setup_sql: UPDATE users SET role = 'guest' WHERE id = 'd89a82f3-8140-56df-95b8-e286c0cf8e8e';
+
+  - name: "deactivate: admin with other users is refused"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/me
+
+  - name: "deactivate: admin alone in the family"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/me
+    setup_sql: *admin_alone
+
+  - name: "deactivate: super admin alone, another super admin left"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/me
+    setup_sql: |
+      UPDATE users SET family_id = 'e399eaed-c2b1-5fd8-848f-7700a53754dc' WHERE id = 'd89a82f3-8140-56df-95b8-e286c0cf8e8e';
+      UPDATE users SET role = 'super_admin' WHERE id = 'e9de5199-45cd-5b37-9e49-6ee5cd75a55b';
+
+  - name: "deactivate: last super admin is refused"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/me
+    setup_sql: |
+      UPDATE users SET family_id = 'e399eaed-c2b1-5fd8-848f-7700a53754dc' WHERE id = 'd89a82f3-8140-56df-95b8-e286c0cf8e8e';
+      UPDATE users SET role = 'super_admin' WHERE id = 'e9de5199-45cd-5b37-9e49-6ee5cd75a55b';
+      UPDATE users SET active = false WHERE id = 'aa15c1ed-1d58-5577-a6cb-caf5ff1fa5e1';
+
+  - name: "deactivate: last super admin with other users, both errors"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/me
+    setup_sql: |
+      UPDATE users SET role = 'super_admin' WHERE id = 'e9de5199-45cd-5b37-9e49-6ee5cd75a55b';
+      UPDATE users SET active = false WHERE id = 'aa15c1ed-1d58-5577-a6cb-caf5ff1fa5e1';
+
+  - name: "deactivate: without CSRF token (member)"
+    cookie: member
+    method: DELETE
+    path: /api/v1/me
+    headers: { X-CSRF-Token: "" }
+
+  - name: "deactivate: without session cookie (member)"
+    cookie: member
+    method: DELETE
+    path: /api/v1/me
+    drop_cookies: [session_token]
+
+  - name: "deactivate: expired session (member)"
+    cookie: member
+    method: DELETE
+    path: /api/v1/me
+    after_sign_in_sql: UPDATE sessions SET updated_at = '2026-10-01 00:00:00' WHERE id = '7be33402-ded6-4fd8-b4b1-4d4aa9aa22a9';
+
+  # ------------------------------------------------- PATCH /me with a new email
+  # Self-hosted without required confirmation, User#initiate_email_change
+  # changes the address at once; otherwise Rails emails a confirmation
+  # (EmailConfirmationMailer) and Go hands the request to it.
+  - name: "email: changed at once (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/me
+    body: { email: "  Robert.Zimmerman@Example.com " }
+    setup_sql: *email_unconfirmed
+    ignore_body: [csrf_token]
+
+  - name: "email: with other changes (member)"
+    cookie: member
+    method: PATCH
+    path: /api/v1/me
+    body: { email: "jakob@wallflowers.example", first_name: "Jake", theme: dark }
+    setup_sql: *email_unconfirmed
+    ignore_body: [csrf_token]
+
+  - name: "email: taken by another user (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/me
+    body: { email: "JakobDylan@yahoo.com" }
+    setup_sql: *email_unconfirmed
+
+  - name: "email: taken, the other changes are kept (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/me
+    body: { email: "support@sure.am", last_name: "Zimmerman", ai_enabled: false }
+    setup_sql: *email_unconfirmed
+
+  - name: "email: taken by a row from before encryption (member)"
+    cookie: member
+    method: PATCH
+    path: /api/v1/me
+    body: { email: "legacy@example.com" }
+    setup_sql: |
+      INSERT INTO settings (var, value, created_at, updated_at) VALUES ('require_email_confirmation', E'--- false\n', '2026-12-01 08:00:00', '2026-12-01 08:00:00');
+      INSERT INTO users (id, family_id, email, first_name, role, active, created_at, updated_at)
+      VALUES ('11111111-2222-4333-8444-00000000a0e1', 'e399eaed-c2b1-5fd8-848f-7700a53754dc', 'legacy@example.com', 'Legacy', 'member', true, '2026-12-01 08:00:00', '2026-12-01 08:00:00');
+
+  - name: "email: bad default period stops it first (member)"
+    cookie: member
+    method: PATCH
+    path: /api/v1/me
+    body: { email: "new@example.com", default_period: "forever" }
+    setup_sql: *email_unconfirmed
+
+  - name: "email: pending unconfirmed address is kept (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/me
+    body: { email: "new@example.com" }
+    setup_sql: |
+      INSERT INTO settings (var, value, created_at, updated_at) VALUES ('require_email_confirmation', E'--- false\n', '2026-12-01 08:00:00', '2026-12-01 08:00:00');
+      UPDATE users SET unconfirmed_email = 'pending@example.com' WHERE id = 'e9de5199-45cd-5b37-9e49-6ee5cd75a55b';
+    ignore_body: [csrf_token]
+
+  - name: "email: without CSRF token (admin)"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/me
+    body: { email: "new@example.com" }
+    headers: { X-CSRF-Token: "" }
+    setup_sql: *email_unconfirmed

@@ -349,7 +349,13 @@ func (r *runner) prepareCase(ctx context.Context, c Case) (map[string]bool, map[
 		mu.Lock()
 		tokens[s.name], jars[s.name] = token, jar
 		mu.Unlock()
-		return s.flushRedis(ctx)
+		if err := s.flushRedis(ctx); err != nil {
+			return err
+		}
+		if err := s.runRedis(ctx, c.SetupRedis); err != nil {
+			return err
+		}
+		return s.runSQL(ctx, c.AfterSignInSQL)
 	})
 	return known, tokens, jars, err
 }
@@ -409,6 +415,7 @@ func (r *runner) collect(ctx context.Context, c Case, known map[string]bool, res
 			return err
 		}
 		n := newNormalizer(known, responses[s.name], r.opts.slack, r.decryptor)
+		n.passwords = c.BcryptPasswords
 		e := buildEffects(c, responses[s.name], db, rs, n)
 		mu.Lock()
 		collected[s.name] = e

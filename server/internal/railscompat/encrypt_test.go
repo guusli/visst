@@ -56,3 +56,26 @@ func TestEncryptRefusesLongDeterministic(t *testing.T) {
 		t.Fatalf("got %v", err)
 	}
 }
+
+func TestEncryptBinaryNamesTheEncodingAsRails(t *testing.T) {
+	decryptor := testDecryptor(t)
+	for _, plain := range []string{"203.0.113.7", strings.Repeat("Mozilla/5.0 ", 20)} {
+		encrypted, err := decryptor.EncryptBinary(plain)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(encrypted, `"at":`) || !strings.Contains(encrypted, `,"e":"QVNDSUktOEJJVA=="`) {
+			t.Errorf("headers of %s", encrypted)
+		}
+		if len(plain) > compressionThreshold && !strings.HasSuffix(encrypted, `"e":"QVNDSUktOEJJVA==","c":true}}`) {
+			t.Errorf("compressed headers out of Rails' order: %s", encrypted)
+		}
+		got, deterministic, encoding, err := decryptor.DecryptDetails(encrypted)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got != plain || deterministic || encoding != BinaryEncoding {
+			t.Errorf("round trip of %q gave %q (deterministic %v, encoding %q)", plain, got, deterministic, encoding)
+		}
+	}
+}

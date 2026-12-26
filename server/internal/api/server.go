@@ -117,6 +117,10 @@ func (s *Server) Handler(rails http.Handler) http.Handler {
 	mux.Handle("PATCH /api/v1/server_settings", s.writeRoute(s.updateServerSettings))
 	mux.Handle("POST /api/v1/sync", s.writeRoute(s.createSync))
 	mux.Handle("DELETE /api/v1/sync", s.writeRoute(s.destroySync))
+	// account auth writes
+	mux.Handle("PUT /api/v1/me/password", s.jobsWriteRoute(s.updatePassword))
+	mux.Handle("DELETE /api/v1/me", s.jobsWriteRoute(s.destroyMe))
+	mux.Handle("DELETE /api/v1/session", s.writeRoute(s.destroySession))
 	return mux
 }
 

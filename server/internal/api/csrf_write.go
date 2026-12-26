@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/guusli/visst/server/internal/railscompat"
+	"github.com/guusli/visst/server/internal/store"
 )
 
 const (
@@ -42,9 +43,8 @@ type writeBodyKey struct{}
 //
 // A request Go would not read exactly as Rails does goes to Rails untouched:
 // a query string, a body that is not a JSON object (see parseWriteParams), a
-// Forwarded header, a dot in the path (Rails reads it as a format), a
-// session Rails would destroy (expired, inactive user) and a family whose
-// time zone Rails does not know (it logs that in the database).
+// Forwarded header, a dot in the path (Rails reads it as a format) and a
+// family whose time zone Rails does not know (it logs that in the database).
 func (s *Server) writeRoute(next writeHandler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		original := r.Body
@@ -133,9 +133,10 @@ func (s *Server) handWriteToRails(w http.ResponseWriter, r *http.Request) {
 	s.answerByRails(w, r)
 }
 
-// writeCurrent is authenticate_user! for a write. Rails destroys a session
-// it finds expired or whose user is inactive, and logs a family time zone it
-// does not know; Go leaves those to it.
+// writeCurrent is authenticate_user! for a write. A session that has expired
+// or whose user is inactive is destroyed, as Session.find_active_by_cookie
+// does, and the request is unauthenticated. Rails logs a family time zone it
+// does not know; Go leaves that to it.
 func (s *Server) writeCurrent(r *http.Request) (*Current, error) {
 	sessionID, err := s.sessionIDFromCookie(r)
 	if err != nil {
@@ -152,7 +153,10 @@ func (s *Server) writeCurrent(r *http.Request) (*Current, error) {
 		return nil, fmt.Errorf("load session: %w", err)
 	}
 	if !user.Active || time.Since(user.SessionUpdatedAt.Time) > sessionInactiveAfter {
-		return nil, errLeaveToRails
+		if err := s.destroyStaleSession(r.Context(), sessionID, user.ID); err != nil {
+			return nil, err
+		}
+		return nil, errUnauthenticated
 	}
 	current, err := s.loadCurrent(r)
 	if err != nil {
@@ -162,6 +166,18 @@ func (s *Server) writeCurrent(r *http.Request) (*Current, error) {
 		return nil, errLeaveToRails
 	}
 	return current, nil
+}
+
+// destroyStaleSession is the session_record.destroy! of
+// Session.find_active_by_cookie, with the user's counter cache.
+func (s *Server) destroyStaleSession(ctx context.Context, sessionID, userID string) error {
+	return s.inTx(ctx, func(q *store.Queries) error {
+		deleted, err := q.DeleteSession(ctx, sessionID)
+		if err != nil {
+			return fmt.Errorf("delete stale session: %w", err)
+		}
+		return decrementSessionsCount(ctx, q, userID, deleted)
+	})
 }
 
 // deleteSessionTokenCookie is the cookies.delete(:session_token) of

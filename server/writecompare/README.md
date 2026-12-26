@@ -8,7 +8,8 @@ action it replaces. For each case `cmd/writecompare`:
 2. runs the case's setup SQL on both copies;
 3. signs in on both sides (`GET /api/v1/me` for the CSRF token and the
    refreshed `_sure_session` cookie), then empties the Redis DBs again so only
-   the write's own traces count;
+   the write's own traces count, and runs the case's `setup_redis` and
+   `after_sign_in_sql` (state signing in would refuse or undo);
 4. sends the write to Rails, then to Go;
 5. compares, after normalizing what is random or depends on the moment:
    - the response: status, content type, `Location`, the cookies set (names
@@ -36,6 +37,7 @@ changes mean equal tables.
 | `cases-account.yml` | account, account sync and sharing, and balance update writes. |
 | `cases-household.yml` | `/me`, `/family` (members, invitations, clear_cache), server settings and the family sync writes. |
 | `cases-split.yml` | splitting and unsplitting transactions, and `auto_categorize`. |
+| `cases-auth.yml` | password change (rate limit, audit log, other sessions), sign out, deactivation and email change writes. |
 | `cases-transfer.yml` | transfer link/unlink, pending-duplicate merge and dismiss writes, and deleting transfer legs with fees. |
 | `../cmd/writecompare` | the comparison. |
 | `../internal/railsjobs` | enqueues Active Job jobs into Sidekiq as Rails does, for Go write handlers. |
@@ -123,6 +125,9 @@ cases:
     drop_cookies: [session_token]         # optional: cookies left out of the write (after signing in)
     setup_sql: |                          # optional, runs on both copies after the reset
       UPDATE families SET name = 'X' WHERE id = '0b631e3a-088a-52b3-a227-d61eba1c12fd';
+    after_sign_in_sql: UPDATE sessions SET updated_at = now() - interval '31 days'  # optional, runs after signing in
+    setup_redis: [[SET, "rate-limit:api/v1/me:USER_ID", "10", EX, "60"]]       # optional, Redis commands after signing in
+    bcrypt_passwords: ["NewPassw0rd!"]    # optional: passwords bcrypt digests are named by
     ignore_columns: [tags.color]          # optional: table.column left out of the row comparison
     ignore_body: [color, items[].token]   # optional: response body paths left out
     ignore_paths: ["response set-cookie _sure_session", "db syncs[*].window_start_date"]
@@ -210,6 +215,13 @@ Applied to both sides the same way, so what is left is a real difference:
 - **Encrypted columns** (Active Record encryption, random IV) become
   `<encrypted random: plaintext>` or `<encrypted deterministic: plaintext>`,
   so a Go write that encrypts in the other mode, or not at all, differs.
+- **Encrypted binary values** (Rails writes an `e` header for a string that
+  is not UTF-8, such as a request header) show the encoding:
+  `<encrypted random ASCII-8BIT: plaintext>`.
+- **bcrypt digests** (`has_secure_password`, random salt) become
+  `<bcrypt $2a$12$ of "password">` for the case's `bcrypt_passwords` the
+  digest matches, else `<bcrypt $2a$12$ of an unknown password>`: version,
+  cost and password compare, the salt does not.
 - **Numbers** compare by value (`10.0` and `10`).
 - **Sidekiq**: `jid`, `created_at` and `enqueued_at` (Sidekiq's milliseconds)
   become placeholders, and a non-null `provider_job_id`. Active Job's

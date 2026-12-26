@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"regexp"
@@ -33,8 +34,9 @@ type meChanges struct {
 // optionalText is a value for a column that may become NULL.
 type optionalText struct{ value *string }
 
-// updateMe is MeController#update. A new email address goes to Rails, which
-// sends the confirmation email or changes it, as the server is set up to.
+// updateMe is MeController#update. A new email address is changed as
+// User#initiate_email_change does on a self-hosted server that does not
+// require confirmation; otherwise Rails sends the confirmation email.
 func (s *Server) updateMe(w http.ResponseWriter, r *http.Request, req *writeRequest) {
 	params := req.params
 	current := currentFrom(r.Context())
@@ -43,16 +45,14 @@ func (s *Server) updateMe(w http.ResponseWriter, r *http.Request, req *writeRequ
 		writeError(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
-	if params.has("email") {
-		email, err := emailParam(params)
-		if err != nil {
-			writeError(w, http.StatusUnprocessableEntity, err.Error())
-			return
-		}
-		if email == nil || *email != deref(current.User.Email) {
-			s.handWriteToRails(w, r)
-			return
-		}
+	newEmail, err := s.requestedEmailChange(r.Context(), current, params)
+	if errors.Is(err, errLeaveToRails) {
+		s.handWriteToRails(w, r)
+		return
+	}
+	if err != nil {
+		s.writeFailed(w, r, err)
+		return
 	}
 	hasPicture, err := s.queries.HasProfileImage(r.Context(), current.User.ID)
 	if err != nil {
@@ -71,7 +71,85 @@ func (s *Server) updateMe(w http.ResponseWriter, r *http.Request, req *writeRequ
 		internalError(w, r, err)
 		return
 	}
+	if newEmail != nil && s.writeFailed(w, r, s.changeEmail(r.Context(), current.User.ID, newEmail)) {
+		return
+	}
 	s.renderMe(w, r)
+}
+
+// emailChange is a new address as the email column stores it, and the
+// values the uniqueness validation looks for.
+type emailChange struct {
+	encrypted string
+	lookups   []string
+}
+
+// requestedEmailChange is the email param when it differs from the saved
+// address, nil when there is none. Rails takes the change when it would
+// email a confirmation (errLeaveToRails), and when Go cannot downcase,
+// encrypt or validate the user as Rails does.
+func (s *Server) requestedEmailChange(ctx context.Context, current *Current, params writeParams) (*emailChange, error) {
+	if !params.has("email") {
+		return nil, nil
+	}
+	email, err := emailParam(params)
+	if err != nil {
+		return nil, err
+	}
+	if email == nil {
+		return nil, errLeaveToRails
+	}
+	if *email == deref(current.User.Email) {
+		return nil, nil
+	}
+	confirm, err := s.emailChangeNeedsConfirmation(ctx)
+	if err != nil {
+		return nil, err
+	}
+	_, savable, err := s.userSavableByGo(ctx, current)
+	if err != nil {
+		return nil, err
+	}
+	lookups, ok, err := s.invitationEmailValues(*email)
+	if err != nil {
+		return nil, err
+	}
+	if confirm || !savable || !ok {
+		return nil, errLeaveToRails
+	}
+	return &emailChange{encrypted: lookups[0], lookups: lookups}, nil
+}
+
+// emailChangeNeedsConfirmation is the branch of User#initiate_email_change
+// that sends EmailConfirmationMailer.
+func (s *Server) emailChangeNeedsConfirmation(ctx context.Context) (bool, error) {
+	if !s.config.SelfHosted {
+		return true, nil
+	}
+	settings, err := s.loadRailsSettings(ctx)
+	if err != nil {
+		return false, err
+	}
+	return settings.boolean("require_email_confirmation", envFetch("REQUIRE_EMAIL_CONFIRMATION", "true") == "true"), nil
+}
+
+// changeEmail is update(email:) after the other changes were saved: a
+// taken address fails it alone.
+func (s *Server) changeEmail(ctx context.Context, userID string, change *emailChange) error {
+	return s.inTx(ctx, func(q *store.Queries) error {
+		taken, err := q.EmailTakenByOther(ctx, store.EmailTakenByOtherParams{Emails: change.lookups, ID: userID})
+		if err != nil {
+			return fmt.Errorf("email uniqueness: %w", err)
+		}
+		if taken {
+			return recordInvalid([]string{"Email has already been taken"})
+		}
+		params := store.UpdateUserEmailParams{ID: userID, Email: &change.encrypted, UpdatedAt: pgTimestamp(railsNow())}
+		if err := q.UpdateUserEmail(ctx, params); err != nil {
+			return fmt.Errorf("update email: %w", err)
+		}
+		return nil
+	})
 }
 
 func requestedMeChanges(params writeParams) (meChanges, error) {

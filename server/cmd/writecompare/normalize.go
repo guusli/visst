@@ -9,12 +9,14 @@ import (
 	"time"
 
 	"github.com/shopspring/decimal"
+	"golang.org/x/crypto/bcrypt"
 
 	"github.com/guusli/visst/server/internal/railscompat"
 )
 
 var (
 	uuidPattern      = regexp.MustCompile(`(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
+	bcryptPattern    = regexp.MustCompile(`^\$2[abxy]\$\d{2}\$[./A-Za-z0-9]{53}$`)
 	timestampPattern = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:?\d{2}| UTC)?$`)
 )
 
@@ -49,6 +51,7 @@ type normalizer struct {
 	slack     time.Duration
 	decryptor *railscompat.Decryptor
 	relative  map[int64]string
+	passwords []string
 }
 
 func newNormalizer(known map[string]bool, res response, slack time.Duration, decryptor *railscompat.Decryptor) *normalizer {
@@ -85,19 +88,37 @@ func (n *normalizer) value(v any, written bool) any {
 
 func (n *normalizer) text(s string, written bool) string {
 	if strings.HasPrefix(s, `{"p":`) {
-		plain, deterministic, err := n.decryptor.DecryptMode(s)
+		plain, deterministic, encoding, err := n.decryptor.DecryptDetails(s)
 		if err == nil && plain != s {
 			mode := "random"
 			if deterministic {
 				mode = "deterministic"
 			}
+			if encoding != "" {
+				mode += " " + encoding
+			}
 			return fmt.Sprintf("<encrypted %s: %s>", mode, n.text(plain, written))
 		}
+	}
+	if bcryptPattern.MatchString(s) {
+		return n.bcrypt(s)
 	}
 	if label, ok := n.timestamp(s, written); ok {
 		return label
 	}
 	return n.uuids(s)
+}
+
+// bcrypt names a has_secure_password digest by its version, cost and the
+// case's password it matches, since its salt is random.
+func (n *normalizer) bcrypt(digest string) string {
+	prefix := digest[:7]
+	for _, password := range n.passwords {
+		if bcrypt.CompareHashAndPassword([]byte(digest), []byte(password)) == nil {
+			return fmt.Sprintf("<bcrypt %s of %q>", prefix, password)
+		}
+	}
+	return fmt.Sprintf("<bcrypt %s of an unknown password>", prefix)
 }
 
 func (n *normalizer) uuids(s string) string {

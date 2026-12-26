@@ -104,6 +104,20 @@ func (s *side) flushRedis(ctx context.Context) error {
 	return nil
 }
 
+// runRedis runs a case's setup_redis commands on this side's Redis DB.
+func (s *side) runRedis(ctx context.Context, commands [][]string) error {
+	for _, command := range commands {
+		args := make([]any, len(command))
+		for i, arg := range command {
+			args[i] = arg
+		}
+		if err := s.redis.Do(ctx, args...).Err(); err != nil {
+			return fmt.Errorf("%s setup Redis %v: %w", s.name, command, err)
+		}
+	}
+	return nil
+}
+
 // signIn gets a CSRF token from GET /api/v1/me and the session cookie as
 // Rails updates it there.
 func (s *side) signIn(ctx context.Context, cookie string) (token string, jar cookieJar, err error) {

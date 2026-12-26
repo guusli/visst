@@ -34,6 +34,7 @@ type encryptedPayload struct {
 	H struct {
 		IV string `json:"iv"`
 		AT string `json:"at"`
+		E  string `json:"e"`
 		C  bool   `json:"c"`
 	} `json:"h"`
 }
@@ -47,13 +48,32 @@ func (d *Decryptor) Decrypt(value string) (string, error) {
 // a column declared `encrypts ..., deterministic: true`. A value that is not
 // an encrypted payload comes back as it is.
 func (d *Decryptor) DecryptMode(value string) (plain string, deterministic bool, err error) {
+	plain, deterministic, _, err = d.DecryptDetails(value)
+	return plain, deterministic, err
+}
+
+// DecryptDetails is DecryptMode with the Ruby encoding the payload names
+// ("" for UTF-8, which Rails leaves out).
+func (d *Decryptor) DecryptDetails(value string) (plain string, deterministic bool, encoding string, err error) {
 	if !strings.HasPrefix(value, `{"p":`) {
-		return value, false, nil
+		return value, false, "", nil
 	}
 	var payload encryptedPayload
 	if err := json.Unmarshal([]byte(value), &payload); err != nil {
-		return value, false, nil
+		return value, false, "", nil
 	}
+	if payload.H.E != "" {
+		name, err := base64.StdEncoding.DecodeString(payload.H.E)
+		if err != nil {
+			return "", false, "", fmt.Errorf("decrypt: encoding header: %w", err)
+		}
+		encoding = string(name)
+	}
+	plain, deterministic, err = d.open(payload)
+	return plain, deterministic, encoding, err
+}
+
+func (d *Decryptor) open(payload encryptedPayload) (string, bool, error) {
 	body, iv, tag, err := decodeAll(payload.P, payload.H.IV, payload.H.AT)
 	if err != nil {
 		return "", false, fmt.Errorf("decrypt: %w", err)

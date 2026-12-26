@@ -55,7 +55,10 @@ before using one, and compare it with Rails first.
 | `POST /api/v1/accounts/{account_id}/sync` | Joins a sync Rails would join, or creates one and enqueues `SyncJob`. Rails answers for a link other than Enable Banking. |
 | `PATCH /api/v1/accounts/{account_id}/sharing` | |
 | `POST /api/v1/accounts/{account_id}/balance_updates`, `PATCH /api/v1/balance_updates/{id}`, `DELETE /api/v1/balance_updates/{id}` | Dates in strict `YYYY-MM-DD` from 1583; Rails answers other ISO 8601 forms. Rails deletes an entry with child entries. |
-| `PATCH /api/v1/me` | Names (encrypted), theme, default period, AI. Rails answers a new email address (it emails a confirmation or changes it, as the server is set up to) and for a user with a profile picture. |
+| `PATCH /api/v1/me` | Names (encrypted), theme, default period, AI, and a new email address on a self-hosted server that does not require confirmation (`User#initiate_email_change` changes it at once: uniqueness against the encrypted and the plain address, saved after the other changes, as Rails does). Rails answers a new email address when it would email a confirmation (not self-hosted, or `require_email_confirmation`), an address Go cannot downcase or encrypt as Rails does, a user Rails would find invalid as saved, and a user with a profile picture. |
+| `PUT /api/v1/me/password` | The `rate_limit` (10 a minute per user) counts in the same Redis counter as Rails (`rate-limit:api/v1/me:USER_ID` in `Rails.cache`, `INCRBY` plus `EXPIRE NX`), so the two count together; a Redis error lets the request through, as Rails' failsafe does. Then the params, User's password validations in Rails' order and messages, the current password checked against the digest as bcrypt-ruby does (first 72 bytes), a cost 12 `$2a$` digest Rails accepts, the `SecurityAuditLog` row (`request.remote_ip` as Rails computes it, address and user agent encrypted as the binary strings Rails holds) and every other session destroyed, in one transaction. Rails answers a digest bcrypt-ruby reads but Go does not (other than `$2a$`, `$2b$`, `$2y$`), a `Client-IP` header or an `X-Forwarded-For` entry that is not a plain IPv4 address, a user Rails would find invalid as saved, and a user with a profile picture. Without `REDIS_URL` Rails answers (its counter is elsewhere). |
+| `DELETE /api/v1/session` | Destroys the session (counter cache included) and deletes the `session_token` cookie. |
+| `DELETE /api/v1/me` | `User#deactivate`: `active` off and the address turned into the deactivated one (encrypted deterministically), refused for an admin with other users and for the last super admin; on commit `UserPurgeJob`, then signs out as above. Sends no email. Rails answers a user with a profile picture, one Rails would find invalid as saved, and an address too long for Go to encrypt deterministically. |
 | `PATCH /api/v1/family` | Rails answers when the new or saved time zone is not in the usual list, when the family's currency is not a known code or it has `enabled_currencies` (Family normalizes those on save), when a member has a profile picture, and when SMTP decides on emails (as for `GET`). |
 | `DELETE /api/v1/family/members/{id}` | `User#purge` for a family that keeps other users: accounts go to an admin (else the oldest user), then sessions, passkeys, sent invitations, shares and the user; then the member's own invitation. Rails answers for a member with a profile picture, an email Go cannot downcase or encrypt as Rails does, and when the user is still referenced elsewhere (a foreign key refuses the delete). |
 | `POST /api/v1/family/invitations` | Self-hosted without SMTP only: otherwise invitations are emailed and Rails sends them. The email and token are encrypted deterministically, as Rails does. |
@@ -124,9 +127,10 @@ sets the Rails session cookie again whenever Rails would have read the
 session. It hands the request to Rails untouched when Go would not read it as
 Rails does: a query string, a body that is not a JSON object (or is not UTF-8,
 nests deeper than Ruby's parser takes, holds NUL or lone surrogates, or is over
-1 MB), a `Forwarded` header, a dot in the path (a format), a session Rails
-would destroy (expired, inactive user) and a family time zone Rails does not
-know (it logs it). Jobs are enqueued after commit in the family's time zone,
+1 MB), a `Forwarded` header, a dot in the path (a format) and a family time
+zone Rails does not know (it logs it). A session that has expired or whose
+user is inactive is destroyed and the write refused with a 401, as
+`Session.find_active_by_cookie` does. Jobs are enqueued after commit in the family's time zone,
 as Rails does inside `Localize`. Syncs go through one `sync_later`
 (`internal/api/sync_later.go`): joining, window widening and full resync
 requests as `Syncable#sync_later` and `Sync#take_request` do.
@@ -134,7 +138,7 @@ requests as `Syncable#sync_later` and `Sync#take_request` do.
 ## Not ported, or different on purpose
 
 - Attachments and merchant logos (Active Storage uploads, downloads and deletes) stay on Rails for now: they are rarely used, and notes cover most of what an attachment was for. Go only lists attachment metadata, and hands any write that would move or purge a file to Rails.
-- Every write goes to Rails when it has a query string, a body that is not a JSON object, an id with a dot, or a session cookie for a session Rails would delete.
-- Rails deletes an expired session when it sees one. Go only refuses it.
+- Every write goes to Rails when it has a query string, a body that is not a JSON object, or an id with a dot.
+- Rails deletes an expired session when it sees one. Go does so on writes; on reads it only refuses it.
 - Rails caches the dashboard totals. Go computes them on every request.
 - `picture_url` on `/me` (see above).
