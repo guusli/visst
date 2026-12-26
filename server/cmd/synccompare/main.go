@@ -31,6 +31,8 @@ type options struct {
 	cookie         string
 	slack          time.Duration
 	show           bool
+	fakeEB         string
+	secretKeyBase  string
 }
 
 func main() {
@@ -47,6 +49,8 @@ func main() {
 	flag.StringVar(&opts.cookie, "cookie", "", "file with a signed-in Cookie header, for request steps")
 	flag.DurationVar(&opts.slack, "slack", 2*time.Second, "clock slack between the host and the containers")
 	flag.BoolVar(&opts.show, "show", false, "print each scenario's effects (Rails side)")
+	flag.StringVar(&opts.fakeEB, "fake-eb", "", "address for a fake Enable Banking (host:port) answering the scenarios' enable_banking; Rails must call it at /rails (the EB container), Go calls it at /go. Empty: Enable Banking items are handed to Rails")
+	flag.StringVar(&opts.secretKeyBase, "secret-key-base", envOr("SECRET_KEY_BASE", "spike-only-not-secret"), "Rails' SECRET_KEY_BASE, for the item import's encrypted columns")
 	flag.Parse()
 	failed, err := run(opts)
 	if err != nil {
@@ -148,4 +152,11 @@ func sortedEffectPaths(e effects) []string {
 	}
 	sort.Strings(paths)
 	return paths
+}
+
+func envOr(name, fallback string) string {
+	if value := os.Getenv(name); value != "" {
+		return value
+	}
+	return fallback
 }

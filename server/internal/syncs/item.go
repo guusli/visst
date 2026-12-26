@@ -17,18 +17,21 @@ type Window struct {
 	End   pgtype.Date
 }
 
-// ItemImporter imports an Enable Banking item for a sync: everything
+// ItemImporter imports an Enable Banking item for the sync with this id
+// (whose sync_stats it records): everything
 // EnableBankingItem::Syncer#perform_sync does before it schedules the
 // account syncs (stale payload purge, the session check and requires_update,
 // the import, sync_stats, pending_account_setup, process_accounts). db is
 // the sync's connection or transaction; an error fails the sync with its
-// message (implement RubyMessage() for Rails' text). The runner then syncs
-// the linked visible accounts as children, and runs the item's post-sync.
+// message (implement RubyMessage() for Rails' text). scheduleAccountSyncs
+// says whether perform_sync got as far as schedule_account_syncs (it returns
+// early when the session needs re-authorization); if so the runner syncs the
+// linked visible accounts as children. The runner runs the item's post-sync.
 //
 // Until one is wired (Config.ItemImporter), syncs that need an item import
 // are handed to Rails.
 type ItemImporter interface {
-	Import(ctx context.Context, db DB, itemID string, window Window) error
+	Import(ctx context.Context, db DB, syncID, itemID string, window Window) (scheduleAccountSyncs bool, err error)
 }
 
 // performItemSync is EnableBankingItem::Syncer#perform_sync with the import
@@ -36,7 +39,8 @@ type ItemImporter interface {
 // linked, visible accounts when there are any.
 func (l *lifecycle) performItemSync(ctx context.Context, sync *record) error {
 	window := Window{Start: sync.WindowStart, End: sync.WindowEnd}
-	if err := l.config.ItemImporter.Import(ctx, l.s.db(), sync.SyncableID, window); err != nil {
+	scheduleAccountSyncs, err := l.config.ItemImporter.Import(ctx, l.s.db(), sync.ID, sync.SyncableID, window)
+	if err != nil || !scheduleAccountSyncs {
 		return err
 	}
 	linked, err := l.ids(ctx, `

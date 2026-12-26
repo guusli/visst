@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/guusli/visst/server/internal/api"
+	"github.com/guusli/visst/server/internal/ebimport"
 	"github.com/guusli/visst/server/internal/enablebanking"
 	"github.com/guusli/visst/server/internal/jobqueue"
 	"github.com/guusli/visst/server/internal/railscompat"
@@ -77,8 +78,15 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	banking := enablebanking.NewClient(os.Getenv("ENABLE_BANKING_BASE_URL"), bankingHTTP)
+	itemImporter := &ebimport.ItemImporter{Options: ebimport.Options{
+		Client:      banking,
+		Decryptor:   decryptor,
+		Jobs:        jobs,
+		ConsentDays: int(consentDays(os.Getenv("ENABLE_BANKING_CONSENT_DAYS"))),
+	}}
 	var server *api.Server
-	goJobs, worker, err := newGoJobs(ctx, pool, jobs, func(ctx context.Context) (string, int, error) { return server.BrandFetch(ctx) })
+	goJobs, worker, err := newGoJobs(ctx, pool, jobs, func(ctx context.Context) (string, int, error) { return server.BrandFetch(ctx) }, itemImporter)
 	if err != nil {
 		return err
 	}
@@ -87,7 +95,7 @@ func run() error {
 		SecureCookies:            os.Getenv("RAILS_ASSUME_SSL") != "false" && os.Getenv("RAILS_FORCE_SSL") != "false",
 		AssumeSSL:                railsBoolEnv("RAILS_ASSUME_SSL", true),
 		WebAuthn:                 webauthn.RelyingPartyFromEnv(os.Getenv),
-		EnableBanking:            enablebanking.NewClient(os.Getenv("ENABLE_BANKING_BASE_URL"), bankingHTTP),
+		EnableBanking:            banking,
 		EnableBankingConsentDays: consentDays(os.Getenv("ENABLE_BANKING_CONSENT_DAYS")),
 		SyncJobs:                 goJobs,
 	})
@@ -103,8 +111,9 @@ func run() error {
 
 // newGoJobs sets up Go's job runner when GO_JOBS is on (1 or true): the
 // writes' sync jobs then go on Go's queue, in the app database, and run in
-// this process. Off by default: they go to Rails' Sidekiq as before.
-func newGoJobs(ctx context.Context, pool *pgxpool.Pool, rails *railsjobs.Client, brandFetch syncs.BrandFetch) (api.SyncJobs, *jobqueue.Worker, error) {
+// this process, Enable Banking item syncs included (itemImporter). Off by
+// default: they go to Rails' Sidekiq as before.
+func newGoJobs(ctx context.Context, pool *pgxpool.Pool, rails *railsjobs.Client, brandFetch syncs.BrandFetch, itemImporter *ebimport.ItemImporter) (api.SyncJobs, *jobqueue.Worker, error) {
 	if !railsBoolEnv("GO_JOBS", false) {
 		handBackGoJobs(ctx, pool, rails)
 		return nil, nil, nil
@@ -123,7 +132,11 @@ func newGoJobs(ctx context.Context, pool *pgxpool.Pool, rails *railsjobs.Client,
 		Zones:                 api.FamilyZone,
 		ExchangeRateTolerance: syncs.ExchangeRateToleranceFromEnv(os.Getenv("TRANSFER_MATCH_EXCHANGE_RATE_TOLERANCE")),
 		BrandFetch:            brandFetch,
+		ItemImporter:          itemImporter,
 	}, jobqueue.WorkerConfig{Concurrency: concurrency})
+	// A sync the import creates (set_current_balance's account sync) goes
+	// where the router sends it, as SyncJob.perform_later would.
+	itemImporter.Options.SyncJobs = router
 	slog.Info("GO_JOBS is on: sync jobs run in Go", "concurrency", concurrency)
 	return router, worker, nil
 }

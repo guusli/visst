@@ -1,0 +1,162 @@
+# synccompare scenarios for Enable Banking item syncs through Go's runner
+# (ebimport.ItemImporter) against a fake Enable Banking. Run against the EB
+# container, whose ENABLE_BANKING_BASE_URL points at the fake:
+#
+#   go run ./cmd/synccompare -scenarios cmd/synccompare/scenarios-eb.yml \
+#     -rails-container visst-wc-rails-eb -fake-eb 127.0.0.1:33023 \
+#     -rails-db 'postgres://visst:spike@localhost:55432/wc_rails_split?sslmode=disable' \
+#     -go-db 'postgres://visst:spike@localhost:55432/wc_go_split?sslmode=disable' \
+#     -rails-redis redis://localhost:36379/4 -go-redis redis://localhost:36379/5
+#
+# The fixture connection is importcompare's (see importcompare/scenarios.yml).
+fixtures:
+  connected: &connected |
+    UPDATE enable_banking_items SET client_certificate = '{"p":"4Gzf+dPAknT3Uz3nPvLwsSt/1AaEZgdZv3mLWLqd4r/89hug6Ce5uwHKXnhi2HIm+bXln1T2dHFX1VcTBBR4JXPWEDVJremOj7ykQ2EsRHunzh1et9+CyfViuHXFVUuZmmilQQU4ZN+6VVIRDbeq9vXBNcTVUQ7JZnbdEPdwvq29kuwcwoZ0a4DHyiggHHKMntV1t/J612C4CZDfzHcPMG+g7twiGZJ2MzJOz3wexS4djDYjiXWpOjVZjJqMaQR6I+Y2da/UPJ3YmVsgOJu9itxRXpKTLP37SvDLOlshWzL1pfCVbLiA4eGQ7RbvFdeSb0RNH2mcgRVopi+i8vZsVfoaKAksKY88JVc5pKyJNMzayi06NHGdr/u2YrHdfN5zwup/pHWCdojGGgq/uH89QpsSrtUX+rSEHyWoTv+DGhpt48DY4zC+17TICRT3sKBXF/KkT7wxcpyHAflZ2F2yGSPYVW94iImefFAJvdCn19yLuvGQ4qco5NeMn5WazXo7IcN/9Tie1GNoZ59YB7M9OI3mDfqVlUIf/tPBXZ9yp60surUWiDl1y1vhN+YWwmmuG2tYZMt2+L8B2p91jI61cjaxkZLfaSsbIkvukgfpFMEadvrJw/RZW13DDbBl8Ypdr3FTh1Jtm9jfbMNoglVIvl1aU/2khxUj2hh+ktEUAS1SVrK3wXS2NdD0gtaiDWzO6PaD34tpvk/2xdcb8VZxsYmd+BqiZ88vOR48YxdQu76bY9y/dEn0WEz6hU0xfYoskOmxGp57p8TFCPdlMZTTj75/+aAU2mZ3q/DsDX8gLR3y7tOXCyetZfWsvN5kaDyV/yrWnBOZFXuP4T8GIkPQ9a+Rt6thjdUBQO51U4QEXqRYy5jHhR793EZy5egl0OTOTHqxlZbe+7TSZUfqU7yV8vG9rkLQum7NIOjj5brX97E50czglyqgT/DlR3Ca0avrfQkj8YWq9sBH8r3dsDb7WJuvz7igfZYrc5ncypWdQhZS4aqHb3uGguqQwsw3vzQLiQRmFx7W7JlOEZ4qQFy1hUIUKtzwmaxs8VqDuAuNE6dc5P/RtoEHXyGMzkI/8zAxSCamuJtOk++7UROa4HbImfpCM81avtn44/YX9jK/Pybg5TrQFiOWpa5GYB2lHlU99N272VGJJHIF82KAn2aPcdtJPO69NoZl+CNBvgRJjW6w9Xp5kjUTucatuZnW5bN+kLQv88h3KHDCh51iXFd90FzgqN8VVOmyIu2yjpgvllkVbEF5waXxjTZna6RbRTUFY8u0Pr8WE2bzTOdpWWmjogHxW2HCKsubnrIkcXq3t3N8dH7QzldwLTVFdpEXBKBQABqdkDwuAZXJBFWZp10PgxatIp2ykOUnK+c5dNuaEXlJzCIYe7TFBaPf/A7j03OjtvxQax/6PMl6DwgrOfudlZkrBsalt/u5THS0m3ytBfPAstWHH0/3kE2NbELVXByrpN6EF/p269673u446hM9qI93ob0vQCrHup20EZCYbc0/zAOu/y9mCWJlsUj1wUIIpRbKwmsqGXK7UrBZGMUpeVtDtProV3kh8uTwjWteEXDLbkK7YzlRRlqjb/bB35bHGwMtCw3fPUfsGdf/F8PjUaMnxuDc4SEFu3dKsVY5vm53pVidjKiOavp8zmGVf+9CearmnFip/vZQXweZy/FbNr9zFe26Z2TWRJAGYRMjT9E1CUvWVxlsLmwMS811QMY=","h":{"iv":"jnrW8sD2ZIOQ9u+s","at":"fgU6S3MmTs1nnpRl8QrloA==","c":true}}',
+      session_id = '{"p":"EjU9pa9OMdMqhKTAXSgJ9XjH7IprN7aAvnYt3EQ3ffC28TQS","h":{"iv":"j206RTtH3vSNNqes","at":"KzUVe1/C4dLH/3I2N+ay1g=="}}', application_id = 'test-app-id', country_code = 'SE', aspsp_name = 'Fixture Bank',
+      session_expires_at = '2027-03-23 12:12:07'
+    WHERE id = 'aa67c98c-d81f-5a9c-b0bc-26caa0051aea';
+    UPDATE enable_banking_accounts SET account_id = 'eb0eb0eb-0000-4000-8000-000000000001', currency = 'USD', name = 'Fixture checking'
+    WHERE id = 'aa67c98c-d81f-5a9c-b0bc-26caa0051aea';
+
+scenarios:
+  - name: "item sync: import, account syncs as children, post-sync"
+    setup_sql: |
+      UPDATE enable_banking_items SET client_certificate = '{"p":"4Gzf+dPAknT3Uz3nPvLwsSt/1AaEZgdZv3mLWLqd4r/89hug6Ce5uwHKXnhi2HIm+bXln1T2dHFX1VcTBBR4JXPWEDVJremOj7ykQ2EsRHunzh1et9+CyfViuHXFVUuZmmilQQU4ZN+6VVIRDbeq9vXBNcTVUQ7JZnbdEPdwvq29kuwcwoZ0a4DHyiggHHKMntV1t/J612C4CZDfzHcPMG+g7twiGZJ2MzJOz3wexS4djDYjiXWpOjVZjJqMaQR6I+Y2da/UPJ3YmVsgOJu9itxRXpKTLP37SvDLOlshWzL1pfCVbLiA4eGQ7RbvFdeSb0RNH2mcgRVopi+i8vZsVfoaKAksKY88JVc5pKyJNMzayi06NHGdr/u2YrHdfN5zwup/pHWCdojGGgq/uH89QpsSrtUX+rSEHyWoTv+DGhpt48DY4zC+17TICRT3sKBXF/KkT7wxcpyHAflZ2F2yGSPYVW94iImefFAJvdCn19yLuvGQ4qco5NeMn5WazXo7IcN/9Tie1GNoZ59YB7M9OI3mDfqVlUIf/tPBXZ9yp60surUWiDl1y1vhN+YWwmmuG2tYZMt2+L8B2p91jI61cjaxkZLfaSsbIkvukgfpFMEadvrJw/RZW13DDbBl8Ypdr3FTh1Jtm9jfbMNoglVIvl1aU/2khxUj2hh+ktEUAS1SVrK3wXS2NdD0gtaiDWzO6PaD34tpvk/2xdcb8VZxsYmd+BqiZ88vOR48YxdQu76bY9y/dEn0WEz6hU0xfYoskOmxGp57p8TFCPdlMZTTj75/+aAU2mZ3q/DsDX8gLR3y7tOXCyetZfWsvN5kaDyV/yrWnBOZFXuP4T8GIkPQ9a+Rt6thjdUBQO51U4QEXqRYy5jHhR793EZy5egl0OTOTHqxlZbe+7TSZUfqU7yV8vG9rkLQum7NIOjj5brX97E50czglyqgT/DlR3Ca0avrfQkj8YWq9sBH8r3dsDb7WJuvz7igfZYrc5ncypWdQhZS4aqHb3uGguqQwsw3vzQLiQRmFx7W7JlOEZ4qQFy1hUIUKtzwmaxs8VqDuAuNE6dc5P/RtoEHXyGMzkI/8zAxSCamuJtOk++7UROa4HbImfpCM81avtn44/YX9jK/Pybg5TrQFiOWpa5GYB2lHlU99N272VGJJHIF82KAn2aPcdtJPO69NoZl+CNBvgRJjW6w9Xp5kjUTucatuZnW5bN+kLQv88h3KHDCh51iXFd90FzgqN8VVOmyIu2yjpgvllkVbEF5waXxjTZna6RbRTUFY8u0Pr8WE2bzTOdpWWmjogHxW2HCKsubnrIkcXq3t3N8dH7QzldwLTVFdpEXBKBQABqdkDwuAZXJBFWZp10PgxatIp2ykOUnK+c5dNuaEXlJzCIYe7TFBaPf/A7j03OjtvxQax/6PMl6DwgrOfudlZkrBsalt/u5THS0m3ytBfPAstWHH0/3kE2NbELVXByrpN6EF/p269673u446hM9qI93ob0vQCrHup20EZCYbc0/zAOu/y9mCWJlsUj1wUIIpRbKwmsqGXK7UrBZGMUpeVtDtProV3kh8uTwjWteEXDLbkK7YzlRRlqjb/bB35bHGwMtCw3fPUfsGdf/F8PjUaMnxuDc4SEFu3dKsVY5vm53pVidjKiOavp8zmGVf+9CearmnFip/vZQXweZy/FbNr9zFe26Z2TWRJAGYRMjT9E1CUvWVxlsLmwMS811QMY=","h":{"iv":"jnrW8sD2ZIOQ9u+s","at":"fgU6S3MmTs1nnpRl8QrloA==","c":true}}',
+        session_id = '{"p":"EjU9pa9OMdMqhKTAXSgJ9XjH7IprN7aAvnYt3EQ3ffC28TQS","h":{"iv":"j206RTtH3vSNNqes","at":"KzUVe1/C4dLH/3I2N+ay1g=="}}', application_id = 'test-app-id', country_code = 'SE', aspsp_name = 'Fixture Bank',
+        session_expires_at = '2027-03-23 12:12:07'
+      WHERE id = 'aa67c98c-d81f-5a9c-b0bc-26caa0051aea';
+      UPDATE enable_banking_accounts SET account_id = 'eb0eb0eb-0000-4000-8000-000000000001', currency = 'USD', name = 'Fixture checking'
+      WHERE id = 'aa67c98c-d81f-5a9c-b0bc-26caa0051aea';
+      INSERT INTO syncs (id, syncable_type, syncable_id, status, created_at, updated_at)
+      VALUES ('5c000000-0000-4000-8000-000000000020', 'EnableBankingItem', 'aa67c98c-d81f-5a9c-b0bc-26caa0051aea', 'pending', now(), now());
+    steps:
+      - perform: 5c000000-0000-4000-8000-000000000020
+      - perform_queued: true
+    enable_banking:
+      - method: GET
+        path: /sessions/5e55e55e-0000-4000-8000-000000000001
+        body:
+          status: AUTHORIZED
+          access: { valid_until: "2027-03-23T12:12:07.000000+00:00" }
+          accounts: ["eb0eb0eb-0000-4000-8000-000000000001"]
+      - method: GET
+        path: /accounts/eb0eb0eb-0000-4000-8000-000000000001/transactions
+        query: { transaction_status: BOOK }
+        body:
+          transactions:
+            - entry_reference: ref-001
+              transaction_id: tx-001
+              booking_date: "2026-12-20"
+              transaction_amount: { amount: "12.50", currency: USD }
+              credit_debit_indicator: DBIT
+              status: BOOK
+              creditor: { name: Corner Café }
+            - entry_reference: ref-002
+              transaction_id: tx-002
+              booking_date: "2026-12-21"
+              transaction_amount: { amount: "2500.00", currency: USD }
+              credit_debit_indicator: CRDT
+              status: BOOK
+              debtor: { name: ACME Payroll }
+      - method: GET
+        path: /accounts/eb0eb0eb-0000-4000-8000-000000000001/transactions
+        query: { transaction_status: PDNG }
+        body:
+          transactions:
+            - entry_reference: ref-003
+              booking_date: "2026-12-22"
+              transaction_amount: { amount: "40.00", currency: USD }
+              credit_debit_indicator: DBIT
+              status: PDNG
+              creditor: { name: Fuel Station }
+      - method: GET
+        path: /accounts/eb0eb0eb-0000-4000-8000-000000000001/balances
+        body:
+          balances:
+            - balance_type: CLBD
+              balance_amount: { amount: "5100.25", currency: USD }
+
+  - name: "item sync: expired session flags the connection"
+    setup_sql: |
+      UPDATE enable_banking_items SET client_certificate = '{"p":"4Gzf+dPAknT3Uz3nPvLwsSt/1AaEZgdZv3mLWLqd4r/89hug6Ce5uwHKXnhi2HIm+bXln1T2dHFX1VcTBBR4JXPWEDVJremOj7ykQ2EsRHunzh1et9+CyfViuHXFVUuZmmilQQU4ZN+6VVIRDbeq9vXBNcTVUQ7JZnbdEPdwvq29kuwcwoZ0a4DHyiggHHKMntV1t/J612C4CZDfzHcPMG+g7twiGZJ2MzJOz3wexS4djDYjiXWpOjVZjJqMaQR6I+Y2da/UPJ3YmVsgOJu9itxRXpKTLP37SvDLOlshWzL1pfCVbLiA4eGQ7RbvFdeSb0RNH2mcgRVopi+i8vZsVfoaKAksKY88JVc5pKyJNMzayi06NHGdr/u2YrHdfN5zwup/pHWCdojGGgq/uH89QpsSrtUX+rSEHyWoTv+DGhpt48DY4zC+17TICRT3sKBXF/KkT7wxcpyHAflZ2F2yGSPYVW94iImefFAJvdCn19yLuvGQ4qco5NeMn5WazXo7IcN/9Tie1GNoZ59YB7M9OI3mDfqVlUIf/tPBXZ9yp60surUWiDl1y1vhN+YWwmmuG2tYZMt2+L8B2p91jI61cjaxkZLfaSsbIkvukgfpFMEadvrJw/RZW13DDbBl8Ypdr3FTh1Jtm9jfbMNoglVIvl1aU/2khxUj2hh+ktEUAS1SVrK3wXS2NdD0gtaiDWzO6PaD34tpvk/2xdcb8VZxsYmd+BqiZ88vOR48YxdQu76bY9y/dEn0WEz6hU0xfYoskOmxGp57p8TFCPdlMZTTj75/+aAU2mZ3q/DsDX8gLR3y7tOXCyetZfWsvN5kaDyV/yrWnBOZFXuP4T8GIkPQ9a+Rt6thjdUBQO51U4QEXqRYy5jHhR793EZy5egl0OTOTHqxlZbe+7TSZUfqU7yV8vG9rkLQum7NIOjj5brX97E50czglyqgT/DlR3Ca0avrfQkj8YWq9sBH8r3dsDb7WJuvz7igfZYrc5ncypWdQhZS4aqHb3uGguqQwsw3vzQLiQRmFx7W7JlOEZ4qQFy1hUIUKtzwmaxs8VqDuAuNE6dc5P/RtoEHXyGMzkI/8zAxSCamuJtOk++7UROa4HbImfpCM81avtn44/YX9jK/Pybg5TrQFiOWpa5GYB2lHlU99N272VGJJHIF82KAn2aPcdtJPO69NoZl+CNBvgRJjW6w9Xp5kjUTucatuZnW5bN+kLQv88h3KHDCh51iXFd90FzgqN8VVOmyIu2yjpgvllkVbEF5waXxjTZna6RbRTUFY8u0Pr8WE2bzTOdpWWmjogHxW2HCKsubnrIkcXq3t3N8dH7QzldwLTVFdpEXBKBQABqdkDwuAZXJBFWZp10PgxatIp2ykOUnK+c5dNuaEXlJzCIYe7TFBaPf/A7j03OjtvxQax/6PMl6DwgrOfudlZkrBsalt/u5THS0m3ytBfPAstWHH0/3kE2NbELVXByrpN6EF/p269673u446hM9qI93ob0vQCrHup20EZCYbc0/zAOu/y9mCWJlsUj1wUIIpRbKwmsqGXK7UrBZGMUpeVtDtProV3kh8uTwjWteEXDLbkK7YzlRRlqjb/bB35bHGwMtCw3fPUfsGdf/F8PjUaMnxuDc4SEFu3dKsVY5vm53pVidjKiOavp8zmGVf+9CearmnFip/vZQXweZy/FbNr9zFe26Z2TWRJAGYRMjT9E1CUvWVxlsLmwMS811QMY=","h":{"iv":"jnrW8sD2ZIOQ9u+s","at":"fgU6S3MmTs1nnpRl8QrloA==","c":true}}',
+        session_id = '{"p":"EjU9pa9OMdMqhKTAXSgJ9XjH7IprN7aAvnYt3EQ3ffC28TQS","h":{"iv":"j206RTtH3vSNNqes","at":"KzUVe1/C4dLH/3I2N+ay1g=="}}', application_id = 'test-app-id', country_code = 'SE', aspsp_name = 'Fixture Bank',
+        session_expires_at = '2027-03-23 12:12:07'
+      WHERE id = 'aa67c98c-d81f-5a9c-b0bc-26caa0051aea';
+      UPDATE enable_banking_accounts SET account_id = 'eb0eb0eb-0000-4000-8000-000000000001', currency = 'USD', name = 'Fixture checking'
+      WHERE id = 'aa67c98c-d81f-5a9c-b0bc-26caa0051aea';
+      INSERT INTO syncs (id, syncable_type, syncable_id, status, created_at, updated_at)
+      VALUES ('5c000000-0000-4000-8000-000000000020', 'EnableBankingItem', 'aa67c98c-d81f-5a9c-b0bc-26caa0051aea', 'pending', now(), now());
+    steps:
+      - perform: 5c000000-0000-4000-8000-000000000020
+    enable_banking:
+      - method: GET
+        path: /sessions/5e55e55e-0000-4000-8000-000000000001
+        status: 401
+        body: { error: UNAUTHORIZED }
+
+  - name: "item sync: transactions fail, the sync fails with Rails' message"
+    setup_sql: |
+      UPDATE enable_banking_items SET client_certificate = '{"p":"4Gzf+dPAknT3Uz3nPvLwsSt/1AaEZgdZv3mLWLqd4r/89hug6Ce5uwHKXnhi2HIm+bXln1T2dHFX1VcTBBR4JXPWEDVJremOj7ykQ2EsRHunzh1et9+CyfViuHXFVUuZmmilQQU4ZN+6VVIRDbeq9vXBNcTVUQ7JZnbdEPdwvq29kuwcwoZ0a4DHyiggHHKMntV1t/J612C4CZDfzHcPMG+g7twiGZJ2MzJOz3wexS4djDYjiXWpOjVZjJqMaQR6I+Y2da/UPJ3YmVsgOJu9itxRXpKTLP37SvDLOlshWzL1pfCVbLiA4eGQ7RbvFdeSb0RNH2mcgRVopi+i8vZsVfoaKAksKY88JVc5pKyJNMzayi06NHGdr/u2YrHdfN5zwup/pHWCdojGGgq/uH89QpsSrtUX+rSEHyWoTv+DGhpt48DY4zC+17TICRT3sKBXF/KkT7wxcpyHAflZ2F2yGSPYVW94iImefFAJvdCn19yLuvGQ4qco5NeMn5WazXo7IcN/9Tie1GNoZ59YB7M9OI3mDfqVlUIf/tPBXZ9yp60surUWiDl1y1vhN+YWwmmuG2tYZMt2+L8B2p91jI61cjaxkZLfaSsbIkvukgfpFMEadvrJw/RZW13DDbBl8Ypdr3FTh1Jtm9jfbMNoglVIvl1aU/2khxUj2hh+ktEUAS1SVrK3wXS2NdD0gtaiDWzO6PaD34tpvk/2xdcb8VZxsYmd+BqiZ88vOR48YxdQu76bY9y/dEn0WEz6hU0xfYoskOmxGp57p8TFCPdlMZTTj75/+aAU2mZ3q/DsDX8gLR3y7tOXCyetZfWsvN5kaDyV/yrWnBOZFXuP4T8GIkPQ9a+Rt6thjdUBQO51U4QEXqRYy5jHhR793EZy5egl0OTOTHqxlZbe+7TSZUfqU7yV8vG9rkLQum7NIOjj5brX97E50czglyqgT/DlR3Ca0avrfQkj8YWq9sBH8r3dsDb7WJuvz7igfZYrc5ncypWdQhZS4aqHb3uGguqQwsw3vzQLiQRmFx7W7JlOEZ4qQFy1hUIUKtzwmaxs8VqDuAuNE6dc5P/RtoEHXyGMzkI/8zAxSCamuJtOk++7UROa4HbImfpCM81avtn44/YX9jK/Pybg5TrQFiOWpa5GYB2lHlU99N272VGJJHIF82KAn2aPcdtJPO69NoZl+CNBvgRJjW6w9Xp5kjUTucatuZnW5bN+kLQv88h3KHDCh51iXFd90FzgqN8VVOmyIu2yjpgvllkVbEF5waXxjTZna6RbRTUFY8u0Pr8WE2bzTOdpWWmjogHxW2HCKsubnrIkcXq3t3N8dH7QzldwLTVFdpEXBKBQABqdkDwuAZXJBFWZp10PgxatIp2ykOUnK+c5dNuaEXlJzCIYe7TFBaPf/A7j03OjtvxQax/6PMl6DwgrOfudlZkrBsalt/u5THS0m3ytBfPAstWHH0/3kE2NbELVXByrpN6EF/p269673u446hM9qI93ob0vQCrHup20EZCYbc0/zAOu/y9mCWJlsUj1wUIIpRbKwmsqGXK7UrBZGMUpeVtDtProV3kh8uTwjWteEXDLbkK7YzlRRlqjb/bB35bHGwMtCw3fPUfsGdf/F8PjUaMnxuDc4SEFu3dKsVY5vm53pVidjKiOavp8zmGVf+9CearmnFip/vZQXweZy/FbNr9zFe26Z2TWRJAGYRMjT9E1CUvWVxlsLmwMS811QMY=","h":{"iv":"jnrW8sD2ZIOQ9u+s","at":"fgU6S3MmTs1nnpRl8QrloA==","c":true}}',
+        session_id = '{"p":"EjU9pa9OMdMqhKTAXSgJ9XjH7IprN7aAvnYt3EQ3ffC28TQS","h":{"iv":"j206RTtH3vSNNqes","at":"KzUVe1/C4dLH/3I2N+ay1g=="}}', application_id = 'test-app-id', country_code = 'SE', aspsp_name = 'Fixture Bank',
+        session_expires_at = '2027-03-23 12:12:07'
+      WHERE id = 'aa67c98c-d81f-5a9c-b0bc-26caa0051aea';
+      UPDATE enable_banking_accounts SET account_id = 'eb0eb0eb-0000-4000-8000-000000000001', currency = 'USD', name = 'Fixture checking'
+      WHERE id = 'aa67c98c-d81f-5a9c-b0bc-26caa0051aea';
+      INSERT INTO syncs (id, syncable_type, syncable_id, status, created_at, updated_at)
+      VALUES ('5c000000-0000-4000-8000-000000000020', 'EnableBankingItem', 'aa67c98c-d81f-5a9c-b0bc-26caa0051aea', 'pending', now(), now());
+    steps:
+      - perform: 5c000000-0000-4000-8000-000000000020
+    enable_banking:
+      - method: GET
+        path: /sessions/5e55e55e-0000-4000-8000-000000000001
+        body:
+          status: AUTHORIZED
+          accounts: ["eb0eb0eb-0000-4000-8000-000000000001"]
+      - method: GET
+        path: /accounts/eb0eb0eb-0000-4000-8000-000000000001/transactions
+        status: 500
+        body: { error: INTERNAL }
+      - method: GET
+        path: /accounts/eb0eb0eb-0000-4000-8000-000000000001/balances
+        body: { balances: [] }
+
+  - name: "family sync with an Enable Banking item runs it in Go"
+    setup_sql: |
+      UPDATE enable_banking_items SET client_certificate = '{"p":"4Gzf+dPAknT3Uz3nPvLwsSt/1AaEZgdZv3mLWLqd4r/89hug6Ce5uwHKXnhi2HIm+bXln1T2dHFX1VcTBBR4JXPWEDVJremOj7ykQ2EsRHunzh1et9+CyfViuHXFVUuZmmilQQU4ZN+6VVIRDbeq9vXBNcTVUQ7JZnbdEPdwvq29kuwcwoZ0a4DHyiggHHKMntV1t/J612C4CZDfzHcPMG+g7twiGZJ2MzJOz3wexS4djDYjiXWpOjVZjJqMaQR6I+Y2da/UPJ3YmVsgOJu9itxRXpKTLP37SvDLOlshWzL1pfCVbLiA4eGQ7RbvFdeSb0RNH2mcgRVopi+i8vZsVfoaKAksKY88JVc5pKyJNMzayi06NHGdr/u2YrHdfN5zwup/pHWCdojGGgq/uH89QpsSrtUX+rSEHyWoTv+DGhpt48DY4zC+17TICRT3sKBXF/KkT7wxcpyHAflZ2F2yGSPYVW94iImefFAJvdCn19yLuvGQ4qco5NeMn5WazXo7IcN/9Tie1GNoZ59YB7M9OI3mDfqVlUIf/tPBXZ9yp60surUWiDl1y1vhN+YWwmmuG2tYZMt2+L8B2p91jI61cjaxkZLfaSsbIkvukgfpFMEadvrJw/RZW13DDbBl8Ypdr3FTh1Jtm9jfbMNoglVIvl1aU/2khxUj2hh+ktEUAS1SVrK3wXS2NdD0gtaiDWzO6PaD34tpvk/2xdcb8VZxsYmd+BqiZ88vOR48YxdQu76bY9y/dEn0WEz6hU0xfYoskOmxGp57p8TFCPdlMZTTj75/+aAU2mZ3q/DsDX8gLR3y7tOXCyetZfWsvN5kaDyV/yrWnBOZFXuP4T8GIkPQ9a+Rt6thjdUBQO51U4QEXqRYy5jHhR793EZy5egl0OTOTHqxlZbe+7TSZUfqU7yV8vG9rkLQum7NIOjj5brX97E50czglyqgT/DlR3Ca0avrfQkj8YWq9sBH8r3dsDb7WJuvz7igfZYrc5ncypWdQhZS4aqHb3uGguqQwsw3vzQLiQRmFx7W7JlOEZ4qQFy1hUIUKtzwmaxs8VqDuAuNE6dc5P/RtoEHXyGMzkI/8zAxSCamuJtOk++7UROa4HbImfpCM81avtn44/YX9jK/Pybg5TrQFiOWpa5GYB2lHlU99N272VGJJHIF82KAn2aPcdtJPO69NoZl+CNBvgRJjW6w9Xp5kjUTucatuZnW5bN+kLQv88h3KHDCh51iXFd90FzgqN8VVOmyIu2yjpgvllkVbEF5waXxjTZna6RbRTUFY8u0Pr8WE2bzTOdpWWmjogHxW2HCKsubnrIkcXq3t3N8dH7QzldwLTVFdpEXBKBQABqdkDwuAZXJBFWZp10PgxatIp2ykOUnK+c5dNuaEXlJzCIYe7TFBaPf/A7j03OjtvxQax/6PMl6DwgrOfudlZkrBsalt/u5THS0m3ytBfPAstWHH0/3kE2NbELVXByrpN6EF/p269673u446hM9qI93ob0vQCrHup20EZCYbc0/zAOu/y9mCWJlsUj1wUIIpRbKwmsqGXK7UrBZGMUpeVtDtProV3kh8uTwjWteEXDLbkK7YzlRRlqjb/bB35bHGwMtCw3fPUfsGdf/F8PjUaMnxuDc4SEFu3dKsVY5vm53pVidjKiOavp8zmGVf+9CearmnFip/vZQXweZy/FbNr9zFe26Z2TWRJAGYRMjT9E1CUvWVxlsLmwMS811QMY=","h":{"iv":"jnrW8sD2ZIOQ9u+s","at":"fgU6S3MmTs1nnpRl8QrloA==","c":true}}',
+        session_id = '{"p":"EjU9pa9OMdMqhKTAXSgJ9XjH7IprN7aAvnYt3EQ3ffC28TQS","h":{"iv":"j206RTtH3vSNNqes","at":"KzUVe1/C4dLH/3I2N+ay1g=="}}', application_id = 'test-app-id', country_code = 'SE', aspsp_name = 'Fixture Bank',
+        session_expires_at = '2027-03-23 12:12:07'
+      WHERE id = 'aa67c98c-d81f-5a9c-b0bc-26caa0051aea';
+      UPDATE enable_banking_accounts SET account_id = 'eb0eb0eb-0000-4000-8000-000000000001', currency = 'USD', name = 'Fixture checking'
+      WHERE id = 'aa67c98c-d81f-5a9c-b0bc-26caa0051aea';
+      INSERT INTO syncs (id, syncable_type, syncable_id, status, created_at, updated_at)
+      VALUES ('5c000000-0000-4000-8000-000000000010', 'Family', '0b631e3a-088a-52b3-a227-d61eba1c12fd', 'pending', now(), now());
+    steps:
+      - perform: 5c000000-0000-4000-8000-000000000010
+      - perform_queued: true
+    enable_banking:
+      - method: GET
+        path: /sessions/5e55e55e-0000-4000-8000-000000000001
+        body:
+          status: AUTHORIZED
+          accounts: ["eb0eb0eb-0000-4000-8000-000000000001"]
+      - method: GET
+        path: /accounts/eb0eb0eb-0000-4000-8000-000000000001/transactions
+        query: { transaction_status: BOOK }
+        body:
+          transactions:
+            - entry_reference: ref-001
+              transaction_id: tx-001
+              booking_date: "2026-12-20"
+              transaction_amount: { amount: "12.50", currency: USD }
+              credit_debit_indicator: DBIT
+              creditor: { name: Corner Café }
+      - method: GET
+        path: /accounts/eb0eb0eb-0000-4000-8000-000000000001/transactions
+        query: { transaction_status: PDNG }
+        body: { transactions: [] }
+      - method: GET
+        path: /accounts/eb0eb0eb-0000-4000-8000-000000000001/balances
+        body:
+          balances:
+            - balance_type: ITAV
+              balance_amount: { amount: "4987.50", currency: USD }

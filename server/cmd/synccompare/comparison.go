@@ -17,7 +17,10 @@ import (
 	"github.com/redis/go-redis/v9"
 
 	"github.com/guusli/visst/server/internal/api"
+	"github.com/guusli/visst/server/internal/ebimport"
+	"github.com/guusli/visst/server/internal/enablebanking"
 	"github.com/guusli/visst/server/internal/jobqueue"
+	"github.com/guusli/visst/server/internal/railscompat"
 	"github.com/guusli/visst/server/internal/railsjobs"
 	"github.com/guusli/visst/server/internal/syncs"
 )
@@ -42,6 +45,9 @@ type comparison struct {
 	jobs    *railsjobs.Client
 	tempDir string
 	http    *http.Client
+	ebFake  *ebFake
+	// decryptor reads encrypted columns, whose ciphertext is random.
+	decryptor *railscompat.Decryptor
 }
 
 func newComparison(ctx context.Context, opts options) (*comparison, error) {
@@ -77,11 +83,31 @@ func newComparison(ctx context.Context, opts options) (*comparison, error) {
 	}
 	c.jobs = railsjobs.NewWithRedis(c.golang.redis)
 	server := api.NewServer(c.golang.pool, nil, nil, c.jobs, api.Config{})
-	router, worker := jobqueue.New(c.golang.pool, c.jobs, syncs.Config{
+	config := syncs.Config{
 		Zones:                 api.FamilyZone,
 		ExchangeRateTolerance: syncs.ExchangeRateToleranceFromEnv(os.Getenv("TRANSFER_MATCH_EXCHANGE_RATE_TOLERANCE")),
 		BrandFetch:            server.BrandFetch,
-	}, jobqueue.WorkerConfig{})
+	}
+	primary, deterministic, salt := railscompat.DerivedEncryptionKeys(opts.secretKeyBase)
+	if c.decryptor, err = railscompat.NewDecryptor(primary, deterministic, salt); err != nil {
+		return nil, err
+	}
+	var importer *ebimport.ItemImporter
+	if opts.fakeEB != "" {
+		if c.ebFake, err = startEBFake(opts.fakeEB); err != nil {
+			return nil, err
+		}
+		importer = &ebimport.ItemImporter{Options: ebimport.Options{
+			Client:    enablebanking.NewClient("http://"+opts.fakeEB+"/go", http.DefaultClient),
+			Decryptor: c.decryptor,
+			Jobs:      c.jobs,
+		}}
+		config.ItemImporter = importer
+	}
+	router, worker := jobqueue.New(c.golang.pool, c.jobs, config, jobqueue.WorkerConfig{})
+	if importer != nil {
+		importer.Options.SyncJobs = router
+	}
 	c.worker, c.router, c.runner = worker, router, router.Runner()
 	if c.tempDir, err = os.MkdirTemp("", "synccompare"); err != nil {
 		return nil, err
@@ -172,6 +198,9 @@ func (c *comparison) runScenario(ctx context.Context, scenario Scenario) result 
 	res := result{scenario: scenario}
 	setups := map[string]rowSet{}
 	setupStarts := map[string]time.Time{}
+	if c.ebFake != nil {
+		c.ebFake.load(scenario.EnableBanking)
+	}
 	for _, s := range c.sides() {
 		setupStarts[s.name] = time.Now()
 		if err := c.reset(ctx, s, scenario.SetupSQL); err != nil {
@@ -260,7 +289,12 @@ func (c *comparison) collect(ctx context.Context, s *side, setup rowSet, known m
 		jobs = append(jobs, queued...)
 	}
 	n := &normalizer{known: known, names: map[string]string{}, start: window[0], end: window[1], slack: c.opts.slack}
-	return buildEffects(changesBetween(setup, final), jobs, other, n), nil
+	changes := changesBetween(setup, final)
+	for _, change := range changes {
+		c.decryptRow(change.before)
+		c.decryptRow(change.after)
+	}
+	return buildEffects(changes, jobs, other, n), nil
 }
 
 // checkRouting checks where Go put the scenario's syncs: on its own queue,
@@ -336,8 +370,10 @@ func (c *comparison) runnerRB(steps []Step) ([]string, error) {
 		return nil, err
 	}
 	dir := "/tmp/synccompare"
-	if out, err := exec.Command("docker", "cp", c.tempDir+"/.", c.opts.railsContainer+":"+dir).CombinedOutput(); err != nil {
-		return nil, fmt.Errorf("docker cp: %v: %s", err, out)
+	for _, name := range []string{"runner.rb", "steps.json"} {
+		if err := c.copyIntoContainer(filepath.Join(c.tempDir, name), dir+"/"+name); err != nil {
+			return nil, err
+		}
 	}
 	out, err := exec.Command("docker", "exec", c.opts.railsContainer, "bin/rails", "runner", dir+"/runner.rb", dir+"/steps.json").CombinedOutput()
 	if err != nil {
@@ -372,5 +408,56 @@ func addNotes(e effects, notes []string) {
 			continue
 		}
 		e[fmt.Sprintf("note[%d]", i)] = note
+	}
+}
+
+// copyIntoContainer writes a file into the Rails container through docker
+// exec, which works where docker cp trips over the container's mounts.
+// copyIntoContainer writes as root: a directory an earlier docker cp made is
+// not the app user's. The runner only reads the files.
+func (c *comparison) copyIntoContainer(source, target string) error {
+	file, err := os.Open(source)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	cmd := exec.Command("docker", "exec", "-i", "-u", "0", c.opts.railsContainer, "sh", "-c", `mkdir -p "$(dirname "$1")" && cat > "$1" && chmod a+r "$1"`, "sh", target)
+	cmd.Stdin = file
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("copy %s into %s: %v: %s", filepath.Base(source), c.opts.railsContainer, err, out)
+	}
+	return nil
+}
+
+// decryptRow shows encrypted columns as their plaintext: an encrypted jsonb
+// value is kept by Postgres as an object {"h":..,"p":..}, an encrypted
+// string as that object's JSON text.
+func (c *comparison) decryptRow(row map[string]any) {
+	for column, value := range row {
+		var message string
+		switch v := value.(type) {
+		case map[string]any:
+			if _, ok := v["p"]; !ok || len(v) != 2 {
+				continue
+			}
+			if _, ok := v["h"]; !ok {
+				continue
+			}
+			// Decrypt wants Rails' key order, "p" first.
+			message = `{"p":` + jsonText(v["p"]) + `,"h":` + jsonText(v["h"]) + `}`
+		case string:
+			if !strings.HasPrefix(v, `{"p":`) {
+				continue
+			}
+			message = v
+		default:
+			continue
+		}
+		plain, err := c.decryptor.Decrypt(message)
+		if err != nil {
+			row[column] = "<undecryptable>"
+			continue
+		}
+		row[column] = "<encrypted: " + plain + ">"
 	}
 }

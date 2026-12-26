@@ -103,6 +103,12 @@ func (c *comparison) runQueued(ctx context.Context, scheduled bool) error {
 			return err
 		}
 	}
+	// A job enqueued just now is stamped with this host's clock, which may
+	// run a little ahead of the database's now().
+	if _, err := c.golang.pool.Exec(ctx, `UPDATE go_jobs.jobs SET run_at = now()
+		WHERE status = 'queued' AND run_at > now() AND run_at < now() + interval '2 seconds'`); err != nil {
+		return err
+	}
 	if c.opts.goURL != "" {
 		return c.waitForServerJobs(ctx)
 	}

@@ -89,6 +89,7 @@ before using one, and compare it with Rails first.
 - `internal/enablebanking`: the Enable Banking client as `Provider::EnableBanking` calls the API: URLs, headers, the RS256 JWT, bodies, the 120 s timeout and its error messages.
 - `internal/railsjobs`: enqueues Active Job jobs into Sidekiq byte for byte as Rails' `perform_later` does, for write handlers.
 - `internal/balance`: an account's daily balances, materialized as Rails' account sync does (see [Balances](#balances)); `cmd/balancecompare` checks it against Rails.
+- `internal/ebimport`: an Enable Banking item's import, as `EnableBankingItem::Syncer#perform_sync` runs it (see [Enable Banking import](#enable-banking-import)); `cmd/importcompare` checks it against Rails, `cmd/ebrecord` records a real connection's answers for it.
 - `internal/syncs`: `SyncJob` and `EntryScheduledSyncJob` as Rails performs them: the `Sync` lifecycle, the family, account and item syncers and the post sync (see [Go job runner](#go-job-runner)).
 - `internal/jobqueue`: Go's job queue (`go_jobs.jobs`), its worker and the router that hands syncs Go cannot run to Sidekiq; `cmd/synccompare` checks a sync's effects against Rails.
 - `internal/api`: the handlers, one file per area.
@@ -338,9 +339,11 @@ syncs, post-sync, the full-history follow-up), and `EntryScheduledSyncJob`.
 
 Handed to Sidekiq (`syncs.handOffReason`), when the sync is pending:
 
-- an Enable Banking item sync, and a family sync with an active Enable
-  Banking item, until an `ItemImporter` is wired (`syncs.Config.ItemImporter`;
-  the Enable Banking import is ported separately); any other syncable type;
+- any syncable type other than family, account and Enable Banking item.
+  `visst-api` wires `ebimport.ItemImporter`, so with `GO_JOBS=1` Enable
+  Banking item syncs, and family syncs with an active item, run in Go. A
+  runner built without an `ItemImporter` (`syncs.Config.ItemImporter` nil)
+  still hands those to Sidekiq;
 - an account that needs exchange rates (an entry in another currency, or an
   account currency other than the family's): `Account::MarketDataImporter`
   calls Frankfurter, which Go does not;
@@ -388,12 +391,101 @@ a failing balance step and a failed child, stale syncs, auto-match
 and hand-offs at enqueue and at run time. `-run REGEXP` picks scenarios,
 `-show` prints the effects.
 
+`scenarios-eb.yml` runs Enable Banking item syncs through the runner with
+the `ItemImporter` wired, against a fake Enable Banking (`-fake-eb`, Rails at
+`/rails`, Go at `/go`; the Rails runner refuses a base URL that is not the
+fake's): an item sync with its account syncs as children and post-sync, an
+expired session (requires_update, no children), a failing transactions
+fetch (Rails' sync error), and a family sync with an item. It needs the
+Enable Banking Rails container (`importcompare/README.md`):
+
+```sh
+go run ./cmd/synccompare -scenarios cmd/synccompare/scenarios-eb.yml \
+  -rails-container visst-wc-rails-eb -fake-eb 127.0.0.1:33023 \
+  -rails-db 'postgres://visst:spike@localhost:55432/wc_rails_split?sslmode=disable' \
+  -go-db 'postgres://visst:spike@localhost:55432/wc_go_split?sslmode=disable' \
+  -rails-redis redis://localhost:36379/4 -go-redis redis://localhost:36379/5
+```
+
 Risks: an error Go raises outside the validations Rails spells (a database
 error in the balance step, say) is recorded with Go's text, not Ruby's; a
 child Go runs may finalize a parent Rails started and run its post-sync in
 Go (and the other way round); `TRANSFER_MATCH_EXCHANGE_RATE_TOLERANCE`
 must be the same for both; Go reads the family zone from Go's tzdata,
 Rails from `tzinfo-data`.
+
+## Enable Banking import
+
+`internal/ebimport` is `EnableBankingItem::Syncer#perform_sync` and
+`#perform_post_sync` with what they call: `EnableBankingItem::Importer`
+(session fetch and expiry, the item and account snapshots, uid sync, the
+full-history early fetch and its follow-up, transactions with pagination,
+merging, dedup and the pending/booked reconciliation, balances with Rails'
+type priority, freshness and tiebreaks), the account, transactions and entry
+processors, `Account::ProviderImportAdapter`, the pending cleanup,
+`set_current_balance`, sync stats and the debug log entries. It writes what
+Rails writes, column by column, encrypted columns included, and enqueues the
+jobs Rails enqueues (`SyncJob` through the runner's router,
+`CategorizeTransactionsJob` through `internal/railsjobs`).
+
+Two entry points:
+
+- `ebimport.ItemImporter` is `syncs.ItemImporter`, what the job runner
+  calls: `Import(ctx, db, syncID, itemID, window) (scheduleAccountSyncs bool,
+  err error)` does `perform_sync` up to `schedule_account_syncs` on the
+  sync's connection. The runner then schedules the child account syncs (only
+  when `scheduleAccountSyncs`: Rails returns early for a session that needs
+  re-authorization), runs post-sync and finalizes the sync. An error fails
+  the sync with Rails' message (`RubyMessage()`). `visst-api` builds it from
+  `ENABLE_BANKING_BASE_URL`, the app's encryption keys and `REDIS_URL`.
+- `ebimport.PerformSync` / `PerformPostSync(ctx, pool, syncID, opts)` run
+  the whole of `perform_sync` (schedule included) and `perform_post_sync`,
+  for `cmd/importcompare`.
+
+Kept as Rails does it, on purpose, because the database shows it:
+
+- JSON Rails parses with `symbolize_names` and assigns to a jsonb column
+  always counts as a change, so `updated_at` moves on every sync even when
+  the payload is the same.
+- Error texts: a session failure finishes the sync with the item set to
+  `requires_update`; network, API and unexpected errors fail it with
+  Rails' fixed messages; per-account failures fail it with "N accounts
+  failed, M transactions failed".
+- Pagination stops at Rails' page caps, on a repeated continuation key, and
+  takes a 400 or 422 mid-pagination as the end of the list (except
+  `WRONG_TRANSACTIONS_PERIOD`), each with Rails' debug log entry.
+- A row with text Postgres cannot store (a NUL byte) is skipped on both
+  sides.
+
+Not ported: `set_current_balance` for a manual account (an Enable Banking
+account is never manual; Go returns an error) and `sync_later` for a
+syncable other than an account or item. The Turbo Stream broadcast
+(`EnableBankingItem::SyncCompleteEvent`) is left out as for the other syncs.
+
+### Compare with Rails
+
+`cmd/importcompare` runs each scenario's `perform_sync` and post-sync in
+Rails (`visst-wc-rails-eb`) and in Go against a fake Enable Banking, and
+compares every changed row, the Sidekiq jobs, Redis keys and every request
+sent to the bank. `importcompare/scenarios.yml` covers a first import, an
+incremental sync with overlap, pending then booked (amount, date and
+reference changing), pending that disappears, rotated identifiers,
+duplicates, a user's edit the bank later changes, merchants and odd
+remittance text, foreign currency, a credit card, pagination (continuation
+keys, a repeated key, 400/422 mid-list), 401, 429, 5xx and a balances-only
+503, an expired consent, a removed account (404), unicode, the full-history
+early fetch, pending sync turned off, and answers recorded from the Enable
+Banking sandbox with `cmd/ebrecord`. How to run it and the scenario format:
+[importcompare/README.md](importcompare/README.md).
+
+A sync takes about 47 ms in Go against 92 ms in Rails (median over the
+scenarios, same fake bank).
+
+Risks: the bank's real answers vary more than the scenarios do. The only
+recorded real answers come from the sandbox's Mock ASPSP, whose
+transactions and balances are empty, so real banks' rows are only covered
+through hand-written answers. Errors Go raises outside the paths Rails
+spells (a database error, say) carry Go's text.
 
 ## Not ported, or different on purpose
 

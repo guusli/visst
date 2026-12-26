@@ -17,6 +17,9 @@ type Scenario struct {
 	ExpectHandOff []string `yaml:"expect_hand_off"`
 	// ExpectGoQueued lists sync ids that must be on Go's queue at the end.
 	ExpectGoQueued []string `yaml:"expect_go_queued"`
+	// EnableBanking are the fake Enable Banking's answers for the
+	// scenario's item syncs (needs -fake-eb).
+	EnableBanking []ebAnswer `yaml:"enable_banking"`
 }
 
 // Step is one action, run on each side.

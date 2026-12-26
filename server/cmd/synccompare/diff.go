@@ -1,6 +1,8 @@
 package main
 
 import (
+	"crypto/sha1"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"regexp"
@@ -12,9 +14,10 @@ import (
 )
 
 var (
-	uuidPattern      = regexp.MustCompile(`(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
-	timestampPattern = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:?\d{2}| UTC)?$`)
-	timestampLayouts = []string{
+	uuidPattern       = regexp.MustCompile(`(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
+	timestampPattern  = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:?\d{2}| UTC)?$`)
+	embeddedTimestamp = regexp.MustCompile(`\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})`)
+	timestampLayouts  = []string{
 		"2006-01-02T15:04:05.999999999Z07:00",
 		"2006-01-02T15:04:05.999999999",
 		"2006-01-02 15:04:05.999999999",
@@ -32,6 +35,9 @@ type normalizer struct {
 	names      map[string]string
 	start, end time.Time
 	slack      time.Duration
+	// refs name a new row's UUID by its masked content, so rows that only
+	// differ in the rows they point at still sort alike on both sides.
+	refs map[string]string
 }
 
 func (n *normalizer) value(v any) any {
@@ -57,9 +63,23 @@ func (n *normalizer) value(v any) any {
 		if label, ok := n.timestamp(v); ok {
 			return label
 		}
-		return n.uuids(v)
+		return n.uuids(n.embeddedTimestamps(v))
 	}
 	return v
+}
+
+// embeddedTimestamps labels the ISO 8601 times inside a longer string (the
+// JSON text of syncs.sync_stats).
+func (n *normalizer) embeddedTimestamps(s string) string {
+	if len(s) < 25 {
+		return s
+	}
+	return embeddedTimestamp.ReplaceAllStringFunc(s, func(match string) string {
+		if label, ok := n.timestamp(match); ok {
+			return label
+		}
+		return match
+	})
 }
 
 func (n *normalizer) uuids(s string) string {
@@ -130,6 +150,9 @@ func (n *normalizer) mask(v any) any {
 			if n.known[strings.ToLower(id)] {
 				return id
 			}
+			if ref, ok := n.refs[strings.ToLower(id)]; ok {
+				return "<uuid:" + ref + ">"
+			}
 			return "<uuid>"
 		})
 	}
@@ -141,6 +164,11 @@ type effects map[string]string
 
 func buildEffects(changes []rowChange, jobs []job, otherKeys map[string]string, n *normalizer) effects {
 	e := effects{}
+	// Two passes, each from this side alone: the second names a row also by
+	// the rows it points at (a child sync by its parent).
+	n.refs = nil
+	n.refs = rowRefs(changes, n)
+	n.refs = rowRefs(changes, n)
 	sort.SliceStable(changes, func(i, j int) bool {
 		ti, tj := tableOf(changes[i].key), tableOf(changes[j].key)
 		if ti != tj {
@@ -172,6 +200,24 @@ func buildEffects(changes []rowChange, jobs []job, otherKeys map[string]string, 
 		e["redis "+n.uuids(key)] = value
 	}
 	return e
+}
+
+// rowRefs names each new row's id by a digest of its masked content.
+func rowRefs(changes []rowChange, n *normalizer) map[string]string {
+	refs := map[string]string{}
+	for _, change := range changes {
+		if change.before != nil || change.after == nil {
+			continue
+		}
+		table := tableOf(change.key)
+		id := strings.ToLower(strings.TrimSuffix(strings.TrimPrefix(change.key, table+"["), "]"))
+		if !uuidPattern.MatchString(id) || n.known[id] {
+			continue
+		}
+		sum := sha1.Sum([]byte(table + n.masked(change.after)))
+		refs[id] = hex.EncodeToString(sum[:6])
+	}
+	return refs
 }
 
 func jobSortKey(j job, n *normalizer) string {

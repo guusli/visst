@@ -5,6 +5,14 @@
 # line per step.
 require "json"
 
+# Point Provider::EnableBanking at the fake when the container names one
+# (the EB container), and never at the real API.
+base_url = ENV["ENABLE_BANKING_BASE_URL"].presence
+if base_url && Provider::EnableBanking::BASE_URL != base_url
+  Provider::EnableBanking.send(:remove_const, :BASE_URL)
+  Provider::EnableBanking.const_set(:BASE_URL, base_url.freeze)
+end
+
 steps = JSON.parse(File.read(ARGV.fetch(0)))
 JOB_CLASSES = %w[SyncJob EntryScheduledSyncJob].freeze
 QUEUES = %w[high_priority medium_priority low_priority].freeze

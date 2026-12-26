@@ -1,0 +1,915 @@
+# Enable Banking item syncs compared between Rails and Go. See README.md.
+#
+# The fixture connection aa67c98c-d81f-5a9c-b0bc-26caa0051aea (family
+# "The Dylan Family") gets the test key (writecompare/enable_banking_test_key.pem)
+# and session 5e55e55e-0000-4000-8000-000000000001 (encrypted as Rails stores
+# it). Its account (uid fixture-uid-one) is linked to the Depository account
+# 11dfb81d-1a81-52ef-a94f-2fffd93f8e25 (USD) in the snapshot.
+
+fixtures:
+  connected: &connected |
+    UPDATE enable_banking_items SET client_certificate = '{"p":"4Gzf+dPAknT3Uz3nPvLwsSt/1AaEZgdZv3mLWLqd4r/89hug6Ce5uwHKXnhi2HIm+bXln1T2dHFX1VcTBBR4JXPWEDVJremOj7ykQ2EsRHunzh1et9+CyfViuHXFVUuZmmilQQU4ZN+6VVIRDbeq9vXBNcTVUQ7JZnbdEPdwvq29kuwcwoZ0a4DHyiggHHKMntV1t/J612C4CZDfzHcPMG+g7twiGZJ2MzJOz3wexS4djDYjiXWpOjVZjJqMaQR6I+Y2da/UPJ3YmVsgOJu9itxRXpKTLP37SvDLOlshWzL1pfCVbLiA4eGQ7RbvFdeSb0RNH2mcgRVopi+i8vZsVfoaKAksKY88JVc5pKyJNMzayi06NHGdr/u2YrHdfN5zwup/pHWCdojGGgq/uH89QpsSrtUX+rSEHyWoTv+DGhpt48DY4zC+17TICRT3sKBXF/KkT7wxcpyHAflZ2F2yGSPYVW94iImefFAJvdCn19yLuvGQ4qco5NeMn5WazXo7IcN/9Tie1GNoZ59YB7M9OI3mDfqVlUIf/tPBXZ9yp60surUWiDl1y1vhN+YWwmmuG2tYZMt2+L8B2p91jI61cjaxkZLfaSsbIkvukgfpFMEadvrJw/RZW13DDbBl8Ypdr3FTh1Jtm9jfbMNoglVIvl1aU/2khxUj2hh+ktEUAS1SVrK3wXS2NdD0gtaiDWzO6PaD34tpvk/2xdcb8VZxsYmd+BqiZ88vOR48YxdQu76bY9y/dEn0WEz6hU0xfYoskOmxGp57p8TFCPdlMZTTj75/+aAU2mZ3q/DsDX8gLR3y7tOXCyetZfWsvN5kaDyV/yrWnBOZFXuP4T8GIkPQ9a+Rt6thjdUBQO51U4QEXqRYy5jHhR793EZy5egl0OTOTHqxlZbe+7TSZUfqU7yV8vG9rkLQum7NIOjj5brX97E50czglyqgT/DlR3Ca0avrfQkj8YWq9sBH8r3dsDb7WJuvz7igfZYrc5ncypWdQhZS4aqHb3uGguqQwsw3vzQLiQRmFx7W7JlOEZ4qQFy1hUIUKtzwmaxs8VqDuAuNE6dc5P/RtoEHXyGMzkI/8zAxSCamuJtOk++7UROa4HbImfpCM81avtn44/YX9jK/Pybg5TrQFiOWpa5GYB2lHlU99N272VGJJHIF82KAn2aPcdtJPO69NoZl+CNBvgRJjW6w9Xp5kjUTucatuZnW5bN+kLQv88h3KHDCh51iXFd90FzgqN8VVOmyIu2yjpgvllkVbEF5waXxjTZna6RbRTUFY8u0Pr8WE2bzTOdpWWmjogHxW2HCKsubnrIkcXq3t3N8dH7QzldwLTVFdpEXBKBQABqdkDwuAZXJBFWZp10PgxatIp2ykOUnK+c5dNuaEXlJzCIYe7TFBaPf/A7j03OjtvxQax/6PMl6DwgrOfudlZkrBsalt/u5THS0m3ytBfPAstWHH0/3kE2NbELVXByrpN6EF/p269673u446hM9qI93ob0vQCrHup20EZCYbc0/zAOu/y9mCWJlsUj1wUIIpRbKwmsqGXK7UrBZGMUpeVtDtProV3kh8uTwjWteEXDLbkK7YzlRRlqjb/bB35bHGwMtCw3fPUfsGdf/F8PjUaMnxuDc4SEFu3dKsVY5vm53pVidjKiOavp8zmGVf+9CearmnFip/vZQXweZy/FbNr9zFe26Z2TWRJAGYRMjT9E1CUvWVxlsLmwMS811QMY=","h":{"iv":"jnrW8sD2ZIOQ9u+s","at":"fgU6S3MmTs1nnpRl8QrloA==","c":true}}',
+      session_id = '{"p":"EjU9pa9OMdMqhKTAXSgJ9XjH7IprN7aAvnYt3EQ3ffC28TQS","h":{"iv":"j206RTtH3vSNNqes","at":"KzUVe1/C4dLH/3I2N+ay1g=="}}', application_id = 'test-app-id', country_code = 'SE', aspsp_name = 'Fixture Bank',
+      session_expires_at = '2027-03-23 12:12:07'
+    WHERE id = 'aa67c98c-d81f-5a9c-b0bc-26caa0051aea';
+    UPDATE enable_banking_accounts SET account_id = 'eb0eb0eb-0000-4000-8000-000000000001', currency = 'USD', name = 'Fixture checking'
+    WHERE id = 'aa67c98c-d81f-5a9c-b0bc-26caa0051aea';
+    INSERT INTO syncs (id, syncable_type, syncable_id, status, syncing_at, created_at, updated_at)
+    VALUES ('5c5c5c5c-0000-4000-8000-000000000001', 'EnableBankingItem', 'aa67c98c-d81f-5a9c-b0bc-26caa0051aea', 'syncing', '${NOW}', '${NOW}', '${NOW}');
+
+  session: &session
+    method: GET
+    path: /sessions/5e55e55e-0000-4000-8000-000000000001
+    body:
+      status: AUTHORIZED
+      access: { valid_until: "2027-03-23T12:12:07.000000+00:00" }
+      accounts:
+        - uid: eb0eb0eb-0000-4000-8000-000000000001
+          identification_hash: fixture-uid-one
+          name: Fixture checking
+          currency: USD
+          cash_account_type: CACC
+          account_id: { iban: SE4550000000058398257466 }
+
+scenarios:
+  - name: "smoke: first import of a linked account"
+    sync_id: 5c5c5c5c-0000-4000-8000-000000000001
+    setup_sql: *connected
+    enable_banking:
+      - *session
+      - method: GET
+        path: /accounts/eb0eb0eb-0000-4000-8000-000000000001/transactions
+        query: { transaction_status: BOOK, strategy: longest }
+        body:
+          transactions:
+            - entry_reference: ref-001
+              transaction_id: tx-001
+              booking_date: "${D-3}"
+              value_date: "${D-3}"
+              transaction_amount: { amount: "12.50", currency: USD }
+              credit_debit_indicator: DBIT
+              status: BOOK
+              creditor: { name: Corner Café }
+              remittance_information: ["Card purchase Corner Café"]
+            - entry_reference: ref-002
+              transaction_id: tx-002
+              booking_date: "${D-2}"
+              transaction_amount: { amount: "2500.00", currency: USD }
+              credit_debit_indicator: CRDT
+              status: BOOK
+              debtor: { name: ACME Payroll }
+              remittance_information: ["Salary"]
+          continuation_key: null
+      - method: GET
+        path: /accounts/eb0eb0eb-0000-4000-8000-000000000001/transactions
+        query: { transaction_status: PDNG }
+        body:
+          transactions:
+            - entry_reference: ref-003
+              booking_date: "${D-1}"
+              transaction_amount: { amount: "40.00", currency: USD }
+              credit_debit_indicator: DBIT
+              status: PDNG
+              creditor: { name: Fuel Station }
+      - method: GET
+        path: /accounts/eb0eb0eb-0000-4000-8000-000000000001/balances
+        body:
+          balances:
+            - balance_type: CLBD
+              balance_amount: { amount: "5100.25", currency: USD }
+              reference_date: "${D-1}"
+
+  # ---------------------------------------------------------------- later syncs
+
+  - name: "incremental: second sync with overlap, pending settles as booked"
+    sync_id: 5c5c5c5c-0000-4000-8000-000000000002
+    setup_sql: *connected
+    before:
+      - sql: ""
+        sync_id: 5c5c5c5c-0000-4000-8000-000000000001
+        enable_banking: &first_import
+          - *session
+          - method: GET
+            path: /accounts/eb0eb0eb-0000-4000-8000-000000000001/transactions
+            query: { transaction_status: BOOK, strategy: longest }
+            body:
+              transactions:
+                - entry_reference: ref-001
+                  transaction_id: tx-001
+                  booking_date: "${D-3}"
+                  transaction_amount: { amount: "12.50", currency: USD }
+                  credit_debit_indicator: DBIT
+                  status: BOOK
+                  creditor: { name: Corner Café }
+                  remittance_information: ["Card purchase Corner Café"]
+                - entry_reference: ref-002
+                  transaction_id: tx-002
+                  booking_date: "${D-2}"
+                  transaction_amount: { amount: "2500.00", currency: USD }
+                  credit_debit_indicator: CRDT
+                  status: BOOK
+                  debtor: { name: ACME Payroll }
+                  remittance_information: ["Salary"]
+          - method: GET
+            path: /accounts/eb0eb0eb-0000-4000-8000-000000000001/transactions
+            query: { transaction_status: PDNG }
+            body:
+              transactions:
+                - entry_reference: ref-003
+                  booking_date: "${D-1}"
+                  transaction_amount: { amount: "40.00", currency: USD }
+                  credit_debit_indicator: DBIT
+                  status: PDNG
+                  creditor: { name: Fuel Station }
+          - method: GET
+            path: /accounts/eb0eb0eb-0000-4000-8000-000000000001/balances
+            body:
+              balances:
+                - balance_type: ITAV
+                  balance_amount: { amount: "5060.25", currency: USD }
+                  reference_date: "${D-1}"
+        after: &second_sync |
+          UPDATE syncs SET status = 'completed', completed_at = '${NOW}' WHERE id = '5c5c5c5c-0000-4000-8000-000000000001';
+          INSERT INTO syncs (id, syncable_type, syncable_id, status, syncing_at, created_at, updated_at)
+          VALUES ('5c5c5c5c-0000-4000-8000-000000000002', 'EnableBankingItem', 'aa67c98c-d81f-5a9c-b0bc-26caa0051aea', 'syncing', '${NOW}', '${NOW}', '${NOW}');
+    enable_banking:
+      - *session
+      - method: GET
+        path: /accounts/eb0eb0eb-0000-4000-8000-000000000001/transactions
+        query: { transaction_status: BOOK }
+        body:
+          transactions:
+            - entry_reference: ref-002
+              transaction_id: tx-002
+              booking_date: "${D-2}"
+              transaction_amount: { amount: "2500.00", currency: USD }
+              credit_debit_indicator: CRDT
+              status: BOOK
+              debtor: { name: ACME Payroll }
+              remittance_information: ["Salary"]
+            - entry_reference: ref-003
+              transaction_id: tx-003
+              booking_date: "${D-1}"
+              value_date: "${D-1}"
+              transaction_amount: { amount: "40.00", currency: USD }
+              credit_debit_indicator: DBIT
+              status: BOOK
+              creditor: { name: Fuel Station }
+            - entry_reference: ref-004
+              transaction_id: tx-004
+              booking_date: "${TODAY}"
+              transaction_amount: { amount: "7.20", currency: USD }
+              credit_debit_indicator: DBIT
+              status: BOOK
+              creditor: { name: Bakery }
+              remittance_information: ["Bakery 4711"]
+      - method: GET
+        path: /accounts/eb0eb0eb-0000-4000-8000-000000000001/transactions
+        query: { transaction_status: PDNG }
+        body: { transactions: [] }
+      - method: GET
+        path: /accounts/eb0eb0eb-0000-4000-8000-000000000001/balances
+        body:
+          balances:
+            - balance_type: CLBD
+              balance_amount: { amount: "5053.05", currency: USD }
+              reference_date: "${TODAY}"
+
+  - name: "pending then booked with another amount, date and reference"
+    sync_id: 5c5c5c5c-0000-4000-8000-000000000002
+    setup_sql: *connected
+    before:
+      - sql: ""
+        sync_id: 5c5c5c5c-0000-4000-8000-000000000001
+        enable_banking:
+          - *session
+          - method: GET
+            path: /accounts/eb0eb0eb-0000-4000-8000-000000000001/transactions
+            query: { transaction_status: BOOK, strategy: longest }
+            body: { transactions: [] }
+          - method: GET
+            path: /accounts/eb0eb0eb-0000-4000-8000-000000000001/transactions
+            query: { transaction_status: PDNG }
+            body:
+              transactions:
+                - entry_reference: hold-10
+                  booking_date: "${D-3}"
+                  transaction_amount: { amount: "40.00", currency: USD }
+                  credit_debit_indicator: DBIT
+                  status: PDNG
+                  creditor: { name: Hotel Example }
+                  remittance_information: ["Hotel Example Stockholm"]
+                - entry_reference: hold-11
+                  transaction_date: "${D-2}"
+                  transaction_amount: { amount: "15.00", currency: USD }
+                  credit_debit_indicator: DBIT
+                  status: PDNG
+                  remittance_information: ["VISA 1234 **** **** 5678"]
+          - method: GET
+            path: /accounts/eb0eb0eb-0000-4000-8000-000000000001/balances
+            body:
+              balances:
+                - balance_type: XPCD
+                  balance_amount: { amount: "945.00", currency: USD }
+        after: *second_sync
+    enable_banking:
+      - *session
+      - method: GET
+        path: /accounts/eb0eb0eb-0000-4000-8000-000000000001/transactions
+        query: { transaction_status: BOOK }
+        body:
+          transactions:
+            - entry_reference: book-10
+              transaction_id: tx-10
+              booking_date: "${D-1}"
+              value_date: "${D-3}"
+              transaction_amount: { amount: "42.10", currency: USD }
+              credit_debit_indicator: DBIT
+              status: BOOK
+              creditor: { name: Hotel Example }
+              remittance_information: ["Hotel Example Stockholm"]
+      - method: GET
+        path: /accounts/eb0eb0eb-0000-4000-8000-000000000001/transactions
+        query: { transaction_status: PDNG }
+        body:
+          transactions:
+            - entry_reference: hold-11
+              transaction_date: "${D-2}"
+              transaction_amount: { amount: "15.00", currency: USD }
+              credit_debit_indicator: DBIT
+              status: PDNG
+              remittance_information: ["VISA 1234 **** **** 5678"]
+      - method: GET
+        path: /accounts/eb0eb0eb-0000-4000-8000-000000000001/balances
+        body:
+          balances:
+            - balance_type: ITAV
+              balance_amount: { amount: "942.90", currency: USD }
+              reference_date: "${TODAY}"
+
+  - name: "pending disappears at the bank"
+    sync_id: 5c5c5c5c-0000-4000-8000-000000000002
+    setup_sql: *connected
+    before:
+      - sql: ""
+        sync_id: 5c5c5c5c-0000-4000-8000-000000000001
+        enable_banking: *first_import
+        after: |
+          UPDATE syncs SET status = 'completed', completed_at = '${NOW}' WHERE id = '5c5c5c5c-0000-4000-8000-000000000001';
+          UPDATE entries SET date = date - 9 WHERE external_id = 'enable_banking_ref-003';
+          INSERT INTO syncs (id, syncable_type, syncable_id, status, syncing_at, created_at, updated_at)
+          VALUES ('5c5c5c5c-0000-4000-8000-000000000002', 'EnableBankingItem', 'aa67c98c-d81f-5a9c-b0bc-26caa0051aea', 'syncing', '${NOW}', '${NOW}', '${NOW}');
+    enable_banking:
+      - *session
+      - method: GET
+        path: /accounts/eb0eb0eb-0000-4000-8000-000000000001/transactions
+        query: { transaction_status: BOOK }
+        body: { transactions: [] }
+      - method: GET
+        path: /accounts/eb0eb0eb-0000-4000-8000-000000000001/transactions
+        query: { transaction_status: PDNG }
+        body: { transactions: [] }
+      - method: GET
+        path: /accounts/eb0eb0eb-0000-4000-8000-000000000001/balances
+        body:
+          balances:
+            - balance_type: CLBD
+              balance_amount: { amount: "5100.25", currency: USD }
+
+  - name: "user-edited transaction, then the bank changes it"
+    sync_id: 5c5c5c5c-0000-4000-8000-000000000002
+    setup_sql: *connected
+    before:
+      - sql: ""
+        sync_id: 5c5c5c5c-0000-4000-8000-000000000001
+        enable_banking: *first_import
+        after: |
+          UPDATE syncs SET status = 'completed', completed_at = '${NOW}' WHERE id = '5c5c5c5c-0000-4000-8000-000000000001';
+          UPDATE entries SET name = 'Coffee with Sam', user_modified = true,
+            locked_attributes = jsonb_build_object('name', '2026-01-01T00:00:00Z')
+          WHERE external_id = 'enable_banking_tx-001';
+          UPDATE entries SET notes = 'my salary note', locked_attributes = jsonb_build_object('notes', '2026-01-01T00:00:00Z', 'amount', '2026-01-01T00:00:00Z')
+          WHERE external_id = 'enable_banking_tx-002';
+          INSERT INTO syncs (id, syncable_type, syncable_id, status, syncing_at, created_at, updated_at)
+          VALUES ('5c5c5c5c-0000-4000-8000-000000000002', 'EnableBankingItem', 'aa67c98c-d81f-5a9c-b0bc-26caa0051aea', 'syncing', '${NOW}', '${NOW}', '${NOW}');
+    enable_banking:
+      - *session
+      - method: GET
+        path: /accounts/eb0eb0eb-0000-4000-8000-000000000001/transactions
+        query: { transaction_status: BOOK }
+        body:
+          transactions:
+            - entry_reference: ref-001
+              transaction_id: tx-001
+              booking_date: "${D-3}"
+              transaction_amount: { amount: "13.75", currency: USD }
+              credit_debit_indicator: DBIT
+              status: BOOK
+              creditor: { name: Corner Cafe AB }
+              remittance_information: ["Card purchase Corner Cafe AB corrected"]
+            - entry_reference: ref-002
+              transaction_id: tx-002
+              booking_date: "${D-2}"
+              transaction_amount: { amount: "2499.00", currency: USD }
+              credit_debit_indicator: CRDT
+              status: BOOK
+              debtor: { name: ACME Payroll Ltd }
+              remittance_information: ["Salary December"]
+      - method: GET
+        path: /accounts/eb0eb0eb-0000-4000-8000-000000000001/transactions
+        query: { transaction_status: PDNG }
+        body: { transactions: [] }
+      - method: GET
+        path: /accounts/eb0eb0eb-0000-4000-8000-000000000001/balances
+        body:
+          balances:
+            - balance_type: CLBD
+              balance_amount: { amount: "5098.00", currency: USD }
+
+  - name: "identifiers rotate in a new session"
+    sync_id: 5c5c5c5c-0000-4000-8000-000000000002
+    setup_sql: *connected
+    before:
+      - sql: ""
+        sync_id: 5c5c5c5c-0000-4000-8000-000000000001
+        enable_banking: *first_import
+        after: *second_sync
+    enable_banking:
+      - *session
+      - method: GET
+        path: /accounts/eb0eb0eb-0000-4000-8000-000000000001/transactions
+        query: { transaction_status: BOOK }
+        body:
+          transactions:
+            - entry_reference: new-ref-001
+              transaction_id: new-tx-001
+              booking_date: "${D-3}"
+              transaction_amount: { amount: "12.50", currency: USD }
+              credit_debit_indicator: DBIT
+              status: BOOK
+              creditor: { name: Corner Café }
+              remittance_information: ["Card purchase Corner Café"]
+            - entry_reference: new-ref-002
+              transaction_id: new-tx-002
+              booking_date: "${D-2}"
+              transaction_amount: { amount: "2500.00", currency: USD }
+              credit_debit_indicator: CRDT
+              status: BOOK
+              debtor: { name: ACME Payroll }
+              remittance_information: ["Salary"]
+      - method: GET
+        path: /accounts/eb0eb0eb-0000-4000-8000-000000000001/transactions
+        query: { transaction_status: PDNG }
+        body: { transactions: [] }
+      - method: GET
+        path: /accounts/eb0eb0eb-0000-4000-8000-000000000001/balances
+        body:
+          balances:
+            - balance_type: CLBD
+              balance_amount: { amount: "5060.25", currency: USD }
+
+  # ---------------------------------------------------------------- one response
+
+  - name: "duplicates in one response"
+    sync_id: 5c5c5c5c-0000-4000-8000-000000000001
+    setup_sql: *connected
+    enable_banking:
+      - *session
+      - method: GET
+        path: /accounts/eb0eb0eb-0000-4000-8000-000000000001/transactions
+        query: { transaction_status: BOOK, strategy: longest }
+        body:
+          transactions:
+            - &coffee
+              entry_reference: d-1
+              transaction_id: shared-1
+              booking_date: "${D-4}"
+              transaction_amount: { amount: "4.00", currency: USD }
+              credit_debit_indicator: DBIT
+              status: BOOK
+              creditor: { name: Coffee Cart }
+            - <<: *coffee
+              entry_reference: d-2
+            - <<: *coffee
+              entry_reference: d-1
+            - booking_date: "${D-4}"
+              transaction_amount: { amount: "9.99", currency: USD }
+              credit_debit_indicator: DBIT
+              status: BOOK
+              remittance_information: ["Streaming", "Monthly"]
+            - booking_date: "${D-4}"
+              transaction_amount: { amount: "9.99", currency: USD }
+              credit_debit_indicator: DBIT
+              status: BOOK
+              remittance_information: ["Monthly", "Streaming"]
+            - entry_reference: refund-1
+              booking_date: "${D-3}"
+              transaction_amount: { amount: "9.99", currency: USD }
+              credit_debit_indicator: CRDT
+              status: BOOK
+              remittance_information: ["Streaming", "Monthly"]
+      - method: GET
+        path: /accounts/eb0eb0eb-0000-4000-8000-000000000001/transactions
+        query: { transaction_status: PDNG }
+        body:
+          transactions:
+            - entry_reference: d-1
+              booking_date: "${D-4}"
+              transaction_amount: { amount: "4.00", currency: USD }
+              credit_debit_indicator: DBIT
+              status: PDNG
+              creditor: { name: Coffee Cart }
+            - entry_reference: p-9
+              booking_date: "${D-4}"
+              transaction_amount: { amount: "4.00", currency: USD }
+              credit_debit_indicator: DBIT
+              status: PDNG
+              creditor: { name: Coffee Cart }
+      - method: GET
+        path: /accounts/eb0eb0eb-0000-4000-8000-000000000001/balances
+        body:
+          balances:
+            - balance_type: CLBD
+              balance_amount: { amount: "100.00", currency: USD }
+            - balance_type: CLBD
+              balance_amount: { amount: "600.00", currency: USD }
+            - balance_type: ITAV
+              balance_amount: { amount: "96.00", currency: USD }
+
+  - name: "merchant names, counterparties and odd remittance"
+    sync_id: 5c5c5c5c-0000-4000-8000-000000000001
+    setup_sql: *connected
+    enable_banking:
+      - *session
+      - method: GET
+        path: /accounts/eb0eb0eb-0000-4000-8000-000000000001/transactions
+        query: { transaction_status: BOOK, strategy: longest }
+        body:
+          transactions:
+            - entry_reference: m-1
+              booking_date: "${D-6}"
+              transaction_amount: { amount: "23.40", currency: USD }
+              credit_debit_indicator: DBIT
+              creditor_name: "ICA Kvantum Malmö"
+              remittance_information: ["ICA KVANTUM MALMÖ 2026-12-20", "Kortköp 1234"]
+            - entry_reference: m-2
+              booking_date: "${D-6}"
+              transaction_amount: { amount: "120", currency: USD }
+              credit_debit_indicator: CRDT
+              debtor: { name: "Ünïcödé Ñame 🚀" }
+              remittance_information: "שלום – payment ✓ \u0000 tab\there"
+            - entry_reference: m-3
+              booking_date: "${D-5}T10:15:00+01:00"
+              transaction_amount: { amount: 0.1, currency: usd }
+              credit_debit_indicator: DBIT
+              remittance_information: ["PAYPAL *SPOTIFY 4029357733", null, ""]
+              bank_transaction_code: { description: "Card payment" }
+            - entry_reference: m-4
+              value_date: "${D-5}"
+              transaction_amount: { amount: "1e2", currency: USD }
+              credit_debit_indicator: DBIT
+              creditor: { name: "" }
+              debtor: { name: "Account Holder" }
+              remittance_information: ["SWISH 46701234567 Anna <script>&amp;"]
+            - entry_reference: m-5
+              booking_date: "${D-5}"
+              transaction_amount: { amount: "5.55", currency: USD }
+              credit_debit_indicator: DBIT
+              remittance_information: ["A very long remittance line that keeps going and going, well past what a name should ever hold, to see how both sides truncate it when they build the entry name"]
+            - entry_reference: m-6
+              booking_date: "${D-4}"
+              transaction_amount: { amount: "8.00", currency: USD }
+              credit_debit_indicator: DBIT
+              remittance_information: ["**** **** **** 1234"]
+      - method: GET
+        path: /accounts/eb0eb0eb-0000-4000-8000-000000000001/transactions
+        query: { transaction_status: PDNG }
+        body: { transactions: [] }
+      - method: GET
+        path: /accounts/eb0eb0eb-0000-4000-8000-000000000001/balances
+        body:
+          balances:
+            - balance_type: interimBooked
+              balance_amount: { amount: "1000", currency: USD }
+              credit_debit_indicator: CRDT
+
+  - name: "foreign currency rows and a multi-currency balance"
+    sync_id: 5c5c5c5c-0000-4000-8000-000000000001
+    setup_sql: *connected
+    enable_banking:
+      - *session
+      - method: GET
+        path: /accounts/eb0eb0eb-0000-4000-8000-000000000001/transactions
+        query: { transaction_status: BOOK, strategy: longest }
+        body:
+          transactions:
+            - entry_reference: fx-1
+              transaction_id: fx-1
+              booking_date: "${D-3}"
+              transaction_amount: { amount: "99.00", currency: EUR }
+              credit_debit_indicator: DBIT
+              creditor: { name: Berlin Shop }
+              exchange_rate: { exchange_rate: "1.0812", unit_currency: EUR, source_currency: EUR, target_currency: USD }
+            - entry_reference: fx-2
+              transaction_id: fx-2
+              booking_date: "${D-2}"
+              transaction_amount: { amount: "10.00", currency: XXX }
+              credit_debit_indicator: DBIT
+              creditor: { name: Mystery }
+      - method: GET
+        path: /accounts/eb0eb0eb-0000-4000-8000-000000000001/transactions
+        query: { transaction_status: PDNG }
+        body:
+          transactions:
+            - entry_reference: fx-p
+              booking_date: "${D-1}"
+              transaction_amount: { amount: "50.00", currency: EUR }
+              credit_debit_indicator: DBIT
+              creditor: { name: Paris Cafe }
+      - method: GET
+        path: /accounts/eb0eb0eb-0000-4000-8000-000000000001/balances
+        body:
+          balances:
+            - balance_type: ITAV
+              balance_amount: { amount: "80.00", currency: EUR }
+            - balance_type: ITAV
+              balance_amount: { amount: "1234.56", currency: USD }
+            - balance_type: CLBD
+              balance_amount: { amount: "0.00", currency: CAD }
+
+  - name: "credit card: debt sign and available credit"
+    sync_id: 5c5c5c5c-0000-4000-8000-000000000002
+    setup_sql: *connected
+    before:
+      - sql: |
+          INSERT INTO credit_cards (id, created_at, updated_at, credit_limit, available_credit)
+          VALUES ('cccccccc-0000-4000-8000-000000000001', '2026-01-01', '2026-01-01', 5000, 4000);
+          UPDATE accounts SET accountable_type = 'CreditCard', accountable_id = 'cccccccc-0000-4000-8000-000000000001'
+          WHERE id = '11dfb81d-1a81-52ef-a94f-2fffd93f8e25';
+      - sync_id: 5c5c5c5c-0000-4000-8000-000000000001
+        enable_banking:
+          - *session
+          - method: GET
+            path: /accounts/eb0eb0eb-0000-4000-8000-000000000001/transactions
+            query: { transaction_status: BOOK, strategy: longest }
+            body:
+              transactions:
+                - entry_reference: cc-1
+                  transaction_id: cc-1
+                  booking_date: "${D-3}"
+                  transaction_amount: { amount: "250.00", currency: USD }
+                  credit_debit_indicator: DBIT
+                  creditor: { name: Airline }
+                - entry_reference: cc-2
+                  transaction_id: cc-2
+                  booking_date: "${D-2}"
+                  transaction_amount: { amount: "100.00", currency: USD }
+                  credit_debit_indicator: CRDT
+                  remittance_information: ["Payment thank you"]
+          - method: GET
+            path: /accounts/eb0eb0eb-0000-4000-8000-000000000001/transactions
+            query: { transaction_status: PDNG }
+            body: { transactions: [] }
+          - method: GET
+            path: /accounts/eb0eb0eb-0000-4000-8000-000000000001/balances
+            body:
+              balances:
+                - balance_type: CLBD
+                  balance_amount: { amount: "150.00", currency: USD }
+                  credit_debit_indicator: DBIT
+                - balance_type: ITAV
+                  balance_amount: { amount: "4850.00", currency: USD }
+        after: |
+          UPDATE syncs SET status = 'completed', completed_at = '${NOW}' WHERE id = '5c5c5c5c-0000-4000-8000-000000000001';
+          UPDATE enable_banking_accounts SET treat_balance_as_available_credit = true, credit_limit = 5000 WHERE id = 'aa67c98c-d81f-5a9c-b0bc-26caa0051aea';
+          INSERT INTO syncs (id, syncable_type, syncable_id, status, syncing_at, created_at, updated_at)
+          VALUES ('5c5c5c5c-0000-4000-8000-000000000002', 'EnableBankingItem', 'aa67c98c-d81f-5a9c-b0bc-26caa0051aea', 'syncing', '${NOW}', '${NOW}', '${NOW}');
+    enable_banking:
+      - *session
+      - method: GET
+        path: /accounts/eb0eb0eb-0000-4000-8000-000000000001/transactions
+        query: { transaction_status: BOOK }
+        body: { transactions: [] }
+      - method: GET
+        path: /accounts/eb0eb0eb-0000-4000-8000-000000000001/transactions
+        query: { transaction_status: PDNG }
+        body: { transactions: [] }
+      - method: GET
+        path: /accounts/eb0eb0eb-0000-4000-8000-000000000001/balances
+        body:
+          balances:
+            - balance_type: ITBD
+              balance_amount: { amount: "5000.00", currency: USD }
+            - balance_type: ITAV
+              balance_amount: { amount: "4700.00", currency: USD }
+
+  - name: "pagination with continuation keys"
+    sync_id: 5c5c5c5c-0000-4000-8000-000000000001
+    setup_sql: *connected
+    enable_banking:
+      - *session
+      - method: GET
+        path: /accounts/eb0eb0eb-0000-4000-8000-000000000001/transactions
+        query: { transaction_status: BOOK, strategy: longest, continuation_key: "" }
+        body:
+          continuation_key: "page 2/key+="
+          transactions:
+            - entry_reference: p-1
+              transaction_id: p-1
+              booking_date: "${D-9}"
+              transaction_amount: { amount: "1.00", currency: USD }
+              credit_debit_indicator: DBIT
+      - method: GET
+        path: /accounts/eb0eb0eb-0000-4000-8000-000000000001/transactions
+        query: { transaction_status: BOOK, continuation_key: "page 2/key+=" }
+        body:
+          continuation_key: k3
+          transactions: []
+      - method: GET
+        path: /accounts/eb0eb0eb-0000-4000-8000-000000000001/transactions
+        query: { transaction_status: BOOK, continuation_key: k3 }
+        body:
+          transactions:
+            - entry_reference: p-2
+              transaction_id: p-2
+              booking_date: "${D-8}"
+              transaction_amount: { amount: "2.00", currency: USD }
+              credit_debit_indicator: DBIT
+      - method: GET
+        path: /accounts/eb0eb0eb-0000-4000-8000-000000000001/transactions
+        query: { transaction_status: PDNG, continuation_key: "" }
+        body:
+          continuation_key: pk
+          transactions:
+            - entry_reference: pp-1
+              booking_date: "${D-1}"
+              transaction_amount: { amount: "3.00", currency: USD }
+              credit_debit_indicator: DBIT
+      - method: GET
+        path: /accounts/eb0eb0eb-0000-4000-8000-000000000001/transactions
+        query: { transaction_status: PDNG, continuation_key: pk }
+        status: 422
+        body: { error: WRONG_REQUEST_PARAMETERS, message: "transactionStatus in request is not the same as in continuationKey" }
+      - method: GET
+        path: /accounts/eb0eb0eb-0000-4000-8000-000000000001/balances
+        body:
+          balances:
+            - balance_type: XPCD
+              balance_amount: { amount: "97.00", currency: USD }
+
+  - name: "repeated continuation key on a longest fetch"
+    sync_id: 5c5c5c5c-0000-4000-8000-000000000001
+    setup_sql: *connected
+    enable_banking:
+      - *session
+      - method: GET
+        path: /accounts/eb0eb0eb-0000-4000-8000-000000000001/transactions
+        query: { transaction_status: BOOK, continuation_key: "" }
+        body:
+          continuation_key: same
+          transactions:
+            - entry_reference: r-1
+              booking_date: "${D-9}"
+              transaction_amount: { amount: "1.00", currency: USD }
+              credit_debit_indicator: DBIT
+      - method: GET
+        path: /accounts/eb0eb0eb-0000-4000-8000-000000000001/transactions
+        query: { transaction_status: BOOK, continuation_key: same }
+        body:
+          continuation_key: same
+          transactions: []
+      - method: GET
+        path: /accounts/eb0eb0eb-0000-4000-8000-000000000001/transactions
+        query: { transaction_status: PDNG }
+        status: 400
+        body: { error: BAD_REQUEST, message: "PDNG not supported" }
+      - method: GET
+        path: /accounts/eb0eb0eb-0000-4000-8000-000000000001/balances
+        body:
+          balances:
+            - balance_type: ITAV
+              balance_amount: { amount: "50.00", currency: USD }
+
+  # ---------------------------------------------------------------- errors
+
+  - name: "session 401: requires update"
+    sync_id: 5c5c5c5c-0000-4000-8000-000000000001
+    setup_sql: *connected
+    expect_error: ""
+    enable_banking:
+      - method: GET
+        path: /sessions/5e55e55e-0000-4000-8000-000000000001
+        status: 401
+        body: { error: UNAUTHORIZED, message: "Session expired" }
+
+  - name: "consent expired before the sync"
+    sync_id: 5c5c5c5c-0000-4000-8000-000000000001
+    setup_sql: *connected
+    before:
+      - sql: |
+          UPDATE enable_banking_items SET session_expires_at = '2026-01-01 00:00:00' WHERE id = 'aa67c98c-d81f-5a9c-b0bc-26caa0051aea';
+    expect_error: ""
+
+  - name: "transactions 429 and balances 500"
+    sync_id: 5c5c5c5c-0000-4000-8000-000000000001
+    setup_sql: *connected
+    expect_error: "A communication error occurred with the bank."
+    enable_banking:
+      - *session
+      - method: GET
+        path: /accounts/eb0eb0eb-0000-4000-8000-000000000001/transactions
+        status: 429
+        body: { error: TOO_MANY_REQUESTS }
+      - method: GET
+        path: /accounts/eb0eb0eb-0000-4000-8000-000000000001/balances
+        status: 500
+        body: { error: INTERNAL_ERROR, message: "boom", detail: { message: "db down", error_name: X } }
+
+  - name: "balances 503 only: sync succeeds, balance kept"
+    sync_id: 5c5c5c5c-0000-4000-8000-000000000001
+    setup_sql: *connected
+    enable_banking:
+      - *session
+      - method: GET
+        path: /accounts/eb0eb0eb-0000-4000-8000-000000000001/transactions
+        query: { transaction_status: BOOK }
+        body: { transactions: [] }
+      - method: GET
+        path: /accounts/eb0eb0eb-0000-4000-8000-000000000001/transactions
+        query: { transaction_status: PDNG }
+        body: { transactions: [] }
+      - method: GET
+        path: /accounts/eb0eb0eb-0000-4000-8000-000000000001/balances
+        status: 503
+        body: "<html>unavailable</html>"
+        headers: { Content-Type: text/html }
+
+  - name: "account removed at the bank"
+    sync_id: 5c5c5c5c-0000-4000-8000-000000000001
+    setup_sql: *connected
+    enable_banking:
+      - method: GET
+        path: /sessions/5e55e55e-0000-4000-8000-000000000001
+        body:
+          status: AUTHORIZED
+          access: { valid_until: "2027-03-23T13:00:00Z" }
+          accounts: []
+      - method: GET
+        path: /accounts/eb0eb0eb-0000-4000-8000-000000000001/transactions
+        status: 404
+        body: { error: NOT_FOUND, message: "Account not found" }
+      - method: GET
+        path: /accounts/eb0eb0eb-0000-4000-8000-000000000001/balances
+        status: 404
+        body: { error: NOT_FOUND }
+
+  - name: "session with string account ids and a new expiry"
+    sync_id: 5c5c5c5c-0000-4000-8000-000000000001
+    setup_sql: *connected
+    enable_banking:
+      - method: GET
+        path: /sessions/5e55e55e-0000-4000-8000-000000000001
+        body:
+          status: AUTHORIZED
+          access: { valid_until: "2027-04-01T08:00:00.123456+02:00" }
+          accounts: ["eb0eb0eb-0000-4000-8000-000000000001"]
+      - method: GET
+        path: /accounts/eb0eb0eb-0000-4000-8000-000000000001/transactions
+        query: { transaction_status: BOOK }
+        body: { transactions: [] }
+      - method: GET
+        path: /accounts/eb0eb0eb-0000-4000-8000-000000000001/transactions
+        query: { transaction_status: PDNG }
+        status: 422
+        body: { error: WRONG_REQUEST_PARAMETERS, message: "transaction_status not supported" }
+      - method: GET
+        path: /accounts/eb0eb0eb-0000-4000-8000-000000000001/balances
+        body:
+          balances:
+            - balance_type: ITAV
+              balance_amount: { amount: "10.00", currency: USD }
+
+  - name: "full-history request fetches an unlinked account early"
+    sync_id: 5c5c5c5c-0000-4000-8000-000000000001
+    setup_sql: *connected
+    before:
+      - sql: |
+          UPDATE enable_banking_items SET full_history_fetch_requested_at = '${NOW}' WHERE id = 'aa67c98c-d81f-5a9c-b0bc-26caa0051aea';
+          INSERT INTO enable_banking_accounts (id, enable_banking_item_id, uid, account_id, name, currency, created_at, updated_at)
+          VALUES ('eeeeeeee-0000-4000-8000-000000000002', 'aa67c98c-d81f-5a9c-b0bc-26caa0051aea', 'fixture-uid-two', 'eb0eb0eb-0000-4000-8000-000000000002', 'Savings', 'USD', '2026-01-01', '2026-01-01');
+          INSERT INTO syncs (id, syncable_type, syncable_id, status, created_at, updated_at, completed_at)
+          VALUES ('5c5c5c5c-0000-4000-8000-000000000098', 'EnableBankingItem', 'aa67c98c-d81f-5a9c-b0bc-26caa0051aea', 'completed', '2026-12-01', '2026-12-01', '2026-12-01');
+    enable_banking:
+      - *session
+      - method: GET
+        path: /accounts/eb0eb0eb-0000-4000-8000-000000000002/transactions
+        query: { transaction_status: BOOK, strategy: longest }
+        body:
+          transactions:
+            - entry_reference: s-1
+              transaction_id: s-1
+              booking_date: "${D-400}"
+              transaction_amount: { amount: "1000.00", currency: USD }
+              credit_debit_indicator: CRDT
+      - method: GET
+        path: /accounts/eb0eb0eb-0000-4000-8000-000000000002/transactions
+        query: { transaction_status: PDNG }
+        body: { transactions: [] }
+      - method: GET
+        path: /accounts/eb0eb0eb-0000-4000-8000-000000000001/transactions
+        query: { transaction_status: BOOK }
+        body: { transactions: [] }
+      - method: GET
+        path: /accounts/eb0eb0eb-0000-4000-8000-000000000001/transactions
+        query: { transaction_status: PDNG }
+        body: { transactions: [] }
+      - method: GET
+        path: /accounts/eb0eb0eb-0000-4000-8000-000000000001/balances
+        body: { balances: [] }
+
+  - name: "pending sync off"
+    sync_id: 5c5c5c5c-0000-4000-8000-000000000001
+    setup_sql: *connected
+    before:
+      - sql: |
+          INSERT INTO settings (var, value, created_at, updated_at) VALUES ('syncs_include_pending', E'--- false\n', '2026-01-01', '2026-01-01');
+    enable_banking:
+      - *session
+      - method: GET
+        path: /accounts/eb0eb0eb-0000-4000-8000-000000000001/transactions
+        query: { transaction_status: BOOK }
+        body:
+          transactions:
+            - entry_reference: n-1
+              booking_date: "${D-2}"
+              transaction_amount: { amount: "5.00", currency: USD }
+              credit_debit_indicator: DBIT
+              status: PDNG
+            - entry_reference: n-2
+              transaction_id: n-2
+              booking_date: "${D-2}"
+              transaction_amount: { amount: "6.00", currency: USD }
+              credit_debit_indicator: DBIT
+      - method: GET
+        path: /accounts/eb0eb0eb-0000-4000-8000-000000000001/balances
+        body:
+          balances:
+            - balance_type: ITAV
+              balance_amount: { amount: "94.00", currency: USD }
+
+  # ---------------------------------------------------------------- recorded
+
+  # Recorded from the Enable Banking sandbox (Mock ASPSP) with
+  # `go run ./cmd/ebrecord -as-fixture` on 2026-12-26: the session carries
+  # string account ids plus accounts_data with identification_hashes; the
+  # account had no transactions or balances that day.
+  - name: "recorded: Enable Banking sandbox, Mock ASPSP"
+    sync_id: 5c5c5c5c-0000-4000-8000-000000000001
+    setup_sql: *connected
+    enable_banking:
+      - method: GET
+        path: /sessions/5e55e55e-0000-4000-8000-000000000001
+        body:
+          access:
+              accounts: null
+              balances: true
+              transactions: true
+              transactions_extended_history: true
+              valid_until: "2027-06-21T10:02:03Z"
+          accounts:
+              - eb0eb0eb-0000-4000-8000-000000000001
+          accounts_data:
+              - identification_hash: fixture-uid-one
+                identification_hashes:
+                  - fixture-uid-one
+                  - WwpbCiJhc3BzcF9uYW1lIgpdLApbCiJhc3BzcF9jb3VudHJ5IgpdLApbCiJhY2NvdW50IiwKIm5hbWUiCl0KXQ==.L3lz0/S/HPYnisLtWMsSG/1D7+eXTrnplAkl9Xaqzzg=
+                uid: eb0eb0eb-0000-4000-8000-000000000001
+          aspsp:
+              country: SE
+              name: Mock ASPSP
+          authorized: "2026-12-23T10:03:13.094280Z"
+          closed: null
+          created: "2026-12-23T10:03:04.134376Z"
+          psu_id_hash: 304f0b01587d677bdfc9065adc6b65e1cfe53830f44656ef69d9356a699ce3b8
+          psu_type: personal
+          status: AUTHORIZED
+      - method: GET
+        path: /accounts/eb0eb0eb-0000-4000-8000-000000000001/transactions
+        query:
+          continuation_key: ""
+          transaction_status: BOOK
+        body:
+          continuation_key: null
+          transactions: []
+      - method: GET
+        path: /accounts/eb0eb0eb-0000-4000-8000-000000000001/transactions
+        query:
+          continuation_key: ""
+          transaction_status: PDNG
+        body:
+          continuation_key: null
+          transactions: []
+      - method: GET
+        path: /accounts/eb0eb0eb-0000-4000-8000-000000000001/balances
+        body:
+          balances: []

@@ -112,9 +112,24 @@ var errResponseNotJSON = &Error{Message: "Failed to parse API response", Type: "
 // do sends one request and reads the answer as handle_response does. body
 // is nil for requests without one.
 func (p *Provider) do(ctx context.Context, method, path string, query url.Values, body []byte) (any, error) {
-	target := p.client.baseURL + path
+	rawQuery := ""
 	if len(query) > 0 {
-		target += "?" + query.Encode()
+		rawQuery = query.Encode()
+	}
+	response, data, err := p.send(ctx, method, path, rawQuery, body, nil)
+	if err != nil {
+		return nil, err
+	}
+	return handleResponse(response, data)
+}
+
+// send makes one request and returns the answer unread by handle_response.
+// rawQuery is the query string as it is sent; headers are added after
+// Rails' auth headers.
+func (p *Provider) send(ctx context.Context, method, path, rawQuery string, body []byte, headers [][2]string) (*http.Response, string, error) {
+	target := p.client.baseURL + path
+	if rawQuery != "" {
+		target += "?" + rawQuery
 	}
 	var reader io.Reader
 	if body != nil {
@@ -122,11 +137,11 @@ func (p *Provider) do(ctx context.Context, method, path string, query url.Values
 	}
 	request, err := http.NewRequestWithContext(ctx, method, target, reader)
 	if err != nil {
-		return nil, fmt.Errorf("enable banking request: %w", err)
+		return nil, "", fmt.Errorf("enable banking request: %w", err)
 	}
 	token, err := p.jwt(time.Now())
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	request.Header.Set("User-Agent", userAgent)
 	request.Header.Set("Authorization", "Bearer "+token)
@@ -134,16 +149,19 @@ func (p *Provider) do(ctx context.Context, method, path string, query url.Values
 	if body != nil {
 		request.Header.Set("Content-Type", "application/json")
 	}
+	for _, header := range headers {
+		request.Header.Set(header[0], header[1])
+	}
 	response, err := p.client.http.Do(request)
 	if err != nil {
-		return nil, requestFailed(method, request.URL, err)
+		return nil, "", requestFailed(method, request.URL, err)
 	}
 	defer response.Body.Close()
 	data, err := io.ReadAll(response.Body)
 	if err != nil {
-		return nil, requestFailed(method, request.URL, err)
+		return nil, "", requestFailed(method, request.URL, err)
 	}
-	return handleResponse(response, string(data))
+	return response, string(data), nil
 }
 
 // requestFailed is the rescue of SocketError, Net::OpenTimeout and
