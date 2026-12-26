@@ -8,12 +8,16 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"regexp"
+	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/guusli/visst/server/internal/api"
+	"github.com/guusli/visst/server/internal/enablebanking"
 	"github.com/guusli/visst/server/internal/railscompat"
 	"github.com/guusli/visst/server/internal/railsjobs"
 	"github.com/guusli/visst/server/internal/webauthn"
@@ -67,11 +71,17 @@ func run() error {
 		defer jobs.Close()
 	}
 
+	bankingHTTP, err := enablebanking.HTTPClientFromEnv(os.Getenv)
+	if err != nil {
+		return err
+	}
 	server := api.NewServer(pool, cookies, decryptor, jobs, api.Config{
-		SelfHosted:    os.Getenv("SELF_HOSTED") == "true" || os.Getenv("SELF_HOSTING_ENABLED") == "true",
-		SecureCookies: os.Getenv("RAILS_ASSUME_SSL") != "false" && os.Getenv("RAILS_FORCE_SSL") != "false",
-		AssumeSSL:     railsBoolEnv("RAILS_ASSUME_SSL", true),
-		WebAuthn:      webauthn.RelyingPartyFromEnv(os.Getenv),
+		SelfHosted:               os.Getenv("SELF_HOSTED") == "true" || os.Getenv("SELF_HOSTING_ENABLED") == "true",
+		SecureCookies:            os.Getenv("RAILS_ASSUME_SSL") != "false" && os.Getenv("RAILS_FORCE_SSL") != "false",
+		AssumeSSL:                railsBoolEnv("RAILS_ASSUME_SSL", true),
+		WebAuthn:                 webauthn.RelyingPartyFromEnv(os.Getenv),
+		EnableBanking:            enablebanking.NewClient(os.Getenv("ENABLE_BANKING_BASE_URL"), bankingHTTP),
+		EnableBankingConsentDays: consentDays(os.Getenv("ENABLE_BANKING_CONSENT_DAYS")),
 	})
 	rails, err := railsProxy(os.Getenv("RAILS_URL"))
 	if err != nil {
@@ -147,6 +157,19 @@ func railsBoolEnv(name string, fallback bool) bool {
 	}
 	return true
 }
+
+// consentDays is config/initializers/enable_banking.rb: digits only and
+// positive, else 180.
+func consentDays(raw string) int64 {
+	if strings.TrimSpace(raw) != "" && digitsOnly.MatchString(raw) {
+		if days, err := strconv.ParseInt(raw, 10, 64); err == nil && days > 0 {
+			return days
+		}
+	}
+	return 180
+}
+
+var digitsOnly = regexp.MustCompile(`^[0-9]+$`)
 
 func envOr(name, fallback string) string {
 	if value := os.Getenv(name); value != "" {

@@ -10,17 +10,20 @@ import (
 	"github.com/guusli/visst/server/internal/store"
 )
 
-// syncTargetsOther says the request names an account or bank connection,
-// whose syncs Rails handles.
-func syncTargetsOther(params writeParams) bool {
-	return params.has("account_id") || params.has("bank_connection_id")
-}
-
-// createSync is SyncsController#create for the family: Family#sync_later
-// unless a sync is already showing.
+// createSync is SyncsController#create: for a bank connection or an
+// account when the request names one, else for the family:
+// Family#sync_later unless a sync is already showing.
 func (s *Server) createSync(w http.ResponseWriter, r *http.Request, req *writeRequest) {
 	params := req.params
-	if syncTargetsOther(params) || s.jobs == nil {
+	if id, ok := syncParam(params, "bank_connection_id"); ok {
+		s.createTargetedSync(w, r, req, id, true)
+		return
+	}
+	if _, ok := syncParam(params, "account_id"); ok {
+		s.createTargetedSync(w, r, req, nil, false)
+		return
+	}
+	if s.jobs == nil {
 		s.handWriteToRails(w, r)
 		return
 	}
@@ -75,13 +78,18 @@ type syncNode struct {
 	children   []*syncNode
 }
 
-// destroySync is SyncsController#destroy for the family: Sync#request_cancel!
+// destroySync is SyncsController#destroy, for the family unless the
+// request names a bank connection or an account: Sync#request_cancel!
 // on each showing sync. Rails answers when a cancelled sync would start
 // another (a full resync was requested in its tree) or finalize a parent.
 func (s *Server) destroySync(w http.ResponseWriter, r *http.Request, req *writeRequest) {
 	params := req.params
-	if syncTargetsOther(params) {
-		s.handWriteToRails(w, r)
+	if id, ok := syncParam(params, "bank_connection_id"); ok {
+		s.destroyTargetedSync(w, r, req, id, true)
+		return
+	}
+	if _, ok := syncParam(params, "account_id"); ok {
+		s.destroyTargetedSync(w, r, req, nil, false)
 		return
 	}
 	ctx := r.Context()

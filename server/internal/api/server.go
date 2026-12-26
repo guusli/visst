@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/guusli/visst/server/internal/enablebanking"
 	"github.com/guusli/visst/server/internal/railscompat"
 	"github.com/guusli/visst/server/internal/railsjobs"
 	"github.com/guusli/visst/server/internal/store"
@@ -22,6 +23,11 @@ type Config struct {
 	AssumeSSL bool
 	// WebAuthn is the relying party passkeys are registered for.
 	WebAuthn webauthn.RelyingParty
+	// EnableBanking calls the Enable Banking API (ENABLE_BANKING_BASE_URL);
+	// without it the writes that call it go to Rails.
+	EnableBanking *enablebanking.Client
+	// EnableBankingConsentDays is config.x.enable_banking.consent_days.
+	EnableBankingConsentDays int64
 }
 
 type Server struct {
@@ -128,6 +134,17 @@ func (s *Server) Handler(rails http.Handler) http.Handler {
 	mux.Handle("POST /api/v1/me/passkeys/options", s.jobsWriteRoute(s.passkeyOptionsCreate))
 	mux.Handle("POST /api/v1/me/passkeys", s.jobsWriteRoute(s.passkeyCreate))
 	mux.Handle("DELETE /api/v1/me/passkeys/{id}", s.writeRoute(s.passkeyDestroy))
+	// bank connection writes
+	mux.Handle("GET /api/v1/bank_connections/{id}/banks", s.authenticated(s.listBanks))
+	mux.Handle("POST /api/v1/bank_connections", s.writeRoute(s.createBankConnection))
+	mux.Handle("PATCH /api/v1/bank_connections/{id}", s.writeRoute(s.updateBankConnection))
+	mux.Handle("PUT /api/v1/bank_connections/{id}", s.writeRoute(s.updateBankConnection))
+	mux.Handle("DELETE /api/v1/bank_connections/{id}", s.jobsWriteRoute(s.destroyBankConnection))
+	mux.Handle("POST /api/v1/bank_connections/{id}/authorize", s.writeRoute(s.authorizeBankConnection))
+	mux.Handle("POST /api/v1/bank_connections/{id}/accounts", s.jobsWriteRoute(s.setUpBankAccounts))
+	mux.Handle("POST /api/v1/bank_connections/{bank_connection_id}/sync", s.jobsWriteRoute(s.createBankConnectionSync))
+	mux.Handle("DELETE /api/v1/bank_connections/{bank_connection_id}/sync", s.writeRoute(s.destroyBankConnectionSync))
+	mux.Handle("DELETE /api/v1/accounts/{id}/bank_link", s.writeRoute(s.unlinkAccount))
 	return mux
 }
 

@@ -41,6 +41,9 @@ changes mean equal tables.
 | `cases-passkey.yml` | passkey options, registration (with the software authenticator) and removal. |
 | `webauthn_diff.rb` | runs `cmd/webauthndiff`'s credentials through the webauthn gem (see that command). |
 | `cases-transfer.yml` | transfer link/unlink, pending-duplicate merge and dismiss writes, and deleting transfer legs with fees. |
+| `cases-bank.yml` | Enable Banking writes: bank connections (create, update, delete, banks, authorize, account set-up), their syncs and unlinking an account. Needs `up-eb` and `-fake-eb` (see [Enable Banking](#enable-banking)). |
+| `enable_banking_base_url.rb` | an initializer mounted only into `visst-wc-rails-eb`: points `Provider::EnableBanking::BASE_URL` at `ENABLE_BANKING_BASE_URL`. The app's code is not changed. |
+| `enable_banking_test_key.pem` | an RSA key made for `cases-bank.yml` only (no Enable Banking application knows it): the fixture connection's key, and what the fake checks JWT signatures with. |
 | `../cmd/writecompare` | the comparison. |
 | `../internal/railsjobs` | enqueues Active Job jobs into Sidekiq as Rails does, for Go write handlers. |
 
@@ -52,6 +55,8 @@ What runs where (all on the docker network of `visst-spike-rails`):
 | Go under comparison (`wc.sh go`, on the host) | localhost:33011 | `wc_go` | DB 3 |
 | `visst-wc-rails-b` (only during `wc.sh self-check`) | localhost:33011 | `wc_go` | DB 3 |
 | `visst-wc-redis-proxy` (socat, Redis has no host port) | localhost:36379 | | → `visst-spike-redis` |
+| `visst-wc-rails-eb` (`wc.sh up-eb`, Rails whose Enable Banking calls go to the fake) | localhost:33022 | `RAILS_DB` | `RAILS_REDIS_DB` |
+| fake Enable Banking (started by `compare -fake-eb`, on the host) | localhost:33023 | | |
 
 Nothing here writes to `visst_spike` or Redis DB 0 (the spike Rails'): the
 copies are made with `pg_dump`, and the tool refuses a database without the
@@ -173,6 +178,42 @@ copies alike (psql into `wc_rails` and `wc_go`), then
 `wc.sh snapshot --keep-changes`. Plain `wc.sh snapshot` first resets each
 copy to its current snapshot, so a case's leftovers are never baked in.
 
+## Enable Banking
+
+Writes that call Enable Banking are compared against a fake API that both
+sides call, so a case also compares what each side sent. `wc.sh up-eb`
+starts `visst-wc-rails-eb` (:33022) with `enable_banking_base_url.rb`
+mounted as an initializer and `ENABLE_BANKING_BASE_URL` set to
+`http://host.docker.internal:33023/rails`; `wc.sh go` sets Go's to
+`http://127.0.0.1:33023/go` (`GO_ENABLE_BANKING_BASE_URL` overrides it), so
+without the fake Go's calls fail rather than reach the real API. Then:
+
+```sh
+RAILS_PORT=33022 writecompare/wc.sh compare -cookie admin=... -cookie member=... \
+  -fake-eb 127.0.0.1:33023 -cases writecompare/cases-bank.yml
+```
+
+A case lists the fake's answers under `enable_banking:`; each side gets its
+own copy, and a request takes the first unused answer with its method and
+path (`status` defaults to 200, `body` is sent as JSON or, as a string, as
+it is, `headers` replace the JSON content type). A request no answer matches
+gets a 404. A case with `enable_banking:` and no `-fake-eb` is an error;
+without `-fake-eb` nothing changes for other case files.
+
+Every request the fake received is compared, in order, as
+`enable_banking[i] ...`: method, path and query, the headers (not the ones
+that depend on the HTTP client: `Accept-Encoding`, `Connection`,
+`Content-Length`, `Host`, `Transfer-Encoding`), the JWT's header and claims
+(`iat` as `<now>`, `exp - iat`, and whether it is signed RS256 by the test
+key), and the body. In the body an OAuth state becomes
+`next-<random 43>` (it is random) and `access.valid_until` becomes how far
+it is from when the fake received it, in minutes, and its zone offset.
+The bearer token itself is never printed.
+
+The fixture connection's key is the test key encrypted as Rails stores it;
+to make another ciphertext, encrypt it with `EnableBankingItem` in the
+Rails container (`rails runner`) and paste the result into the setup SQL.
+
 ## Reading the output
 
 ```
@@ -276,7 +317,8 @@ are compared.
   the container): blobs and attachments rows are compared, the bytes are not.
 - **Emails, HTTP calls to providers, logs**: emails sent with `deliver_later`
   are jobs (`ActionMailer::MailDeliveryJob`) and compared as such;
-  `deliver_now` and outbound HTTP are not seen.
+  `deliver_now` and outbound HTTP are not seen, except Enable Banking calls
+  made to the fake (see [Enable Banking](#enable-banking)).
 - What happens after the response: no Sidekiq worker runs, so enqueued jobs
   stay in Redis to be compared, but their effects are not compared.
 - **Row order** of queries without a full `ORDER BY` is kept the same on both
@@ -347,5 +389,7 @@ What the starter writes enqueue (Rails, captured with `-show`):
 | `PATCH /family`, `POST /tags`, `DELETE /tags/{id}` | none |
 | `POST /family/clear_cache` | `DataCacheClearJob` (low_priority, the family) |
 | `POST /sync` | `SyncJob` for the family's sync |
+| `DELETE /bank_connections/{id}` | `DestroyJob` (low_priority, the EnableBankingItem), after `scheduled_for_deletion` is set |
+| `POST /bank_connections/{id}/accounts`, `POST /bank_connections/{id}/sync`, `POST /sync` with `bank_connection_id` or `account_id` | `SyncJob` for the connection's or account's sync (account set-up only when something was linked) |
 
 Every one of these was enqueued with `locale: "en"` and `timezone: "UTC"`.

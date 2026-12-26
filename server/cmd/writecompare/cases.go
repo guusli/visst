@@ -62,6 +62,10 @@ type Case struct {
 	Credential    *webauthntest.Spec `yaml:"credential"`
 	ChallengeFrom *int               `yaml:"challenge_from"`
 
+	// EnableBanking are the fake Enable Banking server's answers (needs
+	// -fake-eb). What each side sent it is compared.
+	EnableBanking []EnableBankingResponse `yaml:"enable_banking"`
+
 	// GoBody and GoSetupSQL replace Body and add to SetupSQL on the Go side
 	// only. They exist to check that the tool notices a different write.
 	GoBody     any    `yaml:"go_body"`

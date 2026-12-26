@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"sort"
@@ -45,6 +46,7 @@ type options struct {
 	goIsRails     bool
 	maxDiffs      int
 	repeat        int
+	fakeEB        string
 }
 
 func main() {
@@ -77,6 +79,7 @@ func parseFlags() options {
 	flag.BoolVar(&opts.goIsRails, "go-is-rails", false, "the Go address is a Rails too (self-check): allow Rails answers there")
 	flag.IntVar(&opts.maxDiffs, "max-diffs", 80, "differences printed per case (0 for all)")
 	flag.IntVar(&opts.repeat, "repeat", 1, "run the cases this many times (to look for flaky ones)")
+	flag.StringVar(&opts.fakeEB, "fake-eb", "", "address for the fake Enable Banking server (host:port; Rails calls it at /rails, Go at /go)")
 	flag.Parse()
 	return opts
 }
@@ -95,6 +98,7 @@ type runner struct {
 	keys      tableKeys
 	known     map[string]bool
 	decryptor *railscompat.Decryptor
+	eb        *fakeEnableBanking
 }
 
 func run(opts options) (bool, error) {
@@ -159,6 +163,12 @@ func newRunner(ctx context.Context, opts options) (*runner, error) {
 		return nil, err
 	}
 	r := &runner{opts: opts, decryptor: decryptor}
+	if opts.fakeEB != "" {
+		keyPath := filepath.Join(filepath.Dir(opts.casesPath), "enable_banking_test_key.pem")
+		if r.eb, err = startFakeEnableBanking(opts.fakeEB, keyPath); err != nil {
+			return nil, err
+		}
+	}
 	if r.rails, err = newSide(ctx, railsSide, opts.railsURL, railsHost.Host, opts.railsDB, opts.railsRedis); err != nil {
 		return nil, err
 	}
@@ -232,6 +242,7 @@ func (r *runner) prepare(ctx context.Context) error {
 func (r *runner) sides() []*side { return []*side{r.rails, r.golang} }
 
 func (r *runner) close() {
+	r.eb.close()
 	for _, s := range r.sides() {
 		if s != nil {
 			s.db.Close()
@@ -286,6 +297,13 @@ func (r caseResult) passed() bool {
 func (r *runner) runCase(ctx context.Context, c Case) caseResult {
 	started := time.Now()
 	result := caseResult{c: c}
+	if len(c.EnableBanking) > 0 && r.eb == nil {
+		result.err = fmt.Errorf("the case has enable_banking responses: run with -fake-eb")
+		return result
+	}
+	if r.eb != nil {
+		r.eb.reset(c.EnableBanking)
+	}
 	known, tokens, jars, err := r.prepareCase(ctx, c)
 	result.prepare = time.Since(started)
 	if err != nil {
@@ -427,6 +445,8 @@ func (r *runner) collect(ctx context.Context, c Case, known map[string]bool, res
 		n.passwords = c.BcryptPasswords
 		e := buildEffects(c, responses[s.name], db, rs, n)
 		befores[s.name].addTo(e)
+		r.eb.addTo(e, s.name, n)
+		e.dropIgnoredPaths(c.IgnorePaths)
 		mu.Lock()
 		collected[s.name] = e
 		mu.Unlock()

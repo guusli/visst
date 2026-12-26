@@ -6,6 +6,8 @@
 #   wc.sh reset           put both copies back to their snapshot, timed
 #   wc.sh up              Redis proxy + the Rails under test (visst-wc-rails on :33010)
 #   wc.sh down            stop what `up` started
+#   wc.sh up-eb           a Rails whose Enable Banking calls go to the fake (visst-wc-rails-eb on :33022)
+#   wc.sh down-eb
 #   wc.sh rails-b-up      a second Rails on wc_go (:33011), for the self-check
 #   wc.sh rails-b-down
 #   wc.sh go              run the Go API on wc_go (:33011) in the foreground
@@ -38,6 +40,13 @@ RAILS_NAME="${RAILS_NAME:-visst-wc-rails}"
 RAILS_PORT="${RAILS_PORT:-33010}"
 RAILS_B_NAME="${RAILS_B_NAME:-visst-wc-rails-b}"
 GO_PORT="${GO_PORT:-33011}"
+
+# The fake Enable Banking server that `compare -fake-eb` starts on the host.
+# Rails reaches it from its container, Go from the host; the first path
+# segment tells the fake which side called.
+FAKE_EB_PORT="${FAKE_EB_PORT:-33023}"
+RAILS_EB_NAME="${RAILS_EB_NAME:-visst-wc-rails-eb}"
+RAILS_EB_PORT="${RAILS_EB_PORT:-33022}"
 
 psql_in() {
   local db="$1"
@@ -118,9 +127,10 @@ redis_proxy_up() {
   echo "redis proxy: localhost:${REDIS_PROXY_PORT} -> ${REDIS_CONTAINER}:6379"
 }
 
-# start_rails NAME HOST_PORT DATABASE REDIS_DB
+# start_rails NAME HOST_PORT DATABASE REDIS_DB [extra docker run arguments]
 start_rails() {
   local name="$1" port="$2" db="$3" redis_db="$4"
+  shift 4
   local env_args=()
   while IFS= read -r line; do
     env_args+=(-e "$line")
@@ -130,6 +140,7 @@ start_rails() {
     "${env_args[@]}" \
     -e "DATABASE_URL=postgres://${DB_USER}:${DB_PASSWORD}@${DB_CONTAINER}:5432/${db}" \
     -e "REDIS_URL=redis://${REDIS_CONTAINER}:6379/${redis_db}" \
+    "$@" \
     "$(docker inspect -f '{{.Config.Image}}' "$TEMPLATE_RAILS")" ./bin/rails server >/dev/null
   wait_up "http://localhost:${port}"
 }
@@ -147,6 +158,7 @@ run_go() {
     DATABASE_URL="postgres://${DB_USER}:${DB_PASSWORD}@localhost:${DB_HOST_PORT}/${GO_DB}?sslmode=disable" \
     REDIS_URL="redis://localhost:${REDIS_PROXY_PORT}/${GO_REDIS_DB}" \
     RAILS_URL="${GO_RAILS_URL:-http://127.0.0.1:9}" \
+    ENABLE_BANKING_BASE_URL="${GO_ENABLE_BANKING_BASE_URL:-http://127.0.0.1:${FAKE_EB_PORT}/go}" \
     ADDR=":${GO_PORT}" \
     exec go run ./cmd/visst-api
 }
@@ -211,6 +223,13 @@ case "${1:-}" in
     start_rails "$RAILS_B_NAME" "$GO_PORT" "$GO_DB" "$GO_REDIS_DB"
     ;;
   rails-b-down) stop_container "$RAILS_B_NAME" ;;
+  up-eb)
+    redis_proxy_up
+    start_rails "$RAILS_EB_NAME" "$RAILS_EB_PORT" "$RAILS_DB" "$RAILS_REDIS_DB" \
+      -v "$HERE/enable_banking_base_url.rb:/rails/config/initializers/zz_writecompare_enable_banking.rb:ro" \
+      -e "ENABLE_BANKING_BASE_URL=http://host.docker.internal:${FAKE_EB_PORT}/rails"
+    ;;
+  down-eb) stop_container "$RAILS_EB_NAME" ;;
   go) run_go ;;
   compare) shift; compare "$@" ;;
   self-check) shift; self_check "$@" ;;
@@ -218,7 +237,7 @@ case "${1:-}" in
   check-jobs) check_jobs ;;
   status) status ;;
   *)
-    sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'
     exit 2
     ;;
 esac

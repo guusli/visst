@@ -1,0 +1,807 @@
+# Enable Banking writes: bank connections (create, update, delete, banks,
+# authorize, account set-up), their syncs and unlinking an account.
+#
+# Needs the Rails whose Enable Banking calls go to the fake (wc.sh up-eb) and
+# -fake-eb (see README.md). The fixture connection gets the test key
+# (enable_banking_test_key.pem, a key made for these cases only), encrypted
+# by Rails as it stores a key: deterministically, after zlib compression. The
+# fake checks each JWT's signature against it.
+#
+# Creating a connection and changing its key go to Rails (Go cannot
+# compress the key as Rails does), so only their refusals are compared here.
+
+fixtures:
+  connected: &connected |
+    UPDATE enable_banking_items SET client_certificate = '{"p":"4Gzf+dPAknT3Uz3nPvLwsSt/1AaEZgdZv3mLWLqd4r/89hug6Ce5uwHKXnhi2HIm+bXln1T2dHFX1VcTBBR4JXPWEDVJremOj7ykQ2EsRHunzh1et9+CyfViuHXFVUuZmmilQQU4ZN+6VVIRDbeq9vXBNcTVUQ7JZnbdEPdwvq29kuwcwoZ0a4DHyiggHHKMntV1t/J612C4CZDfzHcPMG+g7twiGZJ2MzJOz3wexS4djDYjiXWpOjVZjJqMaQR6I+Y2da/UPJ3YmVsgOJu9itxRXpKTLP37SvDLOlshWzL1pfCVbLiA4eGQ7RbvFdeSb0RNH2mcgRVopi+i8vZsVfoaKAksKY88JVc5pKyJNMzayi06NHGdr/u2YrHdfN5zwup/pHWCdojGGgq/uH89QpsSrtUX+rSEHyWoTv+DGhpt48DY4zC+17TICRT3sKBXF/KkT7wxcpyHAflZ2F2yGSPYVW94iImefFAJvdCn19yLuvGQ4qco5NeMn5WazXo7IcN/9Tie1GNoZ59YB7M9OI3mDfqVlUIf/tPBXZ9yp60surUWiDl1y1vhN+YWwmmuG2tYZMt2+L8B2p91jI61cjaxkZLfaSsbIkvukgfpFMEadvrJw/RZW13DDbBl8Ypdr3FTh1Jtm9jfbMNoglVIvl1aU/2khxUj2hh+ktEUAS1SVrK3wXS2NdD0gtaiDWzO6PaD34tpvk/2xdcb8VZxsYmd+BqiZ88vOR48YxdQu76bY9y/dEn0WEz6hU0xfYoskOmxGp57p8TFCPdlMZTTj75/+aAU2mZ3q/DsDX8gLR3y7tOXCyetZfWsvN5kaDyV/yrWnBOZFXuP4T8GIkPQ9a+Rt6thjdUBQO51U4QEXqRYy5jHhR793EZy5egl0OTOTHqxlZbe+7TSZUfqU7yV8vG9rkLQum7NIOjj5brX97E50czglyqgT/DlR3Ca0avrfQkj8YWq9sBH8r3dsDb7WJuvz7igfZYrc5ncypWdQhZS4aqHb3uGguqQwsw3vzQLiQRmFx7W7JlOEZ4qQFy1hUIUKtzwmaxs8VqDuAuNE6dc5P/RtoEHXyGMzkI/8zAxSCamuJtOk++7UROa4HbImfpCM81avtn44/YX9jK/Pybg5TrQFiOWpa5GYB2lHlU99N272VGJJHIF82KAn2aPcdtJPO69NoZl+CNBvgRJjW6w9Xp5kjUTucatuZnW5bN+kLQv88h3KHDCh51iXFd90FzgqN8VVOmyIu2yjpgvllkVbEF5waXxjTZna6RbRTUFY8u0Pr8WE2bzTOdpWWmjogHxW2HCKsubnrIkcXq3t3N8dH7QzldwLTVFdpEXBKBQABqdkDwuAZXJBFWZp10PgxatIp2ykOUnK+c5dNuaEXlJzCIYe7TFBaPf/A7j03OjtvxQax/6PMl6DwgrOfudlZkrBsalt/u5THS0m3ytBfPAstWHH0/3kE2NbELVXByrpN6EF/p269673u446hM9qI93ob0vQCrHup20EZCYbc0/zAOu/y9mCWJlsUj1wUIIpRbKwmsqGXK7UrBZGMUpeVtDtProV3kh8uTwjWteEXDLbkK7YzlRRlqjb/bB35bHGwMtCw3fPUfsGdf/F8PjUaMnxuDc4SEFu3dKsVY5vm53pVidjKiOavp8zmGVf+9CearmnFip/vZQXweZy/FbNr9zFe26Z2TWRJAGYRMjT9E1CUvWVxlsLmwMS811QMY=","h":{"iv":"jnrW8sD2ZIOQ9u+s","at":"fgU6S3MmTs1nnpRl8QrloA==","c":true}}',
+      session_id = '{"p":"EjU9pa9OMdMqhKTAXSgJ9XjH7IprN7aAvnYt3EQ3ffC28TQS","h":{"iv":"j206RTtH3vSNNqes","at":"KzUVe1/C4dLH/3I2N+ay1g=="}}', application_id = 'test-app-id', country_code = 'SE', aspsp_name = 'Fixture Bank'
+    WHERE id = 'aa67c98c-d81f-5a9c-b0bc-26caa0051aea';
+  fresh: &fresh |
+    UPDATE enable_banking_items SET client_certificate = '{"p":"4Gzf+dPAknT3Uz3nPvLwsSt/1AaEZgdZv3mLWLqd4r/89hug6Ce5uwHKXnhi2HIm+bXln1T2dHFX1VcTBBR4JXPWEDVJremOj7ykQ2EsRHunzh1et9+CyfViuHXFVUuZmmilQQU4ZN+6VVIRDbeq9vXBNcTVUQ7JZnbdEPdwvq29kuwcwoZ0a4DHyiggHHKMntV1t/J612C4CZDfzHcPMG+g7twiGZJ2MzJOz3wexS4djDYjiXWpOjVZjJqMaQR6I+Y2da/UPJ3YmVsgOJu9itxRXpKTLP37SvDLOlshWzL1pfCVbLiA4eGQ7RbvFdeSb0RNH2mcgRVopi+i8vZsVfoaKAksKY88JVc5pKyJNMzayi06NHGdr/u2YrHdfN5zwup/pHWCdojGGgq/uH89QpsSrtUX+rSEHyWoTv+DGhpt48DY4zC+17TICRT3sKBXF/KkT7wxcpyHAflZ2F2yGSPYVW94iImefFAJvdCn19yLuvGQ4qco5NeMn5WazXo7IcN/9Tie1GNoZ59YB7M9OI3mDfqVlUIf/tPBXZ9yp60surUWiDl1y1vhN+YWwmmuG2tYZMt2+L8B2p91jI61cjaxkZLfaSsbIkvukgfpFMEadvrJw/RZW13DDbBl8Ypdr3FTh1Jtm9jfbMNoglVIvl1aU/2khxUj2hh+ktEUAS1SVrK3wXS2NdD0gtaiDWzO6PaD34tpvk/2xdcb8VZxsYmd+BqiZ88vOR48YxdQu76bY9y/dEn0WEz6hU0xfYoskOmxGp57p8TFCPdlMZTTj75/+aAU2mZ3q/DsDX8gLR3y7tOXCyetZfWsvN5kaDyV/yrWnBOZFXuP4T8GIkPQ9a+Rt6thjdUBQO51U4QEXqRYy5jHhR793EZy5egl0OTOTHqxlZbe+7TSZUfqU7yV8vG9rkLQum7NIOjj5brX97E50czglyqgT/DlR3Ca0avrfQkj8YWq9sBH8r3dsDb7WJuvz7igfZYrc5ncypWdQhZS4aqHb3uGguqQwsw3vzQLiQRmFx7W7JlOEZ4qQFy1hUIUKtzwmaxs8VqDuAuNE6dc5P/RtoEHXyGMzkI/8zAxSCamuJtOk++7UROa4HbImfpCM81avtn44/YX9jK/Pybg5TrQFiOWpa5GYB2lHlU99N272VGJJHIF82KAn2aPcdtJPO69NoZl+CNBvgRJjW6w9Xp5kjUTucatuZnW5bN+kLQv88h3KHDCh51iXFd90FzgqN8VVOmyIu2yjpgvllkVbEF5waXxjTZna6RbRTUFY8u0Pr8WE2bzTOdpWWmjogHxW2HCKsubnrIkcXq3t3N8dH7QzldwLTVFdpEXBKBQABqdkDwuAZXJBFWZp10PgxatIp2ykOUnK+c5dNuaEXlJzCIYe7TFBaPf/A7j03OjtvxQax/6PMl6DwgrOfudlZkrBsalt/u5THS0m3ytBfPAstWHH0/3kE2NbELVXByrpN6EF/p269673u446hM9qI93ob0vQCrHup20EZCYbc0/zAOu/y9mCWJlsUj1wUIIpRbKwmsqGXK7UrBZGMUpeVtDtProV3kh8uTwjWteEXDLbkK7YzlRRlqjb/bB35bHGwMtCw3fPUfsGdf/F8PjUaMnxuDc4SEFu3dKsVY5vm53pVidjKiOavp8zmGVf+9CearmnFip/vZQXweZy/FbNr9zFe26Z2TWRJAGYRMjT9E1CUvWVxlsLmwMS811QMY=","h":{"iv":"jnrW8sD2ZIOQ9u+s","at":"fgU6S3MmTs1nnpRl8QrloA==","c":true}}',
+      session_id = '{"p":"EjU9pa9OMdMqhKTAXSgJ9XjH7IprN7aAvnYt3EQ3ffC28TQS","h":{"iv":"j206RTtH3vSNNqes","at":"KzUVe1/C4dLH/3I2N+ay1g=="}}', application_id = 'test-app-id', country_code = 'SE', aspsp_name = 'Fixture Bank'
+    WHERE id = 'aa67c98c-d81f-5a9c-b0bc-26caa0051aea';
+    INSERT INTO enable_banking_items (id, family_id, name, country_code, application_id, client_certificate, created_at, updated_at)
+    VALUES ('b0b0b0b0-0000-4000-8000-000000000001', '0b631e3a-088a-52b3-a227-d61eba1c12fd', 'Enable Banking Connection',
+      'FI', 'test-app-id', '{"p":"4Gzf+dPAknT3Uz3nPvLwsSt/1AaEZgdZv3mLWLqd4r/89hug6Ce5uwHKXnhi2HIm+bXln1T2dHFX1VcTBBR4JXPWEDVJremOj7ykQ2EsRHunzh1et9+CyfViuHXFVUuZmmilQQU4ZN+6VVIRDbeq9vXBNcTVUQ7JZnbdEPdwvq29kuwcwoZ0a4DHyiggHHKMntV1t/J612C4CZDfzHcPMG+g7twiGZJ2MzJOz3wexS4djDYjiXWpOjVZjJqMaQR6I+Y2da/UPJ3YmVsgOJu9itxRXpKTLP37SvDLOlshWzL1pfCVbLiA4eGQ7RbvFdeSb0RNH2mcgRVopi+i8vZsVfoaKAksKY88JVc5pKyJNMzayi06NHGdr/u2YrHdfN5zwup/pHWCdojGGgq/uH89QpsSrtUX+rSEHyWoTv+DGhpt48DY4zC+17TICRT3sKBXF/KkT7wxcpyHAflZ2F2yGSPYVW94iImefFAJvdCn19yLuvGQ4qco5NeMn5WazXo7IcN/9Tie1GNoZ59YB7M9OI3mDfqVlUIf/tPBXZ9yp60surUWiDl1y1vhN+YWwmmuG2tYZMt2+L8B2p91jI61cjaxkZLfaSsbIkvukgfpFMEadvrJw/RZW13DDbBl8Ypdr3FTh1Jtm9jfbMNoglVIvl1aU/2khxUj2hh+ktEUAS1SVrK3wXS2NdD0gtaiDWzO6PaD34tpvk/2xdcb8VZxsYmd+BqiZ88vOR48YxdQu76bY9y/dEn0WEz6hU0xfYoskOmxGp57p8TFCPdlMZTTj75/+aAU2mZ3q/DsDX8gLR3y7tOXCyetZfWsvN5kaDyV/yrWnBOZFXuP4T8GIkPQ9a+Rt6thjdUBQO51U4QEXqRYy5jHhR793EZy5egl0OTOTHqxlZbe+7TSZUfqU7yV8vG9rkLQum7NIOjj5brX97E50czglyqgT/DlR3Ca0avrfQkj8YWq9sBH8r3dsDb7WJuvz7igfZYrc5ncypWdQhZS4aqHb3uGguqQwsw3vzQLiQRmFx7W7JlOEZ4qQFy1hUIUKtzwmaxs8VqDuAuNE6dc5P/RtoEHXyGMzkI/8zAxSCamuJtOk++7UROa4HbImfpCM81avtn44/YX9jK/Pybg5TrQFiOWpa5GYB2lHlU99N272VGJJHIF82KAn2aPcdtJPO69NoZl+CNBvgRJjW6w9Xp5kjUTucatuZnW5bN+kLQv88h3KHDCh51iXFd90FzgqN8VVOmyIu2yjpgvllkVbEF5waXxjTZna6RbRTUFY8u0Pr8WE2bzTOdpWWmjogHxW2HCKsubnrIkcXq3t3N8dH7QzldwLTVFdpEXBKBQABqdkDwuAZXJBFWZp10PgxatIp2ykOUnK+c5dNuaEXlJzCIYe7TFBaPf/A7j03OjtvxQax/6PMl6DwgrOfudlZkrBsalt/u5THS0m3ytBfPAstWHH0/3kE2NbELVXByrpN6EF/p269673u446hM9qI93ob0vQCrHup20EZCYbc0/zAOu/y9mCWJlsUj1wUIIpRbKwmsqGXK7UrBZGMUpeVtDtProV3kh8uTwjWteEXDLbkK7YzlRRlqjb/bB35bHGwMtCw3fPUfsGdf/F8PjUaMnxuDc4SEFu3dKsVY5vm53pVidjKiOavp8zmGVf+9CearmnFip/vZQXweZy/FbNr9zFe26Z2TWRJAGYRMjT9E1CUvWVxlsLmwMS811QMY=","h":{"iv":"jnrW8sD2ZIOQ9u+s","at":"fgU6S3MmTs1nnpRl8QrloA==","c":true}}', '2026-12-01 10:00:00', '2026-12-01 10:00:00');
+  accounts: &accounts |
+    UPDATE enable_banking_items SET client_certificate = '{"p":"4Gzf+dPAknT3Uz3nPvLwsSt/1AaEZgdZv3mLWLqd4r/89hug6Ce5uwHKXnhi2HIm+bXln1T2dHFX1VcTBBR4JXPWEDVJremOj7ykQ2EsRHunzh1et9+CyfViuHXFVUuZmmilQQU4ZN+6VVIRDbeq9vXBNcTVUQ7JZnbdEPdwvq29kuwcwoZ0a4DHyiggHHKMntV1t/J612C4CZDfzHcPMG+g7twiGZJ2MzJOz3wexS4djDYjiXWpOjVZjJqMaQR6I+Y2da/UPJ3YmVsgOJu9itxRXpKTLP37SvDLOlshWzL1pfCVbLiA4eGQ7RbvFdeSb0RNH2mcgRVopi+i8vZsVfoaKAksKY88JVc5pKyJNMzayi06NHGdr/u2YrHdfN5zwup/pHWCdojGGgq/uH89QpsSrtUX+rSEHyWoTv+DGhpt48DY4zC+17TICRT3sKBXF/KkT7wxcpyHAflZ2F2yGSPYVW94iImefFAJvdCn19yLuvGQ4qco5NeMn5WazXo7IcN/9Tie1GNoZ59YB7M9OI3mDfqVlUIf/tPBXZ9yp60surUWiDl1y1vhN+YWwmmuG2tYZMt2+L8B2p91jI61cjaxkZLfaSsbIkvukgfpFMEadvrJw/RZW13DDbBl8Ypdr3FTh1Jtm9jfbMNoglVIvl1aU/2khxUj2hh+ktEUAS1SVrK3wXS2NdD0gtaiDWzO6PaD34tpvk/2xdcb8VZxsYmd+BqiZ88vOR48YxdQu76bY9y/dEn0WEz6hU0xfYoskOmxGp57p8TFCPdlMZTTj75/+aAU2mZ3q/DsDX8gLR3y7tOXCyetZfWsvN5kaDyV/yrWnBOZFXuP4T8GIkPQ9a+Rt6thjdUBQO51U4QEXqRYy5jHhR793EZy5egl0OTOTHqxlZbe+7TSZUfqU7yV8vG9rkLQum7NIOjj5brX97E50czglyqgT/DlR3Ca0avrfQkj8YWq9sBH8r3dsDb7WJuvz7igfZYrc5ncypWdQhZS4aqHb3uGguqQwsw3vzQLiQRmFx7W7JlOEZ4qQFy1hUIUKtzwmaxs8VqDuAuNE6dc5P/RtoEHXyGMzkI/8zAxSCamuJtOk++7UROa4HbImfpCM81avtn44/YX9jK/Pybg5TrQFiOWpa5GYB2lHlU99N272VGJJHIF82KAn2aPcdtJPO69NoZl+CNBvgRJjW6w9Xp5kjUTucatuZnW5bN+kLQv88h3KHDCh51iXFd90FzgqN8VVOmyIu2yjpgvllkVbEF5waXxjTZna6RbRTUFY8u0Pr8WE2bzTOdpWWmjogHxW2HCKsubnrIkcXq3t3N8dH7QzldwLTVFdpEXBKBQABqdkDwuAZXJBFWZp10PgxatIp2ykOUnK+c5dNuaEXlJzCIYe7TFBaPf/A7j03OjtvxQax/6PMl6DwgrOfudlZkrBsalt/u5THS0m3ytBfPAstWHH0/3kE2NbELVXByrpN6EF/p269673u446hM9qI93ob0vQCrHup20EZCYbc0/zAOu/y9mCWJlsUj1wUIIpRbKwmsqGXK7UrBZGMUpeVtDtProV3kh8uTwjWteEXDLbkK7YzlRRlqjb/bB35bHGwMtCw3fPUfsGdf/F8PjUaMnxuDc4SEFu3dKsVY5vm53pVidjKiOavp8zmGVf+9CearmnFip/vZQXweZy/FbNr9zFe26Z2TWRJAGYRMjT9E1CUvWVxlsLmwMS811QMY=","h":{"iv":"jnrW8sD2ZIOQ9u+s","at":"fgU6S3MmTs1nnpRl8QrloA==","c":true}}',
+      session_id = '{"p":"EjU9pa9OMdMqhKTAXSgJ9XjH7IprN7aAvnYt3EQ3ffC28TQS","h":{"iv":"j206RTtH3vSNNqes","at":"KzUVe1/C4dLH/3I2N+ay1g=="}}', application_id = 'test-app-id', country_code = 'SE', aspsp_name = 'Fixture Bank',
+      pending_account_setup = true
+    WHERE id = 'aa67c98c-d81f-5a9c-b0bc-26caa0051aea';
+    INSERT INTO enable_banking_accounts (id, enable_banking_item_id, name, currency, uid, current_balance, account_type,
+      raw_payload, ignored, created_at, updated_at) VALUES
+    ('ebaebaeb-0000-4000-8000-000000000001', 'aa67c98c-d81f-5a9c-b0bc-26caa0051aea', 'Everyday', 'SEK', 'uid-everyday', 1234.5600, 'CACC',
+      '{"uid": "x"}', false, '2026-12-01 10:00:00', '2026-12-01 10:00:00'),
+    ('ebaebaeb-0000-4000-8000-000000000002', 'aa67c98c-d81f-5a9c-b0bc-26caa0051aea', 'Card', 'SEK', 'uid-card', -250.0000, 'CARD',
+      NULL, false, '2026-12-01 10:00:00', '2026-12-01 10:00:00'),
+    ('ebaebaeb-0000-4000-8000-000000000003', 'aa67c98c-d81f-5a9c-b0bc-26caa0051aea', 'Partner savings', 'SEK', 'uid-partner', NULL, 'SVGS',
+      NULL, true, '2026-12-01 10:00:00', '2026-12-01 10:00:00');
+    INSERT INTO accounts (id, family_id, owner_id, name, balance, cash_balance, currency, accountable_type, accountable_id, created_at, updated_at)
+    VALUES ('acacacac-0000-4000-8000-000000000001', '0b631e3a-088a-52b3-a227-d61eba1c12fd', 'e9de5199-45cd-5b37-9e49-6ee5cd75a55b',
+      'Manual wallet', 10, 10, 'SEK', 'Depository', 'deadbeef-0000-4000-8000-000000000001', '2026-12-01 10:00:00', '2026-12-01 10:00:00');
+    INSERT INTO depositories (id, subtype, created_at, updated_at)
+    VALUES ('deadbeef-0000-4000-8000-000000000001', 'checking', '2026-12-01 10:00:00', '2026-12-01 10:00:00');
+
+responses:
+  aspsps: &aspsps
+    method: GET
+    path: /aspsps
+    body:
+      aspsps:
+        - name: Fixture Bank
+          country: SE
+          bic: FIXTSESS
+          logo: https://enablebanking.com/brands/SE/Fixture/
+          beta: false
+          psu_types: [personal, business]
+          maximum_consent_validity: 7776000
+          required_psu_headers: [Psu-Ip-Address]
+          auth_methods:
+            - { name: decoupled-app, approach: DECOUPLED, psu_type: personal }
+            - { name: redirect-web, approach: REDIRECT, psu_type: personal }
+            - { name: hidden-one, approach: REDIRECT, hidden_method: true }
+            - { name: business-redirect, approach: REDIRECT, psu_type: business }
+        - { name: Zeta Beta Bank, country: SE, bic: "", logo: "", beta: true, psu_types: [business] }
+        - { name: alpha bank, country: SE, beta: null }
+        - { name: Other Bank, country: SE, bic: OTHRSESS, psu_types: [business], auth_methods: [] }
+  auth: &auth
+    method: POST
+    path: /auth
+    body: { url: "https://tilisy.enablebanking.com/welcome?sessionid=abc", authorization_id: "auth-0001", psu_id_hash: "h" }
+
+cases:
+  # GET banks
+  - name: "banks: list (admin)"
+    cookie: admin
+    method: GET
+    path: /api/v1/bank_connections/aa67c98c-d81f-5a9c-b0bc-26caa0051aea/banks?country=SE
+    setup_sql: *connected
+    enable_banking: [*aspsps]
+  - name: "banks: member is refused"
+    cookie: member
+    method: GET
+    path: /api/v1/bank_connections/aa67c98c-d81f-5a9c-b0bc-26caa0051aea/banks?country=SE
+    setup_sql: *connected
+  - name: "banks: unknown country"
+    cookie: admin
+    method: GET
+    path: /api/v1/bank_connections/aa67c98c-d81f-5a9c-b0bc-26caa0051aea/banks?country=US
+    setup_sql: *connected
+  - name: "banks: no country"
+    cookie: admin
+    method: GET
+    path: /api/v1/bank_connections/aa67c98c-d81f-5a9c-b0bc-26caa0051aea/banks
+    setup_sql: *connected
+  - name: "banks: the last country counts"
+    cookie: admin
+    method: GET
+    path: /api/v1/bank_connections/aa67c98c-d81f-5a9c-b0bc-26caa0051aea/banks?country=US&country=SE
+    setup_sql: *connected
+    enable_banking: [*aspsps]
+  - name: "banks: not found"
+    cookie: admin
+    method: GET
+    path: /api/v1/bank_connections/b0b0b0b0-0000-4000-8000-00000000ffff/banks?country=SE
+    setup_sql: *connected
+  - name: "banks: malformed id"
+    cookie: admin
+    method: GET
+    path: /api/v1/bank_connections/nope/banks?country=SE
+  - name: "banks: Enable Banking refuses the JWT"
+    cookie: admin
+    method: GET
+    path: /api/v1/bank_connections/aa67c98c-d81f-5a9c-b0bc-26caa0051aea/banks?country=SE
+    setup_sql: *connected
+    enable_banking: [{ method: GET, path: /aspsps, status: 401, body: { error: "UNAUTHORIZED" } }]
+  - name: "banks: Enable Banking fails"
+    cookie: admin
+    method: GET
+    path: /api/v1/bank_connections/aa67c98c-d81f-5a9c-b0bc-26caa0051aea/banks?country=SE
+    setup_sql: *connected
+    enable_banking: [{ method: GET, path: /aspsps, status: 503, body: { error: "DOWN", message: "maintenance" } }]
+  - name: "banks: Enable Banking answers with a bad request"
+    cookie: admin
+    method: GET
+    path: /api/v1/bank_connections/aa67c98c-d81f-5a9c-b0bc-26caa0051aea/banks?country=SE
+    setup_sql: *connected
+    enable_banking: [{ method: GET, path: /aspsps, status: 400, body: "not json" }]
+  - name: "banks: answer that is not JSON"
+    cookie: admin
+    method: GET
+    path: /api/v1/bank_connections/aa67c98c-d81f-5a9c-b0bc-26caa0051aea/banks?country=SE
+    setup_sql: *connected
+    enable_banking: [{ method: GET, path: /aspsps, status: 200, body: "<html>" }]
+  - name: "banks: no cookie"
+    cookie: admin
+    method: GET
+    path: /api/v1/bank_connections/aa67c98c-d81f-5a9c-b0bc-26caa0051aea/banks?country=SE
+    drop_cookies: [session_token]
+    setup_sql: *connected
+
+  # POST create (the connection itself is made by Rails)
+  - name: "create: member is refused"
+    cookie: member
+    method: POST
+    path: /api/v1/bank_connections
+    body: { country: SE, application_id: app, private_key: key }
+  - name: "create: unknown country"
+    cookie: admin
+    method: POST
+    path: /api/v1/bank_connections
+    body: { country: XX, application_id: app, private_key: key }
+  - name: "create: country is not a string"
+    cookie: admin
+    method: POST
+    path: /api/v1/bank_connections
+    body: { country: [SE], application_id: app, private_key: key }
+  - name: "create: blank application id"
+    cookie: admin
+    method: POST
+    path: /api/v1/bank_connections
+    body: { country: SE, application_id: "  ", private_key: key }
+  - name: "create: application id is a number"
+    cookie: admin
+    method: POST
+    path: /api/v1/bank_connections
+    body: { country: SE, application_id: 12, private_key: key }
+  - name: "create: no private key"
+    cookie: admin
+    method: POST
+    path: /api/v1/bank_connections
+    body: { country: SE, application_id: app }
+  - name: "create: missing CSRF token"
+    cookie: admin
+    method: POST
+    path: /api/v1/bank_connections
+    headers: { X-CSRF-Token: "" }
+    body: { country: SE, application_id: app, private_key: key }
+  - name: "create: no cookie"
+    cookie: admin
+    method: POST
+    path: /api/v1/bank_connections
+    drop_cookies: [session_token]
+    body: { country: SE, application_id: app, private_key: key }
+
+  # PATCH
+  - name: "update: sets a sync schedule"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/bank_connections/aa67c98c-d81f-5a9c-b0bc-26caa0051aea
+    body: { sync_interval_minutes: 60 }
+    setup_sql: *connected
+  - name: "update: changes the schedule's interval"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/bank_connections/aa67c98c-d81f-5a9c-b0bc-26caa0051aea
+    body: { sync_interval_minutes: 15.0 }
+    setup_sql: |
+      INSERT INTO sync_schedules (id, syncable_type, syncable_id, interval_minutes, next_run_at, created_at, updated_at)
+      VALUES ('5d5d5d5d-0000-4000-8000-000000000001', 'EnableBankingItem', 'aa67c98c-d81f-5a9c-b0bc-26caa0051aea', 360, now() + interval '1 hour', '2026-12-01 10:00:00', '2026-12-01 10:00:00');
+  - name: "update: the same interval changes nothing"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/bank_connections/aa67c98c-d81f-5a9c-b0bc-26caa0051aea
+    body: { sync_interval_minutes: 360 }
+    setup_sql: |
+      INSERT INTO sync_schedules (id, syncable_type, syncable_id, interval_minutes, next_run_at, created_at, updated_at)
+      VALUES ('5d5d5d5d-0000-4000-8000-000000000001', 'EnableBankingItem', 'aa67c98c-d81f-5a9c-b0bc-26caa0051aea', 360, now() + interval '1 hour', '2026-12-01 10:00:00', '2026-12-01 10:00:00');
+  - name: "update: null removes the schedule"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/bank_connections/aa67c98c-d81f-5a9c-b0bc-26caa0051aea
+    body: { sync_interval_minutes: null }
+    setup_sql: |
+      INSERT INTO sync_schedules (id, syncable_type, syncable_id, interval_minutes, next_run_at, created_at, updated_at)
+      VALUES ('5d5d5d5d-0000-4000-8000-000000000001', 'EnableBankingItem', 'aa67c98c-d81f-5a9c-b0bc-26caa0051aea', 360, now() + interval '1 hour', '2026-12-01 10:00:00', '2026-12-01 10:00:00');
+  - name: "update: null without a schedule"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/bank_connections/aa67c98c-d81f-5a9c-b0bc-26caa0051aea
+    body: { sync_interval_minutes: null }
+  - name: "update: interval not offered"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/bank_connections/aa67c98c-d81f-5a9c-b0bc-26caa0051aea
+    body: { sync_interval_minutes: 10 }
+  - name: "update: interval as a string"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/bank_connections/aa67c98c-d81f-5a9c-b0bc-26caa0051aea
+    body: { sync_interval_minutes: "15" }
+  - name: "update: fractional interval"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/bank_connections/aa67c98c-d81f-5a9c-b0bc-26caa0051aea
+    body: { sync_interval_minutes: 15.5 }
+  - name: "update: country and application of a connection without a session"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/bank_connections/b0b0b0b0-0000-4000-8000-000000000001
+    body: { country: SE, application_id: "  other-app  " }
+    setup_sql: *fresh
+  - name: "update: a bad interval rolls the country back"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/bank_connections/b0b0b0b0-0000-4000-8000-000000000001
+    body: { country: SE, sync_interval_minutes: 7 }
+    setup_sql: *fresh
+  - name: "update: credentials of a connected connection"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/bank_connections/aa67c98c-d81f-5a9c-b0bc-26caa0051aea
+    body: { country: FI }
+    setup_sql: *connected
+  - name: "update: blank application id"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/bank_connections/b0b0b0b0-0000-4000-8000-000000000001
+    body: { application_id: "" }
+    setup_sql: *fresh
+  - name: "update: unknown country"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/bank_connections/b0b0b0b0-0000-4000-8000-000000000001
+    body: { country: se }
+    setup_sql: *fresh
+  - name: "update: empty body"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/bank_connections/aa67c98c-d81f-5a9c-b0bc-26caa0051aea
+    body: {}
+  - name: "update: params are checked before the connection is found"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/bank_connections/b0b0b0b0-0000-4000-8000-00000000ffff
+    body: { country: ZZ }
+  - name: "update: not found"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/bank_connections/b0b0b0b0-0000-4000-8000-00000000ffff
+    body: { sync_interval_minutes: 60 }
+  - name: "update: malformed id"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/bank_connections/123
+    body: { sync_interval_minutes: 60 }
+  - name: "update: a connection being deleted is not found"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/bank_connections/aa67c98c-d81f-5a9c-b0bc-26caa0051aea
+    body: { sync_interval_minutes: 60 }
+    setup_sql: UPDATE enable_banking_items SET scheduled_for_deletion = true
+  - name: "update: invalid connection"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/bank_connections/aa67c98c-d81f-5a9c-b0bc-26caa0051aea
+    body: { sync_interval_minutes: 60 }
+    setup_sql: UPDATE enable_banking_items SET name = '', psu_type = 'business', aspsp_psu_types = '["personal"]'
+  - name: "update: member is refused"
+    cookie: member
+    method: PATCH
+    path: /api/v1/bank_connections/aa67c98c-d81f-5a9c-b0bc-26caa0051aea
+    body: { sync_interval_minutes: 60 }
+  - name: "update: missing CSRF token"
+    cookie: admin
+    method: PATCH
+    path: /api/v1/bank_connections/aa67c98c-d81f-5a9c-b0bc-26caa0051aea
+    headers: { X-CSRF-Token: "" }
+    body: { sync_interval_minutes: 60 }
+
+  # DELETE
+  - name: "destroy: revokes the session, unlinks and deletes later"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/bank_connections/aa67c98c-d81f-5a9c-b0bc-26caa0051aea
+    setup_sql: |
+      UPDATE enable_banking_items SET client_certificate = '{"p":"4Gzf+dPAknT3Uz3nPvLwsSt/1AaEZgdZv3mLWLqd4r/89hug6Ce5uwHKXnhi2HIm+bXln1T2dHFX1VcTBBR4JXPWEDVJremOj7ykQ2EsRHunzh1et9+CyfViuHXFVUuZmmilQQU4ZN+6VVIRDbeq9vXBNcTVUQ7JZnbdEPdwvq29kuwcwoZ0a4DHyiggHHKMntV1t/J612C4CZDfzHcPMG+g7twiGZJ2MzJOz3wexS4djDYjiXWpOjVZjJqMaQR6I+Y2da/UPJ3YmVsgOJu9itxRXpKTLP37SvDLOlshWzL1pfCVbLiA4eGQ7RbvFdeSb0RNH2mcgRVopi+i8vZsVfoaKAksKY88JVc5pKyJNMzayi06NHGdr/u2YrHdfN5zwup/pHWCdojGGgq/uH89QpsSrtUX+rSEHyWoTv+DGhpt48DY4zC+17TICRT3sKBXF/KkT7wxcpyHAflZ2F2yGSPYVW94iImefFAJvdCn19yLuvGQ4qco5NeMn5WazXo7IcN/9Tie1GNoZ59YB7M9OI3mDfqVlUIf/tPBXZ9yp60surUWiDl1y1vhN+YWwmmuG2tYZMt2+L8B2p91jI61cjaxkZLfaSsbIkvukgfpFMEadvrJw/RZW13DDbBl8Ypdr3FTh1Jtm9jfbMNoglVIvl1aU/2khxUj2hh+ktEUAS1SVrK3wXS2NdD0gtaiDWzO6PaD34tpvk/2xdcb8VZxsYmd+BqiZ88vOR48YxdQu76bY9y/dEn0WEz6hU0xfYoskOmxGp57p8TFCPdlMZTTj75/+aAU2mZ3q/DsDX8gLR3y7tOXCyetZfWsvN5kaDyV/yrWnBOZFXuP4T8GIkPQ9a+Rt6thjdUBQO51U4QEXqRYy5jHhR793EZy5egl0OTOTHqxlZbe+7TSZUfqU7yV8vG9rkLQum7NIOjj5brX97E50czglyqgT/DlR3Ca0avrfQkj8YWq9sBH8r3dsDb7WJuvz7igfZYrc5ncypWdQhZS4aqHb3uGguqQwsw3vzQLiQRmFx7W7JlOEZ4qQFy1hUIUKtzwmaxs8VqDuAuNE6dc5P/RtoEHXyGMzkI/8zAxSCamuJtOk++7UROa4HbImfpCM81avtn44/YX9jK/Pybg5TrQFiOWpa5GYB2lHlU99N272VGJJHIF82KAn2aPcdtJPO69NoZl+CNBvgRJjW6w9Xp5kjUTucatuZnW5bN+kLQv88h3KHDCh51iXFd90FzgqN8VVOmyIu2yjpgvllkVbEF5waXxjTZna6RbRTUFY8u0Pr8WE2bzTOdpWWmjogHxW2HCKsubnrIkcXq3t3N8dH7QzldwLTVFdpEXBKBQABqdkDwuAZXJBFWZp10PgxatIp2ykOUnK+c5dNuaEXlJzCIYe7TFBaPf/A7j03OjtvxQax/6PMl6DwgrOfudlZkrBsalt/u5THS0m3ytBfPAstWHH0/3kE2NbELVXByrpN6EF/p269673u446hM9qI93ob0vQCrHup20EZCYbc0/zAOu/y9mCWJlsUj1wUIIpRbKwmsqGXK7UrBZGMUpeVtDtProV3kh8uTwjWteEXDLbkK7YzlRRlqjb/bB35bHGwMtCw3fPUfsGdf/F8PjUaMnxuDc4SEFu3dKsVY5vm53pVidjKiOavp8zmGVf+9CearmnFip/vZQXweZy/FbNr9zFe26Z2TWRJAGYRMjT9E1CUvWVxlsLmwMS811QMY=","h":{"iv":"jnrW8sD2ZIOQ9u+s","at":"fgU6S3MmTs1nnpRl8QrloA==","c":true}}',
+        session_id = '{"p":"EjU9pa9OMdMqhKTAXSgJ9XjH7IprN7aAvnYt3EQ3ffC28TQS","h":{"iv":"j206RTtH3vSNNqes","at":"KzUVe1/C4dLH/3I2N+ay1g=="}}', application_id = 'test-app-id', country_code = 'SE',
+        last_psu_ip = '203.0.113.7', authorization_id = 'old-auth'
+      WHERE id = 'aa67c98c-d81f-5a9c-b0bc-26caa0051aea';
+    enable_banking: [{ method: DELETE, path: /sessions/5e55e55e-0000-4000-8000-000000000001, status: 200, body: { status: CLOSED } }]
+  - name: "destroy: a failed revoke is only logged"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/bank_connections/aa67c98c-d81f-5a9c-b0bc-26caa0051aea
+    setup_sql: *connected
+    enable_banking: [{ method: DELETE, path: /sessions/5e55e55e-0000-4000-8000-000000000001, status: 500, body: "oops", headers: { Content-Type: text/plain } }]
+  - name: "destroy: a failed revoke whose JSON does not parse fails after forgetting the session"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/bank_connections/aa67c98c-d81f-5a9c-b0bc-26caa0051aea
+    setup_sql: *connected
+    enable_banking: [{ method: DELETE, path: /sessions/5e55e55e-0000-4000-8000-000000000001, status: 500, body: "oops" }]
+  - name: "destroy: without a session nothing is revoked"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/bank_connections/b0b0b0b0-0000-4000-8000-000000000001
+    setup_sql: *fresh
+  - name: "destroy: an invalid connection fails after unlinking"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/bank_connections/aa67c98c-d81f-5a9c-b0bc-26caa0051aea
+    setup_sql: |
+      UPDATE enable_banking_items SET client_certificate = '{"p":"4Gzf+dPAknT3Uz3nPvLwsSt/1AaEZgdZv3mLWLqd4r/89hug6Ce5uwHKXnhi2HIm+bXln1T2dHFX1VcTBBR4JXPWEDVJremOj7ykQ2EsRHunzh1et9+CyfViuHXFVUuZmmilQQU4ZN+6VVIRDbeq9vXBNcTVUQ7JZnbdEPdwvq29kuwcwoZ0a4DHyiggHHKMntV1t/J612C4CZDfzHcPMG+g7twiGZJ2MzJOz3wexS4djDYjiXWpOjVZjJqMaQR6I+Y2da/UPJ3YmVsgOJu9itxRXpKTLP37SvDLOlshWzL1pfCVbLiA4eGQ7RbvFdeSb0RNH2mcgRVopi+i8vZsVfoaKAksKY88JVc5pKyJNMzayi06NHGdr/u2YrHdfN5zwup/pHWCdojGGgq/uH89QpsSrtUX+rSEHyWoTv+DGhpt48DY4zC+17TICRT3sKBXF/KkT7wxcpyHAflZ2F2yGSPYVW94iImefFAJvdCn19yLuvGQ4qco5NeMn5WazXo7IcN/9Tie1GNoZ59YB7M9OI3mDfqVlUIf/tPBXZ9yp60surUWiDl1y1vhN+YWwmmuG2tYZMt2+L8B2p91jI61cjaxkZLfaSsbIkvukgfpFMEadvrJw/RZW13DDbBl8Ypdr3FTh1Jtm9jfbMNoglVIvl1aU/2khxUj2hh+ktEUAS1SVrK3wXS2NdD0gtaiDWzO6PaD34tpvk/2xdcb8VZxsYmd+BqiZ88vOR48YxdQu76bY9y/dEn0WEz6hU0xfYoskOmxGp57p8TFCPdlMZTTj75/+aAU2mZ3q/DsDX8gLR3y7tOXCyetZfWsvN5kaDyV/yrWnBOZFXuP4T8GIkPQ9a+Rt6thjdUBQO51U4QEXqRYy5jHhR793EZy5egl0OTOTHqxlZbe+7TSZUfqU7yV8vG9rkLQum7NIOjj5brX97E50czglyqgT/DlR3Ca0avrfQkj8YWq9sBH8r3dsDb7WJuvz7igfZYrc5ncypWdQhZS4aqHb3uGguqQwsw3vzQLiQRmFx7W7JlOEZ4qQFy1hUIUKtzwmaxs8VqDuAuNE6dc5P/RtoEHXyGMzkI/8zAxSCamuJtOk++7UROa4HbImfpCM81avtn44/YX9jK/Pybg5TrQFiOWpa5GYB2lHlU99N272VGJJHIF82KAn2aPcdtJPO69NoZl+CNBvgRJjW6w9Xp5kjUTucatuZnW5bN+kLQv88h3KHDCh51iXFd90FzgqN8VVOmyIu2yjpgvllkVbEF5waXxjTZna6RbRTUFY8u0Pr8WE2bzTOdpWWmjogHxW2HCKsubnrIkcXq3t3N8dH7QzldwLTVFdpEXBKBQABqdkDwuAZXJBFWZp10PgxatIp2ykOUnK+c5dNuaEXlJzCIYe7TFBaPf/A7j03OjtvxQax/6PMl6DwgrOfudlZkrBsalt/u5THS0m3ytBfPAstWHH0/3kE2NbELVXByrpN6EF/p269673u446hM9qI93ob0vQCrHup20EZCYbc0/zAOu/y9mCWJlsUj1wUIIpRbKwmsqGXK7UrBZGMUpeVtDtProV3kh8uTwjWteEXDLbkK7YzlRRlqjb/bB35bHGwMtCw3fPUfsGdf/F8PjUaMnxuDc4SEFu3dKsVY5vm53pVidjKiOavp8zmGVf+9CearmnFip/vZQXweZy/FbNr9zFe26Z2TWRJAGYRMjT9E1CUvWVxlsLmwMS811QMY=","h":{"iv":"jnrW8sD2ZIOQ9u+s","at":"fgU6S3MmTs1nnpRl8QrloA==","c":true}}',
+        session_id = '{"p":"EjU9pa9OMdMqhKTAXSgJ9XjH7IprN7aAvnYt3EQ3ffC28TQS","h":{"iv":"j206RTtH3vSNNqes","at":"KzUVe1/C4dLH/3I2N+ay1g=="}}', application_id = 'test-app-id', country_code = '', name = ''
+      WHERE id = 'aa67c98c-d81f-5a9c-b0bc-26caa0051aea';
+  - name: "destroy: member is refused"
+    cookie: member
+    method: DELETE
+    path: /api/v1/bank_connections/aa67c98c-d81f-5a9c-b0bc-26caa0051aea
+  - name: "destroy: not found"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/bank_connections/b0b0b0b0-0000-4000-8000-00000000ffff
+  - name: "destroy: no cookie"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/bank_connections/aa67c98c-d81f-5a9c-b0bc-26caa0051aea
+    drop_cookies: [session_token]
+
+  # POST authorize
+  - name: "authorize: renews access to the connected bank"
+    cookie: admin
+    method: POST
+    path: /api/v1/bank_connections/aa67c98c-d81f-5a9c-b0bc-26caa0051aea/authorize
+    headers: { X-Forwarded-For: "203.0.113.7" }
+    body: {}
+    setup_sql: *connected
+    enable_banking: [*aspsps, *auth]
+  - name: "authorize: renewing without a bank"
+    cookie: admin
+    method: POST
+    path: /api/v1/bank_connections/b0b0b0b0-0000-4000-8000-000000000001/authorize
+    headers: { X-Forwarded-For: "203.0.113.7" }
+    body: {}
+    setup_sql: *fresh
+  - name: "authorize: connects a bank on a connection without a session"
+    cookie: admin
+    method: POST
+    path: /api/v1/bank_connections/b0b0b0b0-0000-4000-8000-000000000001/authorize
+    headers: { X-Forwarded-For: "203.0.113.7" }
+    body: { bank: " Fixture Bank ", country: SE }
+    setup_sql: *fresh
+    enable_banking: [*aspsps, *auth]
+  - name: "authorize: a business bank picks its own PSU type and method"
+    cookie: admin
+    method: POST
+    path: /api/v1/bank_connections/b0b0b0b0-0000-4000-8000-000000000001/authorize
+    headers: { X-Forwarded-For: "203.0.113.7" }
+    body: { bank: Other Bank, country: SE }
+    setup_sql: *fresh
+    enable_banking: [*aspsps, *auth]
+  - name: "authorize: a bank not in the list still starts"
+    cookie: admin
+    method: POST
+    path: /api/v1/bank_connections/b0b0b0b0-0000-4000-8000-000000000001/authorize
+    headers: { X-Forwarded-For: "203.0.113.7" }
+    body: { bank: Unlisted Bank, country: SE }
+    setup_sql: *fresh
+    enable_banking: [*aspsps, *auth]
+  - name: "authorize: another bank on a connected connection makes a new one"
+    cookie: admin
+    method: POST
+    path: /api/v1/bank_connections/aa67c98c-d81f-5a9c-b0bc-26caa0051aea/authorize
+    headers: { X-Forwarded-For: "198.51.100.23" }
+    body: { bank: Fixture Bank, country: SE }
+    setup_sql: *connected
+    enable_banking: [*aspsps, *auth]
+  - name: "authorize: a second try reuses the pending connection"
+    cookie: admin
+    method: POST
+    path: /api/v1/bank_connections/aa67c98c-d81f-5a9c-b0bc-26caa0051aea/authorize
+    headers: { X-Forwarded-For: "203.0.113.7" }
+    before:
+      - { method: POST, path: /api/v1/bank_connections/aa67c98c-d81f-5a9c-b0bc-26caa0051aea/authorize, headers: { X-Forwarded-For: "203.0.113.7" }, body: { bank: Fixture Bank, country: SE } }
+    body: { bank: Fixture Bank, country: SE }
+    setup_sql: *connected
+    enable_banking: [*aspsps, *auth, *aspsps, *auth]
+  - name: "authorize: a failed start keeps the session's states"
+    cookie: admin
+    method: POST
+    path: /api/v1/bank_connections/aa67c98c-d81f-5a9c-b0bc-26caa0051aea/authorize
+    headers: { X-Forwarded-For: "203.0.113.7" }
+    before:
+      - { method: POST, path: /api/v1/bank_connections/aa67c98c-d81f-5a9c-b0bc-26caa0051aea/authorize, headers: { X-Forwarded-For: "203.0.113.7" }, body: { bank: Fixture Bank, country: SE } }
+      - { method: POST, path: /api/v1/bank_connections/aa67c98c-d81f-5a9c-b0bc-26caa0051aea/authorize, headers: { X-Forwarded-For: "203.0.113.7" }, body: { bank: Fixture Bank, country: SE } }
+    body: { bank: Fixture Bank, country: SE }
+    setup_sql: *connected
+    enable_banking: [*aspsps, *auth, *aspsps, { method: POST, path: /auth, status: 403 }, *aspsps, *auth]
+  - name: "authorize: a shorter consent after the ASPSP refuses one"
+    cookie: admin
+    method: POST
+    path: /api/v1/bank_connections/b0b0b0b0-0000-4000-8000-000000000001/authorize
+    headers: { X-Forwarded-For: "203.0.113.7" }
+    body: { bank: Fixture Bank, country: SE }
+    setup_sql: *fresh
+    enable_banking:
+      - *aspsps
+      - { method: POST, path: /auth, status: 422, body: { error: WRONG_REQUEST_PARAMETERS, message: "Wrong consent validity period" } }
+      - { method: POST, path: /auth, status: 422, body: { error: WRONG_REQUEST_PARAMETERS, message: "Consent validity too long" } }
+      - *auth
+  - name: "authorize: redirect URL not allowed"
+    cookie: admin
+    method: POST
+    path: /api/v1/bank_connections/b0b0b0b0-0000-4000-8000-000000000001/authorize
+    headers: { X-Forwarded-For: "203.0.113.7" }
+    body: { bank: Fixture Bank, country: SE }
+    setup_sql: *fresh
+    enable_banking:
+      - *aspsps
+      - { method: POST, path: /auth, status: 422, body: { error: REDIRECT_URI_NOT_ALLOWED, message: "Redirect URI not allowed" } }
+  - name: "authorize: an untrusted URL is refused"
+    cookie: admin
+    method: POST
+    path: /api/v1/bank_connections/b0b0b0b0-0000-4000-8000-000000000001/authorize
+    headers: { X-Forwarded-For: "203.0.113.7" }
+    body: { bank: Fixture Bank, country: SE }
+    setup_sql: *fresh
+    enable_banking:
+      - *aspsps
+      - { method: POST, path: /auth, body: { url: "https://enablebanking.com.evil.test/x", authorization_id: "a" } }
+  - name: "authorize: no ASPSP list goes on without metadata"
+    cookie: admin
+    method: POST
+    path: /api/v1/bank_connections/b0b0b0b0-0000-4000-8000-000000000001/authorize
+    headers: { X-Forwarded-For: "203.0.113.7" }
+    body: { bank: Fixture Bank, country: SE }
+    setup_sql: *fresh
+    enable_banking: [{ method: GET, path: /aspsps, status: 500, body: "down", headers: { Content-Type: text/plain } }, *auth]
+  - name: "authorize: an ASPSP list error whose JSON does not parse fails"
+    cookie: admin
+    method: POST
+    path: /api/v1/bank_connections/b0b0b0b0-0000-4000-8000-000000000001/authorize
+    headers: { X-Forwarded-For: "203.0.113.7" }
+    body: { bank: Fixture Bank, country: SE }
+    setup_sql: *fresh
+    enable_banking: [{ method: GET, path: /aspsps, status: 500, body: "down" }, *auth]
+  - name: "authorize: the PSU type the bank does not offer"
+    cookie: admin
+    method: POST
+    path: /api/v1/bank_connections/aa67c98c-d81f-5a9c-b0bc-26caa0051aea/authorize
+    headers: { X-Forwarded-For: "203.0.113.7" }
+    body: {}
+    setup_sql: |
+      UPDATE enable_banking_items SET client_certificate = '{"p":"4Gzf+dPAknT3Uz3nPvLwsSt/1AaEZgdZv3mLWLqd4r/89hug6Ce5uwHKXnhi2HIm+bXln1T2dHFX1VcTBBR4JXPWEDVJremOj7ykQ2EsRHunzh1et9+CyfViuHXFVUuZmmilQQU4ZN+6VVIRDbeq9vXBNcTVUQ7JZnbdEPdwvq29kuwcwoZ0a4DHyiggHHKMntV1t/J612C4CZDfzHcPMG+g7twiGZJ2MzJOz3wexS4djDYjiXWpOjVZjJqMaQR6I+Y2da/UPJ3YmVsgOJu9itxRXpKTLP37SvDLOlshWzL1pfCVbLiA4eGQ7RbvFdeSb0RNH2mcgRVopi+i8vZsVfoaKAksKY88JVc5pKyJNMzayi06NHGdr/u2YrHdfN5zwup/pHWCdojGGgq/uH89QpsSrtUX+rSEHyWoTv+DGhpt48DY4zC+17TICRT3sKBXF/KkT7wxcpyHAflZ2F2yGSPYVW94iImefFAJvdCn19yLuvGQ4qco5NeMn5WazXo7IcN/9Tie1GNoZ59YB7M9OI3mDfqVlUIf/tPBXZ9yp60surUWiDl1y1vhN+YWwmmuG2tYZMt2+L8B2p91jI61cjaxkZLfaSsbIkvukgfpFMEadvrJw/RZW13DDbBl8Ypdr3FTh1Jtm9jfbMNoglVIvl1aU/2khxUj2hh+ktEUAS1SVrK3wXS2NdD0gtaiDWzO6PaD34tpvk/2xdcb8VZxsYmd+BqiZ88vOR48YxdQu76bY9y/dEn0WEz6hU0xfYoskOmxGp57p8TFCPdlMZTTj75/+aAU2mZ3q/DsDX8gLR3y7tOXCyetZfWsvN5kaDyV/yrWnBOZFXuP4T8GIkPQ9a+Rt6thjdUBQO51U4QEXqRYy5jHhR793EZy5egl0OTOTHqxlZbe+7TSZUfqU7yV8vG9rkLQum7NIOjj5brX97E50czglyqgT/DlR3Ca0avrfQkj8YWq9sBH8r3dsDb7WJuvz7igfZYrc5ncypWdQhZS4aqHb3uGguqQwsw3vzQLiQRmFx7W7JlOEZ4qQFy1hUIUKtzwmaxs8VqDuAuNE6dc5P/RtoEHXyGMzkI/8zAxSCamuJtOk++7UROa4HbImfpCM81avtn44/YX9jK/Pybg5TrQFiOWpa5GYB2lHlU99N272VGJJHIF82KAn2aPcdtJPO69NoZl+CNBvgRJjW6w9Xp5kjUTucatuZnW5bN+kLQv88h3KHDCh51iXFd90FzgqN8VVOmyIu2yjpgvllkVbEF5waXxjTZna6RbRTUFY8u0Pr8WE2bzTOdpWWmjogHxW2HCKsubnrIkcXq3t3N8dH7QzldwLTVFdpEXBKBQABqdkDwuAZXJBFWZp10PgxatIp2ykOUnK+c5dNuaEXlJzCIYe7TFBaPf/A7j03OjtvxQax/6PMl6DwgrOfudlZkrBsalt/u5THS0m3ytBfPAstWHH0/3kE2NbELVXByrpN6EF/p269673u446hM9qI93ob0vQCrHup20EZCYbc0/zAOu/y9mCWJlsUj1wUIIpRbKwmsqGXK7UrBZGMUpeVtDtProV3kh8uTwjWteEXDLbkK7YzlRRlqjb/bB35bHGwMtCw3fPUfsGdf/F8PjUaMnxuDc4SEFu3dKsVY5vm53pVidjKiOavp8zmGVf+9CearmnFip/vZQXweZy/FbNr9zFe26Z2TWRJAGYRMjT9E1CUvWVxlsLmwMS811QMY=","h":{"iv":"jnrW8sD2ZIOQ9u+s","at":"fgU6S3MmTs1nnpRl8QrloA==","c":true}}',
+        session_id = '{"p":"EjU9pa9OMdMqhKTAXSgJ9XjH7IprN7aAvnYt3EQ3ffC28TQS","h":{"iv":"j206RTtH3vSNNqes","at":"KzUVe1/C4dLH/3I2N+ay1g=="}}', application_id = 'test-app-id', country_code = 'SE', aspsp_name = 'Other Bank',
+        psu_type = 'personal'
+      WHERE id = 'aa67c98c-d81f-5a9c-b0bc-26caa0051aea';
+    enable_banking: [*aspsps, *auth]
+  - name: "authorize: unknown country"
+    cookie: admin
+    method: POST
+    path: /api/v1/bank_connections/aa67c98c-d81f-5a9c-b0bc-26caa0051aea/authorize
+    headers: { X-Forwarded-For: "203.0.113.7" }
+    body: { bank: Fixture Bank, country: US }
+    setup_sql: *connected
+  - name: "authorize: country saved before the bank is checked"
+    cookie: admin
+    method: POST
+    path: /api/v1/bank_connections/b0b0b0b0-0000-4000-8000-000000000001/authorize
+    headers: { X-Forwarded-For: "203.0.113.7" }
+    body: { bank: "", country: SE }
+    setup_sql: *fresh
+  - name: "authorize: member is refused"
+    cookie: member
+    method: POST
+    path: /api/v1/bank_connections/aa67c98c-d81f-5a9c-b0bc-26caa0051aea/authorize
+    headers: { X-Forwarded-For: "203.0.113.7" }
+    body: {}
+  - name: "authorize: not found"
+    cookie: admin
+    method: POST
+    path: /api/v1/bank_connections/b0b0b0b0-0000-4000-8000-00000000ffff/authorize
+    headers: { X-Forwarded-For: "203.0.113.7" }
+    body: {}
+
+  # POST accounts
+  - name: "accounts: create, link and ignore"
+    cookie: admin
+    method: POST
+    path: /api/v1/bank_connections/aa67c98c-d81f-5a9c-b0bc-26caa0051aea/accounts
+    body:
+      sync_start_date: "2026-01-01"
+      accounts:
+        - { id: ebaebaeb-0000-4000-8000-000000000001, action: create, type: depository, subtype: savings }
+        - { id: ebaebaeb-0000-4000-8000-000000000002, action: link, account_id: acacacac-0000-4000-8000-000000000001, type: x }
+        - { id: ebaebaeb-0000-4000-8000-000000000003, action: ignore }
+    setup_sql: *accounts
+  - name: "accounts: a credit card from a negative balance"
+    cookie: admin
+    method: POST
+    path: /api/v1/bank_connections/aa67c98c-d81f-5a9c-b0bc-26caa0051aea/accounts
+    body:
+      accounts:
+        - { id: ebaebaeb-0000-4000-8000-000000000002, action: create, type: credit_card }
+    setup_sql: *accounts
+  # One created account a case: the harness cannot tell apart two new
+  # shares that differ only in their new account's id.
+  - name: "accounts: a mortgage from an ignored account"
+    cookie: admin
+    method: POST
+    path: /api/v1/bank_connections/aa67c98c-d81f-5a9c-b0bc-26caa0051aea/accounts
+    body:
+      accounts:
+        - { id: ebaebaeb-0000-4000-8000-000000000003, action: create, type: loan, subtype: mortgage }
+    setup_sql: *accounts
+  - name: "accounts: a private family shares nothing"
+    cookie: admin
+    method: POST
+    path: /api/v1/bank_connections/aa67c98c-d81f-5a9c-b0bc-26caa0051aea/accounts
+    body:
+      accounts: [{ id: ebaebaeb-0000-4000-8000-000000000001, action: create, type: depository }]
+    setup_sql: |
+      UPDATE families SET default_account_sharing = 'private' WHERE id = '0b631e3a-088a-52b3-a227-d61eba1c12fd';
+      INSERT INTO enable_banking_accounts (id, enable_banking_item_id, name, currency, uid, current_balance, created_at, updated_at)
+      VALUES ('ebaebaeb-0000-4000-8000-000000000001', 'aa67c98c-d81f-5a9c-b0bc-26caa0051aea', 'Everyday', NULL, 'uid-e', NULL, '2026-12-01 10:00:00', '2026-12-01 10:00:00');
+  - name: "accounts: only ignoring starts no sync"
+    cookie: admin
+    method: POST
+    path: /api/v1/bank_connections/aa67c98c-d81f-5a9c-b0bc-26caa0051aea/accounts
+    body:
+      accounts:
+        - { id: ebaebaeb-0000-4000-8000-000000000001, action: ignore }
+        - { id: ebaebaeb-0000-4000-8000-000000000003, action: ignore }
+    setup_sql: *accounts
+  - name: "accounts: linking takes back an ignored account"
+    cookie: admin
+    method: POST
+    path: /api/v1/bank_connections/aa67c98c-d81f-5a9c-b0bc-26caa0051aea/accounts
+    body:
+      accounts: [{ id: ebaebaeb-0000-4000-8000-000000000003, action: link, account_id: acacacac-0000-4000-8000-000000000001 }]
+    setup_sql: *accounts
+  - name: "accounts: an account already linked rolls everything back"
+    cookie: admin
+    method: POST
+    path: /api/v1/bank_connections/aa67c98c-d81f-5a9c-b0bc-26caa0051aea/accounts
+    body:
+      sync_start_date: "2026-01-01"
+      accounts:
+        - { id: ebaebaeb-0000-4000-8000-000000000001, action: ignore }
+        - { id: aa67c98c-d81f-5a9c-b0bc-26caa0051aea, action: ignore }
+    setup_sql: *accounts
+  - name: "accounts: an account that cannot be linked"
+    cookie: admin
+    method: POST
+    path: /api/v1/bank_connections/aa67c98c-d81f-5a9c-b0bc-26caa0051aea/accounts
+    body:
+      accounts:
+        - { id: ebaebaeb-0000-4000-8000-000000000001, action: create, type: depository }
+        - { id: ebaebaeb-0000-4000-8000-000000000002, action: link, account_id: 31c59c3c-28bf-5aad-8fd6-6f8e79e846c7 }
+    setup_sql: *accounts
+  - name: "accounts: linking a linked account"
+    cookie: admin
+    method: POST
+    path: /api/v1/bank_connections/aa67c98c-d81f-5a9c-b0bc-26caa0051aea/accounts
+    body:
+      accounts: [{ id: ebaebaeb-0000-4000-8000-000000000002, action: link, account_id: 11dfb81d-1a81-52ef-a94f-2fffd93f8e25 }]
+    setup_sql: *accounts
+  - name: "accounts: linking an account not found"
+    cookie: admin
+    method: POST
+    path: /api/v1/bank_connections/aa67c98c-d81f-5a9c-b0bc-26caa0051aea/accounts
+    body:
+      accounts: [{ id: ebaebaeb-0000-4000-8000-000000000002, action: link, account_id: acacacac-0000-4000-8000-00000000ffff }]
+    setup_sql: *accounts
+  - name: "accounts: bank account not found"
+    cookie: admin
+    method: POST
+    path: /api/v1/bank_connections/aa67c98c-d81f-5a9c-b0bc-26caa0051aea/accounts
+    body:
+      accounts: [{ id: 42, action: ignore }]
+    setup_sql: *accounts
+  - name: "accounts: invalid bank account is refused"
+    cookie: admin
+    method: POST
+    path: /api/v1/bank_connections/aa67c98c-d81f-5a9c-b0bc-26caa0051aea/accounts
+    body:
+      accounts: [{ id: ebaebaeb-0000-4000-8000-000000000001, action: ignore }]
+    setup_sql: |
+      INSERT INTO enable_banking_accounts (id, enable_banking_item_id, name, currency, uid, created_at, updated_at)
+      VALUES ('ebaebaeb-0000-4000-8000-000000000001', 'aa67c98c-d81f-5a9c-b0bc-26caa0051aea', '', 'SEK', 'fixture-uid-one', now(), now());
+  - name: "accounts: not an array"
+    cookie: admin
+    method: POST
+    path: /api/v1/bank_connections/aa67c98c-d81f-5a9c-b0bc-26caa0051aea/accounts
+    body: { accounts: { id: x, action: ignore } }
+  - name: "accounts: empty"
+    cookie: admin
+    method: POST
+    path: /api/v1/bank_connections/aa67c98c-d81f-5a9c-b0bc-26caa0051aea/accounts
+    body: { accounts: [] }
+  - name: "accounts: repeated ids"
+    cookie: admin
+    method: POST
+    path: /api/v1/bank_connections/aa67c98c-d81f-5a9c-b0bc-26caa0051aea/accounts
+    body: { accounts: [{ id: 1, action: ignore }, { id: 1.0, action: ignore }, { action: ignore }, { action: ignore }] }
+  - name: "accounts: 1 and 1.0 are different ids"
+    cookie: admin
+    method: POST
+    path: /api/v1/bank_connections/aa67c98c-d81f-5a9c-b0bc-26caa0051aea/accounts
+    body: { accounts: [{ id: 1, action: ignore }, { id: 1.0, action: ignore }] }
+  - name: "accounts: unknown type"
+    cookie: admin
+    method: POST
+    path: /api/v1/bank_connections/aa67c98c-d81f-5a9c-b0bc-26caa0051aea/accounts
+    body: { accounts: [{ id: a, action: create, type: investment }] }
+  - name: "accounts: subtype of another type"
+    cookie: admin
+    method: POST
+    path: /api/v1/bank_connections/aa67c98c-d81f-5a9c-b0bc-26caa0051aea/accounts
+    body: { accounts: [{ id: a, action: create, type: credit_card, subtype: savings }] }
+  - name: "accounts: link without an account id"
+    cookie: admin
+    method: POST
+    path: /api/v1/bank_connections/aa67c98c-d81f-5a9c-b0bc-26caa0051aea/accounts
+    body: { accounts: [{ id: a, action: link, account_id: 5 }] }
+  - name: "accounts: unknown action"
+    cookie: admin
+    method: POST
+    path: /api/v1/bank_connections/aa67c98c-d81f-5a9c-b0bc-26caa0051aea/accounts
+    body: { accounts: [{ id: a, action: skip }] }
+  - name: "accounts: bad sync start date"
+    cookie: admin
+    method: POST
+    path: /api/v1/bank_connections/aa67c98c-d81f-5a9c-b0bc-26caa0051aea/accounts
+    body: { sync_start_date: "January", accounts: [{ id: ebaebaeb-0000-4000-8000-000000000001, action: ignore }] }
+    setup_sql: *accounts
+  - name: "accounts: choices are checked before the connection is found"
+    cookie: admin
+    method: POST
+    path: /api/v1/bank_connections/b0b0b0b0-0000-4000-8000-00000000ffff/accounts
+    body: { accounts: [] }
+  - name: "accounts: connection not found"
+    cookie: admin
+    method: POST
+    path: /api/v1/bank_connections/b0b0b0b0-0000-4000-8000-00000000ffff/accounts
+    body: { accounts: [{ id: a, action: ignore }] }
+  - name: "accounts: member is refused"
+    cookie: member
+    method: POST
+    path: /api/v1/bank_connections/aa67c98c-d81f-5a9c-b0bc-26caa0051aea/accounts
+    body: { accounts: [{ id: a, action: ignore }] }
+
+  # syncs
+  - name: "sync: a bank connection"
+    cookie: admin
+    method: POST
+    path: /api/v1/bank_connections/aa67c98c-d81f-5a9c-b0bc-26caa0051aea/sync
+  - name: "sync: a bank connection already syncing"
+    cookie: admin
+    method: POST
+    path: /api/v1/bank_connections/aa67c98c-d81f-5a9c-b0bc-26caa0051aea/sync
+    setup_sql: |
+      INSERT INTO syncs (id, syncable_type, syncable_id, status, created_at, updated_at)
+      VALUES ('5c5c5c5c-0000-4000-8000-000000000001', 'EnableBankingItem', 'aa67c98c-d81f-5a9c-b0bc-26caa0051aea', 'pending', now(), now());
+  - name: "sync: cancel a bank connection's syncs"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/bank_connections/aa67c98c-d81f-5a9c-b0bc-26caa0051aea/sync
+    setup_sql: |
+      INSERT INTO syncs (id, syncable_type, syncable_id, status, created_at, updated_at, syncing_at)
+      VALUES ('5c5c5c5c-0000-4000-8000-000000000001', 'EnableBankingItem', 'aa67c98c-d81f-5a9c-b0bc-26caa0051aea', 'syncing', now(), now(), now());
+      INSERT INTO syncs (id, syncable_type, syncable_id, status, parent_id, created_at, updated_at)
+      VALUES ('5c5c5c5c-0000-4000-8000-000000000002', 'Account', '11dfb81d-1a81-52ef-a94f-2fffd93f8e25', 'pending', '5c5c5c5c-0000-4000-8000-000000000001', now(), now());
+  - name: "sync: cancel with nothing running"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/bank_connections/aa67c98c-d81f-5a9c-b0bc-26caa0051aea/sync
+  - name: "sync: a bank connection by param"
+    cookie: admin
+    method: POST
+    path: /api/v1/sync
+    body: { bank_connection_id: aa67c98c-d81f-5a9c-b0bc-26caa0051aea }
+  - name: "sync: a bank connection by param, not found"
+    cookie: admin
+    method: POST
+    path: /api/v1/sync
+    body: { bank_connection_id: 7 }
+  - name: "sync: a null bank connection is the family"
+    cookie: admin
+    method: POST
+    path: /api/v1/sync
+    body: { bank_connection_id: null, account_id: false }
+  - name: "sync: a linked account syncs its connection"
+    cookie: admin
+    method: POST
+    path: /api/v1/sync
+    body: { account_id: 11dfb81d-1a81-52ef-a94f-2fffd93f8e25 }
+  - name: "sync: a manual account"
+    cookie: member
+    method: POST
+    path: /api/v1/sync
+    body: { account_id: 720db67d-edd7-5941-9160-d7f03e14fdac }
+  - name: "sync: an account not shared with the member"
+    cookie: member
+    method: POST
+    path: /api/v1/sync
+    body: { account_id: 720db67d-edd7-5941-9160-d7f03e14fdac }
+  - name: "sync: cancel an account's syncs"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/sync
+    body: { account_id: 720db67d-edd7-5941-9160-d7f03e14fdac }
+    setup_sql: |
+      INSERT INTO syncs (id, syncable_type, syncable_id, status, created_at, updated_at)
+      VALUES ('5c5c5c5c-0000-4000-8000-000000000001', 'Account', '720db67d-edd7-5941-9160-d7f03e14fdac', 'pending', now(), now());
+  - name: "sync: cancel by bank connection param"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/sync
+    body: { bank_connection_id: aa67c98c-d81f-5a9c-b0bc-26caa0051aea }
+    setup_sql: |
+      INSERT INTO syncs (id, syncable_type, syncable_id, status, created_at, updated_at)
+      VALUES ('5c5c5c5c-0000-4000-8000-000000000001', 'EnableBankingItem', 'aa67c98c-d81f-5a9c-b0bc-26caa0051aea', 'pending', now(), now());
+  - name: "sync: member and a bank connection"
+    cookie: member
+    method: POST
+    path: /api/v1/bank_connections/aa67c98c-d81f-5a9c-b0bc-26caa0051aea/sync
+  - name: "sync: member and a bank connection param"
+    cookie: member
+    method: DELETE
+    path: /api/v1/sync
+    body: { bank_connection_id: aa67c98c-d81f-5a9c-b0bc-26caa0051aea }
+  - name: "sync: bank connection not found"
+    cookie: admin
+    method: POST
+    path: /api/v1/bank_connections/b0b0b0b0-0000-4000-8000-00000000ffff/sync
+
+  # DELETE bank_link
+  - name: "unlink: a linked account"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/accounts/11dfb81d-1a81-52ef-a94f-2fffd93f8e25/bank_link
+  - name: "unlink: a manual account"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/accounts/720db67d-edd7-5941-9160-d7f03e14fdac/bank_link
+  - name: "unlink: a read-only share"
+    cookie: member
+    method: DELETE
+    path: /api/v1/accounts/11dfb81d-1a81-52ef-a94f-2fffd93f8e25/bank_link
+    setup_sql: |
+      INSERT INTO account_shares (id, account_id, user_id, permission, created_at, updated_at)
+      VALUES ('5a5a5a5a-0000-4000-8000-000000000001', '11dfb81d-1a81-52ef-a94f-2fffd93f8e25', 'd89a82f3-8140-56df-95b8-e286c0cf8e8e', 'read_only', now(), now());
+  - name: "unlink: a full-control share"
+    cookie: member
+    method: DELETE
+    path: /api/v1/accounts/11dfb81d-1a81-52ef-a94f-2fffd93f8e25/bank_link
+    setup_sql: |
+      INSERT INTO account_shares (id, account_id, user_id, permission, created_at, updated_at)
+      VALUES ('5a5a5a5a-0000-4000-8000-000000000001', '11dfb81d-1a81-52ef-a94f-2fffd93f8e25', 'd89a82f3-8140-56df-95b8-e286c0cf8e8e', 'full_control', now(), now());
+  - name: "unlink: not shared"
+    cookie: member
+    method: DELETE
+    path: /api/v1/accounts/11dfb81d-1a81-52ef-a94f-2fffd93f8e25/bank_link
+  - name: "unlink: being deleted"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/accounts/11dfb81d-1a81-52ef-a94f-2fffd93f8e25/bank_link
+    setup_sql: UPDATE accounts SET status = 'pending_deletion' WHERE id = '11dfb81d-1a81-52ef-a94f-2fffd93f8e25'
+  - name: "unlink: malformed id"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/accounts/xyz/bank_link
+  - name: "unlink: missing CSRF token"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/accounts/11dfb81d-1a81-52ef-a94f-2fffd93f8e25/bank_link
+    headers: { X-CSRF-Token: "" }
