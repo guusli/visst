@@ -158,6 +158,7 @@ stop_container() {
 
 run_go() {
   cd "$SERVER_DIR"
+  # GO_SCHEDULER off: Go's cron would rewrite sidekiq-cron keys in the compared Redis DB mid-case.
   SECRET_KEY_BASE="$(template_env_value SECRET_KEY_BASE)" \
     SELF_HOSTED="$(template_env_value SELF_HOSTED)" \
     RAILS_ASSUME_SSL="$(template_env_value RAILS_ASSUME_SSL)" \
@@ -167,6 +168,7 @@ run_go() {
     RAILS_URL="${GO_RAILS_URL:-http://127.0.0.1:9}" \
     ENABLE_BANKING_BASE_URL="${GO_ENABLE_BANKING_BASE_URL:-http://127.0.0.1:${FAKE_EB_PORT}/go}" \
     FRANKFURTER_URL="${GO_FRANKFURTER_URL:-http://127.0.0.1:${FAKE_FRANKFURTER_PORT}/go}" \
+    GO_SCHEDULER="${GO_SCHEDULER:-0}" \
     ADDR=":${GO_PORT}" \
     exec go run ./cmd/visst-api
 }
