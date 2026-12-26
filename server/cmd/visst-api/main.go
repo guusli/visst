@@ -18,8 +18,10 @@ import (
 
 	"github.com/guusli/visst/server/internal/api"
 	"github.com/guusli/visst/server/internal/enablebanking"
+	"github.com/guusli/visst/server/internal/jobqueue"
 	"github.com/guusli/visst/server/internal/railscompat"
 	"github.com/guusli/visst/server/internal/railsjobs"
+	"github.com/guusli/visst/server/internal/syncs"
 	"github.com/guusli/visst/server/internal/webauthn"
 )
 
@@ -75,19 +77,80 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	server := api.NewServer(pool, cookies, decryptor, jobs, api.Config{
+	var server *api.Server
+	goJobs, worker, err := newGoJobs(ctx, pool, jobs, func(ctx context.Context) (string, int, error) { return server.BrandFetch(ctx) })
+	if err != nil {
+		return err
+	}
+	server = api.NewServer(pool, cookies, decryptor, jobs, api.Config{
 		SelfHosted:               os.Getenv("SELF_HOSTED") == "true" || os.Getenv("SELF_HOSTING_ENABLED") == "true",
 		SecureCookies:            os.Getenv("RAILS_ASSUME_SSL") != "false" && os.Getenv("RAILS_FORCE_SSL") != "false",
 		AssumeSSL:                railsBoolEnv("RAILS_ASSUME_SSL", true),
 		WebAuthn:                 webauthn.RelyingPartyFromEnv(os.Getenv),
 		EnableBanking:            enablebanking.NewClient(os.Getenv("ENABLE_BANKING_BASE_URL"), bankingHTTP),
 		EnableBankingConsentDays: consentDays(os.Getenv("ENABLE_BANKING_CONSENT_DAYS")),
+		SyncJobs:                 goJobs,
 	})
 	rails, err := railsProxy(os.Getenv("RAILS_URL"))
 	if err != nil {
 		return err
 	}
+	if worker != nil {
+		return serveWithJobs(ctx, envOr("ADDR", ":3001"), server.Handler(rails), worker)
+	}
 	return serve(ctx, envOr("ADDR", ":3001"), server.Handler(rails))
+}
+
+// newGoJobs sets up Go's job runner when GO_JOBS is on (1 or true): the
+// writes' sync jobs then go on Go's queue, in the app database, and run in
+// this process. Off by default: they go to Rails' Sidekiq as before.
+func newGoJobs(ctx context.Context, pool *pgxpool.Pool, rails *railsjobs.Client, brandFetch syncs.BrandFetch) (api.SyncJobs, *jobqueue.Worker, error) {
+	if !railsBoolEnv("GO_JOBS", false) {
+		handBackGoJobs(ctx, pool, rails)
+		return nil, nil, nil
+	}
+	if rails == nil {
+		return nil, nil, errors.New("GO_JOBS needs REDIS_URL: syncs Go cannot run are handed to Rails' Sidekiq")
+	}
+	if err := jobqueue.EnsureSchema(ctx, pool); err != nil {
+		return nil, nil, err
+	}
+	concurrency, err := strconv.Atoi(envOr("GO_JOBS_CONCURRENCY", "2"))
+	if err != nil {
+		return nil, nil, fmt.Errorf("GO_JOBS_CONCURRENCY: %w", err)
+	}
+	router, worker := jobqueue.New(pool, rails, syncs.Config{
+		Zones:                 api.FamilyZone,
+		ExchangeRateTolerance: syncs.ExchangeRateToleranceFromEnv(os.Getenv("TRANSFER_MATCH_EXCHANGE_RATE_TOLERANCE")),
+		BrandFetch:            brandFetch,
+	}, jobqueue.WorkerConfig{Concurrency: concurrency})
+	slog.Info("GO_JOBS is on: sync jobs run in Go", "concurrency", concurrency)
+	return router, worker, nil
+}
+
+// handBackGoJobs gives the jobs a GO_JOBS run left on Go's queue to
+// Sidekiq, so turning GO_JOBS off strands no sync. A failure is logged:
+// the jobs stay and the next start tries again.
+func handBackGoJobs(ctx context.Context, pool *pgxpool.Pool, rails *railsjobs.Client) {
+	if rails == nil {
+		return
+	}
+	moved, err := jobqueue.HandBack(ctx, pool, rails)
+	if err != nil {
+		slog.Error("hand Go's queued jobs to Sidekiq", "handed", moved, "error", err)
+		return
+	}
+	if moved > 0 {
+		slog.Info("GO_JOBS is off: Go's queued jobs handed to Sidekiq", "jobs", moved)
+	}
+}
+
+// serveWithJobs serves and runs the job worker until ctx ends.
+func serveWithJobs(ctx context.Context, addr string, handler http.Handler, worker *jobqueue.Worker) error {
+	workerErr := make(chan error, 1)
+	go func() { workerErr <- worker.Run(ctx) }()
+	serveErr := serve(ctx, addr, handler)
+	return errors.Join(serveErr, <-workerErr)
 }
 
 // newDecryptor uses explicit Active Record encryption keys when all three are

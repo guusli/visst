@@ -252,6 +252,10 @@ services:
       RAILS_URL: http://web:3000
       # Sidekiq's Redis, as Rails uses it: Go enqueues jobs for the Rails worker.
       REDIS_URL: redis://redis:6379/1
+      # 1 runs the sync jobs Go's writes enqueue in Go (server/README.md,
+      # "Go job runner"); 0 (the default) leaves every job to Sidekiq.
+      GO_JOBS: ${GO_JOBS:-0}
+      GO_JOBS_CONCURRENCY: ${GO_JOBS_CONCURRENCY:-2}
     depends_on:
       db:
         condition: service_healthy

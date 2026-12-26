@@ -290,10 +290,10 @@ func (m *materializer) assignDefaultOwner(ctx context.Context) (*string, error) 
 func (m *materializer) validateAccount(ctx context.Context) error {
 	a := m.account
 	if a.name == nil || rubyBlank(*a.name) {
-		return fmt.Errorf("account %s: Validation failed: Name can't be blank", a.id)
+		return &RubyError{Context: "account " + a.id, Message: "Validation failed: Name can't be blank"}
 	}
 	if rubyBlank(a.currency) {
-		return fmt.Errorf("account %s: Validation failed: Currency can't be blank", a.id)
+		return &RubyError{Context: "account " + a.id, Message: "Validation failed: Currency can't be blank"}
 	}
 	if a.ownerID == nil {
 		return nil
@@ -303,7 +303,7 @@ func (m *materializer) validateAccount(ctx context.Context) error {
 		return fmt.Errorf("owner of %s: %w", a.id, err)
 	}
 	if err != nil || ownerFamily != a.familyID {
-		return fmt.Errorf("account %s: Validation failed: Owner must belong to the same family as the account", a.id)
+		return &RubyError{Context: "account " + a.id, Message: "Validation failed: Owner must belong to the same family as the account"}
 	}
 	return nil
 }

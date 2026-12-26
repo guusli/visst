@@ -89,6 +89,8 @@ before using one, and compare it with Rails first.
 - `internal/enablebanking`: the Enable Banking client as `Provider::EnableBanking` calls the API: URLs, headers, the RS256 JWT, bodies, the 120 s timeout and its error messages.
 - `internal/railsjobs`: enqueues Active Job jobs into Sidekiq byte for byte as Rails' `perform_later` does, for write handlers.
 - `internal/balance`: an account's daily balances, materialized as Rails' account sync does (see [Balances](#balances)); `cmd/balancecompare` checks it against Rails.
+- `internal/syncs`: `SyncJob` and `EntryScheduledSyncJob` as Rails performs them: the `Sync` lifecycle, the family, account and item syncers and the post sync (see [Go job runner](#go-job-runner)).
+- `internal/jobqueue`: Go's job queue (`go_jobs.jobs`), its worker and the router that hands syncs Go cannot run to Sidekiq; `cmd/synccompare` checks a sync's effects against Rails.
 - `internal/api`: the handlers, one file per area.
 - `db/queries`: SQL for `sqlc`, which generates `internal/store`. `db/schema.sql` is `pg_dump --schema-only` of the Rails schema.
 - `internal/api/transfer_candidates.sql`: the transfer-matching SQL from `Family::AutoTransferMatchable`, as Rails renders it for the "Transfer?" hint.
@@ -212,9 +214,8 @@ Left out:
   provider does not answer; Rails would fetch it, store it and enqueue
   `ExchangeRate::BalanceRefresh`. Running the importer (daily market data
   job) before Go syncs narrows the gap.
-- The `Sync` record's lifecycle (locks, state machine, child syncs), the post
-  sync (`auto_match_transfers!`) and the sync complete broadcast: the job
-  runner's part.
+- The `Sync` record's lifecycle (locks, state machine, child syncs) and the
+  post sync: see [Go job runner](#go-job-runner).
 - Logging, and Rails' `log_invalid_timezone_once` debug log for a family
   whose time zone Rails does not know.
 
@@ -253,6 +254,146 @@ very old dates, 600 entries on one day with rounding, pending and split
 entries, owners and validation failures, and a family in another time zone.
 `-run REGEXP` picks scenarios. A scenario with `expect: error` passes when
 both sides fail.
+
+## Go job runner
+
+With `GO_JOBS=1` (or `true`) the sync jobs Go's writes enqueue run in Go:
+`SyncJob` and `EntryScheduledSyncJob`. Off by default: then every write
+enqueues into Rails' Sidekiq as before. Rails' own jobs and its cron
+(`SyncAllJob` from the auto-sync schedule, `SyncScheduledItemsJob`,
+`SyncCleanerJob`'s stale and hung sync sweeps)
+stay on Sidekiq either way, and syncs Rails enqueues run there.
+
+Turn it on in Compose with `GO_JOBS=1` in `.env` (the `api-go` service
+passes it and `GO_JOBS_CONCURRENCY`, how many jobs run at once, default 2,
+through), then `docker compose --profile go up -d`. To turn it off, remove
+it or set `GO_JOBS=0` and restart `api-go`: on start with GO_JOBS off, Go
+hands every job still on its queue to Sidekiq (same class, queue, arguments,
+zone and run time; Active Job's retry counters start again), so no sync is
+stranded. `GO_JOBS` needs `REDIS_URL`: syncs Go cannot run go to Sidekiq.
+Without Go running at all, jobs left on its queue wait until the next start
+(their syncs stay pending; Rails' stale cleaner marks them stale after a day,
+as for a lost Sidekiq job).
+
+### Queue
+
+The queue is a Postgres table, `go_jobs.jobs`, in the app database
+(`jobqueue.EnsureSchema` creates it; the `go_jobs` schema is outside
+`public`, so Rails' schema dumps and the harnesses ignore it). Postgres
+rather than a Redis list because the enqueue can share the write's database
+and its commit, `FOR UPDATE SKIP LOCKED` gives each job to one worker across
+processes, a delayed job is a `run_at` in the future, and nothing is lost
+on restart without extra Redis persistence. A worker claims the due job with
+the highest priority (`high_priority`, `medium_priority`, then `low_priority`,
+then `run_at`) under a 5-minute lease it renews while the job runs; a job
+whose worker died is claimed again when its lease runs out (a sync it had
+started is then no longer pending, and the rerun only skips it, as Rails'
+would). Shutdown stops claiming and waits up to 25 s for running jobs.
+
+Retries are Rails': `Sync::ConcurrentSyncError` is retried every 30 s (plus
+Active Job's 15% jitter), without limit, counted in `executions` and
+`exception_executions`; `ActiveRecord::Deadlocked` (Postgres 40P01) every
+3 s, 5 attempts; any other error that escapes the job is retried as Sidekiq
+retries (`retry_count`, `count**4 + 15 + rand(10 * (count + 1))` seconds,
+dead after 25 retries, kept as `status = 'dead'` with the error). An error
+inside a sync is not one of those: it is recorded on the `Sync` record (failed,
+`error`), as `Sync#perform` rescues it.
+
+### Locks and coexistence with Sidekiq
+
+- A sync runs under the same session advisory lock as Rails'
+  (`MD5("sync:<type>:<id>") % 2**62`, `pg_try_advisory_lock`), on one
+  database connection held for the whole job, so a Rails and a Go run of the
+  same syncable never overlap, and Rails' hung-lock check sees Go's holder.
+  A lock held elsewhere raises the concurrent sync retry above; a lock found
+  released at the end writes Rails' "lost lock" debug log entry.
+- Auto-matching transfers takes Rails' family lock
+  (`SHA1("auto_match_transfers:<family>") % 2**63`, transaction-level) and,
+  when it is held, Rails' Redis guard (`auto_match_transfers:retry:<family>`,
+  50 s) and `AutoMatchTransfersJob` in a minute, on Sidekiq.
+- A sync is routed when it is enqueued and checked again when it runs: one
+  that needs something Go does not run goes to Sidekiq as the `SyncJob` Rails
+  would have enqueued (and leaves Go's queue). Joining works across both:
+  Rails' `sync_later` can join a sync Go queued and the other way round; the
+  job already queued runs it.
+- Jobs the sync enqueues for Rails (`CategorizeTransactionsJob`,
+  `AutoMatchTransfersJob`) go to Sidekiq after the commit, carrying the
+  family's zone as Rails' do.
+
+### What runs in Go
+
+`Sync#perform` (states and their timestamps, `last_attempted_at`, the
+family's `latest_sync_activity_at` and `latest_sync_completed_at`, windows,
+`may_start?`, a scheduled-for-deletion syncable, error recording), `finalize`
+up the tree (stale, failed or completed from the children, post-sync unless
+stale, a requested full resync queued or passed to a running sync),
+`request_cancel!`, `sync_later` with joining and window widening, the
+report for a job waiting longer than an hour, `Family::Syncer` (child syncs
+for active Enable Banking items and manual accounts, cancel checks, then
+auto-match, the Brandfetch logo backfill for provider merchants and
+`CategorizeTransactionsJob`), `Account::Syncer` (balances through
+`internal/balance` in the family's zone, then auto-match from the window
+start), `EnableBankingItem::Syncer` around an `ItemImporter` (child account
+syncs, post-sync, the full-history follow-up), and `EntryScheduledSyncJob`.
+
+Handed to Sidekiq (`syncs.handOffReason`), when the sync is pending:
+
+- an Enable Banking item sync, and a family sync with an active Enable
+  Banking item, until an `ItemImporter` is wired (`syncs.Config.ItemImporter`;
+  the Enable Banking import is ported separately); any other syncable type;
+- an account that needs exchange rates (an entry in another currency, or an
+  account currency other than the family's): `Account::MarketDataImporter`
+  calls Frankfurter, which Go does not;
+- a family whose time zone ActiveSupport does not know (Rails logs it and
+  runs in UTC);
+- a family sync whose logo backfill would read a merchant website Go cannot
+  parse as Ruby's `URI` does;
+- a sync whose syncable is gone (Rails' start callback raises and leaves it
+  syncing).
+
+Not done, on purpose: the Turbo Stream broadcasts at the end of a sync
+(`Family::SyncCompleteEvent` replacing the sync toast and the accounts' sync
+controls, `Account::SyncCompleteEvent`'s family broadcast and
+`broadcast_refresh`, `EnableBankingItem::SyncCompleteEvent`). They only
+refresh Rails' pages over Action Cable; the React app polls `/api/v1/sync`.
+
+### Compare with Rails
+
+`cmd/synccompare` resets two writecompare copies, runs the same setup and
+steps (`SyncJob.perform_now`, the queued and scheduled jobs, cancel, a lock
+held by another connection, SQL, routing, API requests) with `bin/rails
+runner` on one and Go's runner on the other, and compares every changed row,
+the Sidekiq jobs (Rails' Redis DB against Go's DB plus Go's queue, with known
+delays such as `<now+30s>`) and other Redis keys.
+
+```sh
+# Rails container on the Rails copy (wc.sh up), no Go server on the Go copy:
+go run ./cmd/synccompare -rails-container visst-wc-rails-transfer \
+  -rails-db 'postgres://visst:spike@localhost:55432/wc_rails_transfer?sslmode=disable' \
+  -go-db 'postgres://visst:spike@localhost:55432/wc_go_transfer?sslmode=disable' \
+  -rails-redis redis://localhost:36379/6 -go-redis redis://localhost:36379/7
+
+# End to end: a Go server with GO_JOBS=1 on the Go copy (GO_JOBS=1 wc.sh go)
+# gets the requests and runs the jobs; Rails gets the same requests:
+go run ./cmd/synccompare -scenarios cmd/synccompare/scenarios-e2e.yml \
+  -rails-url http://localhost:33030 -go-url http://localhost:33031 -cookie cookie.txt ...
+```
+
+`scenarios.yml` covers account syncs (manual, liability, linked, windowed, in
+a family zone), family syncs with nested children, joined and widened
+windows, full resync requests, the lock held elsewhere (retry, then the
+retry's run, the long-wait report), cancel while pending and while running,
+a failing balance step and a failed child, stale syncs, auto-match
+(displacing a pending guess, disabled), future-dated entries, and routing
+and hand-offs at enqueue and at run time. `-run REGEXP` picks scenarios,
+`-show` prints the effects.
+
+Risks: an error Go raises outside the validations Rails spells (a database
+error in the balance step, say) is recorded with Go's text, not Ruby's; a
+child Go runs may finalize a parent Rails started and run its post-sync in
+Go (and the other way round); `TRANSFER_MATCH_EXCHANGE_RATE_TOLERANCE`
+must be the same for both; Go reads the family zone from Go's tzdata,
+Rails from `tzinfo-data`.
 
 ## Not ported, or different on purpose
 

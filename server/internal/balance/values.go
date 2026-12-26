@@ -189,3 +189,25 @@ func looseDigits(s string) (string, string) {
 	}
 	return b.String(), s[i:]
 }
+
+// PrimaryCurrencyCode is Family#primary_currency_code: the family's currency
+// as Money::Currency names it, "USD" when it is blank or unknown.
+func PrimaryCurrencyCode(currency *string) string {
+	if currency == nil {
+		return "USD"
+	}
+	if code, ok := isoCodes[strings.ToLower(*currency)]; ok {
+		return code
+	}
+	return "USD"
+}
+
+// RubyError is a failure Rails raises with this message, which a sync
+// records as its error (e.message).
+type RubyError struct {
+	Context string
+	Message string
+}
+
+func (e *RubyError) Error() string       { return e.Context + ": " + e.Message }
+func (e *RubyError) RubyMessage() string { return e.Message }

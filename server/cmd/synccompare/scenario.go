@@ -1,0 +1,84 @@
+package main
+
+import (
+	"fmt"
+	"os"
+
+	"gopkg.in/yaml.v3"
+)
+
+// Scenario is a setup and the steps both sides run after it.
+type Scenario struct {
+	Name     string `yaml:"name"`
+	SetupSQL string `yaml:"setup_sql"`
+	Steps    []Step `yaml:"steps"`
+	// ExpectHandOff lists sync ids Go must hand to Rails' Sidekiq (a SyncJob
+	// in Go's Redis DB) instead of queueing them itself.
+	ExpectHandOff []string `yaml:"expect_hand_off"`
+	// ExpectGoQueued lists sync ids that must be on Go's queue at the end.
+	ExpectGoQueued []string `yaml:"expect_go_queued"`
+}
+
+// Step is one action, run on each side.
+type Step struct {
+	// Perform is SyncJob.perform_now(Sync.find(id)).
+	Perform string `yaml:"perform" json:"perform,omitempty"`
+	// PerformQueued runs the queued SyncJob and EntryScheduledSyncJob jobs
+	// that are due, and those they enqueue, until none is left.
+	PerformQueued bool `yaml:"perform_queued" json:"perform_queued,omitempty"`
+	// RunScheduled runs the scheduled ones too, as if their time had come.
+	RunScheduled bool `yaml:"run_scheduled" json:"run_scheduled,omitempty"`
+	// GoWorker runs Go's due jobs only; on Rails it does nothing, as if
+	// Sidekiq had not got to its queue yet. It shows what Go's runner does
+	// with a job it must hand to Rails at run time.
+	GoWorker bool `yaml:"go_worker" json:"go_worker,omitempty"`
+	// Enqueue is SyncJob.perform_later(Sync.find(id)): Go routes it to its
+	// queue or to Rails' Sidekiq.
+	Enqueue string `yaml:"enqueue" json:"enqueue,omitempty"`
+	// ScheduleEntrySync is EntryScheduledSyncJob.schedule_for(Entry.find(id)).
+	ScheduleEntrySync string `yaml:"schedule_entry_sync" json:"schedule_entry_sync,omitempty"`
+	// Cancel is Sync#request_cancel!.
+	Cancel string `yaml:"cancel" json:"cancel,omitempty"`
+	// SQL runs on the side's copy.
+	SQL string `yaml:"sql" json:"sql,omitempty"`
+	// HoldLock takes a syncable's execution lock on another connection, as
+	// a sync running elsewhere holds it; ReleaseLocks gives it back.
+	HoldLock     *LockTarget `yaml:"hold_lock" json:"hold_lock,omitempty"`
+	ReleaseLocks bool        `yaml:"release_locks" json:"release_locks,omitempty"`
+	// Request is sent to each side's server (Rails, and Go with GO_JOBS=1).
+	// Go's runner then runs what it enqueued; Rails' jobs run with the next
+	// perform_queued step.
+	Request *Request `yaml:"request" json:"-"`
+}
+
+type LockTarget struct {
+	Type string `yaml:"type" json:"type"`
+	ID   string `yaml:"id" json:"id"`
+}
+
+type Request struct {
+	Method string `yaml:"method"`
+	Path   string `yaml:"path"`
+	Body   any    `yaml:"body"`
+}
+
+func (s Step) railsOnly() bool { return s.Request == nil }
+
+func loadScenarios(path string) ([]Scenario, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var file struct {
+		Scenarios []Scenario `yaml:"scenarios"`
+	}
+	if err := yaml.Unmarshal(data, &file); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	for i, scenario := range file.Scenarios {
+		if scenario.Name == "" {
+			return nil, fmt.Errorf("%s: scenario %d has no name", path, i)
+		}
+	}
+	return file.Scenarios, nil
+}

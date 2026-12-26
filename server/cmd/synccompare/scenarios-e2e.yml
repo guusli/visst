@@ -1,0 +1,37 @@
+# End to end: the same request to Rails and to a Go server started with
+# GO_JOBS=1 on the Go copy. Go's runner runs what the write enqueued (the
+# request step waits for it); Rails runs its queued jobs with perform_queued.
+# Run with -go-url (see the README's "Go job runner" section).
+scenarios:
+  - name: "PATCH a transaction's amount: account sync"
+    steps:
+      - request:
+          method: PATCH
+          path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b
+          body: {"amount": "12.5"}
+      - perform_queued: true
+
+  - name: "PATCH a transaction's date into the past: windowed account sync"
+    steps:
+      - request:
+          method: PATCH
+          path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b
+          body: {"date": "2026-11-02"}
+      - perform_queued: true
+
+  - name: "PATCH a transaction's date into the future: sync now and EntryScheduledSyncJob"
+    steps:
+      - request:
+          method: PATCH
+          path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b
+          body: {"date": "2027-01-10"}
+      - perform_queued: true
+      - run_scheduled: true
+
+  - name: "PATCH a linked account's transaction to pair with another: account sync, auto-match"
+    steps:
+      - request:
+          method: PATCH
+          path: /api/v1/transactions/2fcc84e4-db17-412a-b215-d533ce64dc13
+          body: {"amount": "-10"}
+      - perform_queued: true

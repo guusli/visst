@@ -51,6 +51,9 @@ func (a accountSyncs) scheduleEntrySync(ctx context.Context, entryID, accountID 
 		return nil
 	}
 	runAt := time.Date(date.Year(), date.Month(), date.Day(), 0, 5, 0, 0, location)
+	if jobs := a.server.config.SyncJobs; jobs != nil {
+		return jobs.EnqueueEntryScheduledSyncJob(ctx, entryID, accountID, runAt, jobTimezone(a.current))
+	}
 	return a.server.enqueue(ctx, a.current, railsjobs.Job{
 		Class: "EntryScheduledSyncJob", Args: []any{entryID, accountID}, RunAt: runAt,
 	})

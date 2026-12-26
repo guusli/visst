@@ -1,0 +1,289 @@
+# synccompare scenarios. Fixture ids (the writecompare snapshot):
+#   family        0b631e3a-088a-52b3-a227-d61eba1c12fd (The Dylan Family, USD, no time zone)
+#   Checking      720db67d-edd7-5941-9160-d7f03e14fdac (manual; +250 on 2026-12-22 pairs with Connected's -250)
+#   Connected     11dfb81d-1a81-52ef-a94f-2fffd93f8e25 (linked to Enable Banking)
+#   Credit Card   d39209a6-df5b-5a21-aab2-21641a771c60 (manual)
+#   Mortgage Loan 31c59c3c-28bf-5aad-8fd6-6f8e79e846c7 (manual)
+#   Savings       e78f39ef-f10d-543b-bcb0-783bc9c18cd9 (manual)
+#   EB item       aa67c98c-d81f-5a9c-b0bc-26caa0051aea (active)
+# Syncs a scenario creates use ids 5c000000-0000-4000-8000-0000000000NN.
+scenarios:
+  - name: "manual account sync"
+    setup_sql: |
+      INSERT INTO syncs (id, syncable_type, syncable_id, status, created_at, updated_at)
+      VALUES ('5c000000-0000-4000-8000-000000000001', 'Account', '720db67d-edd7-5941-9160-d7f03e14fdac', 'pending', now(), now());
+    steps:
+      - perform: 5c000000-0000-4000-8000-000000000001
+
+  - name: "manual account sync, credit card (liability)"
+    setup_sql: |
+      INSERT INTO syncs (id, syncable_type, syncable_id, status, created_at, updated_at)
+      VALUES ('5c000000-0000-4000-8000-000000000001', 'Account', 'd39209a6-df5b-5a21-aab2-21641a771c60', 'pending', now(), now());
+    steps:
+      - perform: 5c000000-0000-4000-8000-000000000001
+
+  - name: "linked account sync (reverse balances)"
+    setup_sql: |
+      INSERT INTO syncs (id, syncable_type, syncable_id, status, created_at, updated_at)
+      VALUES ('5c000000-0000-4000-8000-000000000001', 'Account', '11dfb81d-1a81-52ef-a94f-2fffd93f8e25', 'pending', now(), now());
+    steps:
+      - perform: 5c000000-0000-4000-8000-000000000001
+
+  - name: "windowed account sync"
+    setup_sql: |
+      INSERT INTO syncs (id, syncable_type, syncable_id, status, window_start_date, created_at, updated_at)
+      VALUES ('5c000000-0000-4000-8000-000000000001', 'Account', '720db67d-edd7-5941-9160-d7f03e14fdac', 'pending', '2026-12-21', now(), now());
+    steps:
+      - perform: 5c000000-0000-4000-8000-000000000001
+
+  - name: "family sync with only manual accounts, then its children (nested completion)"
+    setup_sql: |
+      UPDATE enable_banking_items SET scheduled_for_deletion = true;
+      INSERT INTO syncs (id, syncable_type, syncable_id, status, created_at, updated_at)
+      VALUES ('5c000000-0000-4000-8000-000000000010', 'Family', '0b631e3a-088a-52b3-a227-d61eba1c12fd', 'pending', now(), now());
+    steps:
+      - perform: 5c000000-0000-4000-8000-000000000010
+      - perform_queued: true
+
+  - name: "family sync only (children left queued)"
+    setup_sql: |
+      UPDATE enable_banking_items SET scheduled_for_deletion = true;
+      INSERT INTO syncs (id, syncable_type, syncable_id, status, created_at, updated_at)
+      VALUES ('5c000000-0000-4000-8000-000000000010', 'Family', '0b631e3a-088a-52b3-a227-d61eba1c12fd', 'pending', now(), now());
+    steps:
+      - perform: 5c000000-0000-4000-8000-000000000010
+
+  - name: "windowed family sync joins and widens a pending account sync"
+    setup_sql: |
+      UPDATE enable_banking_items SET scheduled_for_deletion = true;
+      INSERT INTO syncs (id, syncable_type, syncable_id, status, window_start_date, created_at, updated_at) VALUES
+        ('5c000000-0000-4000-8000-000000000010', 'Family', '0b631e3a-088a-52b3-a227-d61eba1c12fd', 'pending', '2026-12-20', now(), now()),
+        ('5c000000-0000-4000-8000-000000000001', 'Account', '720db67d-edd7-5941-9160-d7f03e14fdac', 'pending', '2026-12-22', now(), now());
+    steps:
+      - perform: 5c000000-0000-4000-8000-000000000010
+      - perform: 5c000000-0000-4000-8000-000000000001
+      - perform_queued: true
+
+  - name: "full family sync joins a windowed account sync (window goes)"
+    setup_sql: |
+      UPDATE enable_banking_items SET scheduled_for_deletion = true;
+      INSERT INTO syncs (id, syncable_type, syncable_id, status, window_start_date, created_at, updated_at) VALUES
+        ('5c000000-0000-4000-8000-000000000010', 'Family', '0b631e3a-088a-52b3-a227-d61eba1c12fd', 'pending', NULL, now(), now()),
+        ('5c000000-0000-4000-8000-000000000001', 'Account', '720db67d-edd7-5941-9160-d7f03e14fdac', 'pending', '2026-12-22', now(), now());
+    steps:
+      - perform: 5c000000-0000-4000-8000-000000000010
+
+  - name: "full resync requested: queued after the sync"
+    setup_sql: |
+      INSERT INTO syncs (id, syncable_type, syncable_id, status, full_resync_requested, window_start_date, created_at, updated_at)
+      VALUES ('5c000000-0000-4000-8000-000000000001', 'Account', '720db67d-edd7-5941-9160-d7f03e14fdac', 'pending', true, '2026-12-22', now(), now());
+    steps:
+      - perform: 5c000000-0000-4000-8000-000000000001
+
+  - name: "full resync requested, passed to another running sync"
+    setup_sql: |
+      INSERT INTO syncs (id, syncable_type, syncable_id, status, full_resync_requested, window_start_date, created_at, updated_at, syncing_at) VALUES
+        ('5c000000-0000-4000-8000-000000000001', 'Account', '720db67d-edd7-5941-9160-d7f03e14fdac', 'pending', true, '2026-12-22', now(), now(), NULL),
+        ('5c000000-0000-4000-8000-000000000002', 'Account', '720db67d-edd7-5941-9160-d7f03e14fdac', 'syncing', false, NULL, now() - interval '1 minute', now(), now());
+    steps:
+      - perform: 5c000000-0000-4000-8000-000000000001
+
+  - name: "lock held elsewhere: ConcurrentSyncError, retried in 30 s"
+    setup_sql: |
+      INSERT INTO syncs (id, syncable_type, syncable_id, status, created_at, updated_at)
+      VALUES ('5c000000-0000-4000-8000-000000000001', 'Account', '720db67d-edd7-5941-9160-d7f03e14fdac', 'pending', now(), now());
+    steps:
+      - hold_lock: { type: Account, id: 720db67d-edd7-5941-9160-d7f03e14fdac }
+      - perform: 5c000000-0000-4000-8000-000000000001
+      - release_locks: true
+
+  - name: "lock held, then released: the retry runs the sync"
+    setup_sql: |
+      INSERT INTO syncs (id, syncable_type, syncable_id, status, created_at, updated_at)
+      VALUES ('5c000000-0000-4000-8000-000000000001', 'Account', '720db67d-edd7-5941-9160-d7f03e14fdac', 'pending', now(), now());
+    steps:
+      - hold_lock: { type: Account, id: 720db67d-edd7-5941-9160-d7f03e14fdac }
+      - perform: 5c000000-0000-4000-8000-000000000001
+      - release_locks: true
+      - run_scheduled: true
+
+  - name: "long wait reported after an hour (120th attempt)"
+    setup_sql: |
+      INSERT INTO syncs (id, syncable_type, syncable_id, status, created_at, updated_at)
+      VALUES ('5c000000-0000-4000-8000-000000000001', 'Account', '720db67d-edd7-5941-9160-d7f03e14fdac', 'pending', now() - interval '2 hours', now());
+    steps:
+      - hold_lock: { type: Account, id: 720db67d-edd7-5941-9160-d7f03e14fdac }
+      - perform: 5c000000-0000-4000-8000-000000000001
+      - release_locks: true
+
+  - name: "cancelled while pending (tree)"
+    setup_sql: |
+      INSERT INTO syncs (id, syncable_type, syncable_id, status, parent_id, created_at, updated_at) VALUES
+        ('5c000000-0000-4000-8000-000000000010', 'Family', '0b631e3a-088a-52b3-a227-d61eba1c12fd', 'pending', NULL, now(), now()),
+        ('5c000000-0000-4000-8000-000000000001', 'Account', '720db67d-edd7-5941-9160-d7f03e14fdac', 'pending', '5c000000-0000-4000-8000-000000000010', now(), now());
+    steps:
+      - cancel: 5c000000-0000-4000-8000-000000000010
+      - perform: 5c000000-0000-4000-8000-000000000001
+      - perform: 5c000000-0000-4000-8000-000000000010
+
+  - name: "cancelled while pending, with a full resync requested"
+    setup_sql: |
+      INSERT INTO syncs (id, syncable_type, syncable_id, status, full_resync_requested, created_at, updated_at)
+      VALUES ('5c000000-0000-4000-8000-000000000001', 'Account', '720db67d-edd7-5941-9160-d7f03e14fdac', 'pending', true, now(), now());
+    steps:
+      - cancel: 5c000000-0000-4000-8000-000000000001
+
+  - name: "cancelled while running (family sync with pending children)"
+    setup_sql: |
+      UPDATE enable_banking_items SET scheduled_for_deletion = true;
+      INSERT INTO syncs (id, syncable_type, syncable_id, status, created_at, updated_at)
+      VALUES ('5c000000-0000-4000-8000-000000000010', 'Family', '0b631e3a-088a-52b3-a227-d61eba1c12fd', 'pending', now(), now());
+    steps:
+      - perform: 5c000000-0000-4000-8000-000000000010
+      - cancel: 5c000000-0000-4000-8000-000000000010
+      - perform_queued: true
+
+  - name: "cancel requested while running: the running child finishes, the parent resolves stale"
+    setup_sql: |
+      INSERT INTO syncs (id, syncable_type, syncable_id, status, parent_id, cancel_requested_at, syncing_at, created_at, updated_at) VALUES
+        ('5c000000-0000-4000-8000-000000000010', 'Family', '0b631e3a-088a-52b3-a227-d61eba1c12fd', 'syncing', NULL, now(), now(), now(), now()),
+        ('5c000000-0000-4000-8000-000000000001', 'Account', '720db67d-edd7-5941-9160-d7f03e14fdac', 'pending', '5c000000-0000-4000-8000-000000000010', NULL, NULL, now(), now());
+    steps:
+      - perform: 5c000000-0000-4000-8000-000000000001
+
+  - name: "failure inside the balance calculation (blank account name)"
+    setup_sql: |
+      UPDATE accounts SET name = ' ' WHERE id = 'e78f39ef-f10d-543b-bcb0-783bc9c18cd9';
+      INSERT INTO syncs (id, syncable_type, syncable_id, status, created_at, updated_at)
+      VALUES ('5c000000-0000-4000-8000-000000000001', 'Account', 'e78f39ef-f10d-543b-bcb0-783bc9c18cd9', 'pending', now(), now());
+    steps:
+      - perform: 5c000000-0000-4000-8000-000000000001
+
+  - name: "failed child fails the family sync"
+    setup_sql: |
+      UPDATE enable_banking_items SET scheduled_for_deletion = true;
+      UPDATE accounts SET name = '' WHERE id = 'e78f39ef-f10d-543b-bcb0-783bc9c18cd9';
+      INSERT INTO syncs (id, syncable_type, syncable_id, status, created_at, updated_at)
+      VALUES ('5c000000-0000-4000-8000-000000000010', 'Family', '0b631e3a-088a-52b3-a227-d61eba1c12fd', 'pending', now(), now());
+    steps:
+      - perform: 5c000000-0000-4000-8000-000000000010
+      - perform_queued: true
+
+  - name: "stale sync is skipped"
+    setup_sql: |
+      INSERT INTO syncs (id, syncable_type, syncable_id, status, created_at, updated_at)
+      VALUES ('5c000000-0000-4000-8000-000000000001', 'Account', '720db67d-edd7-5941-9160-d7f03e14fdac', 'stale', now() - interval '25 hours', now());
+    steps:
+      - perform: 5c000000-0000-4000-8000-000000000001
+
+  - name: "child of a stale parent completes; the parent stays stale, no family post-sync"
+    setup_sql: |
+      INSERT INTO syncs (id, syncable_type, syncable_id, status, parent_id, created_at, updated_at) VALUES
+        ('5c000000-0000-4000-8000-000000000010', 'Family', '0b631e3a-088a-52b3-a227-d61eba1c12fd', 'stale', NULL, now(), now()),
+        ('5c000000-0000-4000-8000-000000000001', 'Account', '720db67d-edd7-5941-9160-d7f03e14fdac', 'pending', '5c000000-0000-4000-8000-000000000010', now(), now());
+    steps:
+      - perform: 5c000000-0000-4000-8000-000000000001
+
+  - name: "already completed sync is skipped"
+    setup_sql: |
+      INSERT INTO syncs (id, syncable_type, syncable_id, status, completed_at, created_at, updated_at)
+      VALUES ('5c000000-0000-4000-8000-000000000001', 'Account', '720db67d-edd7-5941-9160-d7f03e14fdac', 'completed', now(), now(), now());
+    steps:
+      - perform: 5c000000-0000-4000-8000-000000000001
+
+  - name: "account sync in a family time zone"
+    setup_sql: |
+      UPDATE families SET timezone = 'Pacific/Kiritimati' WHERE id = '0b631e3a-088a-52b3-a227-d61eba1c12fd';
+      INSERT INTO syncs (id, syncable_type, syncable_id, status, created_at, updated_at)
+      VALUES ('5c000000-0000-4000-8000-000000000001', 'Account', '720db67d-edd7-5941-9160-d7f03e14fdac', 'pending', now(), now());
+    steps:
+      - perform: 5c000000-0000-4000-8000-000000000001
+
+  - name: "auto-match: an existing pending cross-currency guess is displaced by an exact pair"
+    setup_sql: |
+      INSERT INTO syncs (id, syncable_type, syncable_id, status, created_at, updated_at)
+      VALUES ('5c000000-0000-4000-8000-000000000001', 'Account', '720db67d-edd7-5941-9160-d7f03e14fdac', 'pending', now(), now());
+      INSERT INTO transactions (id, kind, created_at, updated_at) VALUES ('5c000000-0000-4000-8000-0000000000a1', 'standard', now(), now());
+      INSERT INTO entries (id, account_id, entryable_type, entryable_id, date, amount, currency, name, created_at, updated_at)
+      VALUES ('5c000000-0000-4000-8000-0000000000a1', 'd39209a6-df5b-5a21-aab2-21641a771c60', 'Transaction', '5c000000-0000-4000-8000-0000000000a1', '2026-12-22', 230, 'EUR', 'EUR purchase', now(), now());
+      INSERT INTO transfers (id, inflow_transaction_id, outflow_transaction_id, status, created_at, updated_at)
+      VALUES ('5c000000-0000-4000-8000-0000000000b1', '96594fb5-fe30-479a-bfeb-738dc507aa9a', '5c000000-0000-4000-8000-0000000000a1', 'pending', now(), now());
+    steps:
+      - perform: 5c000000-0000-4000-8000-000000000001
+
+  - name: "auto-match disabled for the family"
+    setup_sql: |
+      UPDATE families SET auto_match_transfers_disabled = true WHERE id = '0b631e3a-088a-52b3-a227-d61eba1c12fd';
+      INSERT INTO syncs (id, syncable_type, syncable_id, status, created_at, updated_at)
+      VALUES ('5c000000-0000-4000-8000-000000000001', 'Account', '720db67d-edd7-5941-9160-d7f03e14fdac', 'pending', now(), now());
+    steps:
+      - perform: 5c000000-0000-4000-8000-000000000001
+
+  - name: "future-dated entry: EntryScheduledSyncJob, then its sync"
+    setup_sql: |
+      UPDATE entries SET date = CURRENT_DATE + 3 WHERE id = 'c0aba60e-5963-4528-b19b-4bcff0a2a048';
+    steps:
+      - schedule_entry_sync: c0aba60e-5963-4528-b19b-4bcff0a2a048
+      - perform_queued: true
+      - run_scheduled: true
+
+  - name: "future-dated entry deleted before its job runs: the account still syncs"
+    setup_sql: |
+      UPDATE entries SET date = CURRENT_DATE + 3 WHERE id = 'c0aba60e-5963-4528-b19b-4bcff0a2a048';
+    steps:
+      - schedule_entry_sync: c0aba60e-5963-4528-b19b-4bcff0a2a048
+      - sql: DELETE FROM entries WHERE id = 'c0aba60e-5963-4528-b19b-4bcff0a2a048'
+      - run_scheduled: true
+
+  - name: "routing: an account sync goes on Go's queue"
+    setup_sql: |
+      INSERT INTO syncs (id, syncable_type, syncable_id, status, created_at, updated_at)
+      VALUES ('5c000000-0000-4000-8000-000000000001', 'Account', '720db67d-edd7-5941-9160-d7f03e14fdac', 'pending', now(), now());
+    steps:
+      - enqueue: 5c000000-0000-4000-8000-000000000001
+    expect_go_queued: [5c000000-0000-4000-8000-000000000001]
+
+  - name: "hand-off: a family sync with an active Enable Banking item"
+    setup_sql: |
+      INSERT INTO syncs (id, syncable_type, syncable_id, status, created_at, updated_at)
+      VALUES ('5c000000-0000-4000-8000-000000000010', 'Family', '0b631e3a-088a-52b3-a227-d61eba1c12fd', 'pending', now(), now());
+    steps:
+      - enqueue: 5c000000-0000-4000-8000-000000000010
+    expect_hand_off: [5c000000-0000-4000-8000-000000000010]
+
+  - name: "hand-off: an Enable Banking item sync"
+    setup_sql: |
+      INSERT INTO syncs (id, syncable_type, syncable_id, status, created_at, updated_at)
+      VALUES ('5c000000-0000-4000-8000-000000000020', 'EnableBankingItem', 'aa67c98c-d81f-5a9c-b0bc-26caa0051aea', 'pending', now(), now());
+    steps:
+      - enqueue: 5c000000-0000-4000-8000-000000000020
+    expect_hand_off: [5c000000-0000-4000-8000-000000000020]
+
+  - name: "hand-off: an account that needs exchange rates"
+    setup_sql: |
+      UPDATE entries SET currency = 'EUR' WHERE id = '861ad33b-5174-50aa-b7a3-762bdbfafb70';
+      INSERT INTO syncs (id, syncable_type, syncable_id, status, created_at, updated_at)
+      VALUES ('5c000000-0000-4000-8000-000000000001', 'Account', '720db67d-edd7-5941-9160-d7f03e14fdac', 'pending', now(), now());
+    steps:
+      - enqueue: 5c000000-0000-4000-8000-000000000001
+    expect_hand_off: [5c000000-0000-4000-8000-000000000001]
+
+  - name: "hand-off: a family time zone Rails does not know"
+    setup_sql: |
+      UPDATE families SET timezone = 'Mars/Olympus' WHERE id = '0b631e3a-088a-52b3-a227-d61eba1c12fd';
+      INSERT INTO syncs (id, syncable_type, syncable_id, status, created_at, updated_at)
+      VALUES ('5c000000-0000-4000-8000-000000000001', 'Account', '720db67d-edd7-5941-9160-d7f03e14fdac', 'pending', now(), now());
+    steps:
+      - enqueue: 5c000000-0000-4000-8000-000000000001
+    expect_hand_off: [5c000000-0000-4000-8000-000000000001]
+
+  - name: "hand-off at run time: a queued family sync whose family gained an Enable Banking item"
+    setup_sql: |
+      UPDATE enable_banking_items SET scheduled_for_deletion = true;
+      INSERT INTO syncs (id, syncable_type, syncable_id, status, created_at, updated_at)
+      VALUES ('5c000000-0000-4000-8000-000000000010', 'Family', '0b631e3a-088a-52b3-a227-d61eba1c12fd', 'pending', now(), now());
+    steps:
+      - enqueue: 5c000000-0000-4000-8000-000000000010
+      - sql: UPDATE enable_banking_items SET scheduled_for_deletion = false
+      - go_worker: true
+    expect_hand_off: [5c000000-0000-4000-8000-000000000010]

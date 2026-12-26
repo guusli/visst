@@ -206,6 +206,12 @@ func (s *Server) enqueueSyncJobs(ctx context.Context, current *Current, syncIDs 
 		if id == "" {
 			continue
 		}
+		if s.config.SyncJobs != nil {
+			if err := s.config.SyncJobs.EnqueueSyncJob(ctx, id, jobTimezone(current)); err != nil {
+				return fmt.Errorf("enqueue SyncJob for sync %s: %w", id, err)
+			}
+			continue
+		}
 		if err := s.enqueueJob(ctx, current, "SyncJob", railsjobs.Record("Sync", id)); err != nil {
 			return fmt.Errorf("enqueue SyncJob for sync %s: %w", id, err)
 		}

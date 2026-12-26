@@ -222,3 +222,13 @@ func newJID() string {
 	}
 	return hex.EncodeToString(b[:])
 }
+
+// SetIfAbsent is SET key value NX EX ttl in Sidekiq's Redis, as Rails code
+// does with Sidekiq.redis for guards: true when the key was set.
+func (c *Client) SetIfAbsent(ctx context.Context, key, value string, ttl time.Duration) (bool, error) {
+	set, err := c.redis.SetNX(ctx, key, value, ttl).Result()
+	if err != nil {
+		return false, fmt.Errorf("railsjobs: SET %s NX: %w", key, err)
+	}
+	return set, nil
+}
