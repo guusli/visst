@@ -1,0 +1,38 @@
+# End to end for the categorization jobs: the same request to Rails and to a
+# Go server with GO_JOBS=1 on the Go copy, the AI configured in the settings
+# (the servers' environments have no OPENAI_*), so the Go server calls the
+# fake at {{openai_base}} too. Run with -prelude, -fake-openai, -go-url and
+# -cookie (README, "Categorization jobs").
+x-setup: &setup |
+  SELECT pg_temp.ct_seed(); SELECT pg_temp.ct_new();
+  UPDATE enable_banking_items SET scheduled_for_deletion = true;
+  INSERT INTO settings (var, value, created_at, updated_at) VALUES
+    ('openai_access_token', E'--- JzKReP3C7KsMbPywkuTmYMg856kYHXM=--ysR2HNd2Ug8pFiQu--V9rLgJ+SUsURBqTrt3Xihg==\n', now(), now()),
+    ('openai_uri_base', E'--- {{openai_base}}\n', now(), now()),
+    ('openai_model', E'--- fake-model-e2e\n', now(), now()),
+    ('llm_max_items_per_call', E'--- 3\n', now(), now());
+
+scenarios:
+  - name: "POST /api/v1/sync: family sync, CategorizeTransactionsJob, then AI batches"
+    setup_sql: *setup
+    openai:
+      - content: '{"categorizations": [{"transaction_id": "{{id:txn:new-unknown}}", "category_name": "Groceries"}]}'
+      - content: '{"categorizations": []}'
+    steps:
+      - request:
+          method: POST
+          path: /api/v1/sync
+      - perform_queued: true
+
+  - name: "POST /api/v1/transactions/auto_categorize: AutoCategorizeJob in Go"
+    setup_sql: *setup
+    openai:
+      - content: '{"categorizations": [{"transaction_id": "{{id:txn:new-ica}}", "category_name": "Groceries"}]}'
+      - content: '{"categorizations": [{"transaction_id": "{{id:txn:new-cafe}}", "category_name": "Lunch"}]}'
+      - content: '{"categorizations": []}'
+      - content: '{"categorizations": []}'
+    steps:
+      - request:
+          method: POST
+          path: /api/v1/transactions/auto_categorize
+      - perform_queued: true

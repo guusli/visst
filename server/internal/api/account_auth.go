@@ -317,7 +317,7 @@ func (s *Server) destroyMe(w http.ResponseWriter, r *http.Request, req *writeReq
 		Class: "UserPurgeJob", Queue: "low_priority",
 		Args: []any{railsjobs.Record("User", current.User.ID)}, Timezone: jobTimezone(current),
 	}
-	if _, err := s.jobs.Enqueue(ctx, job); err != nil {
+	if _, err := s.enqueueJobAnywhere(ctx, job); err != nil {
 		internalError(w, r, fmt.Errorf("enqueue UserPurgeJob: %w", err))
 		return
 	}

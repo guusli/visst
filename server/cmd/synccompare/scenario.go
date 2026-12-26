@@ -20,7 +20,16 @@ type Scenario struct {
 	// EnableBanking are the fake Enable Banking's answers for the
 	// scenario's item syncs (needs -fake-eb).
 	EnableBanking []ebAnswer `yaml:"enable_banking"`
+	// OpenAI are the fake OpenAI's answers, in order (needs -fake-openai).
+	OpenAI []openaiAnswer `yaml:"openai"`
+	// OpenAIEnv are Provider::Openai's environment variables for both sides
+	// (the others are empty); {{openai_base}} is the side's fake.
+	OpenAIEnv map[string]string `yaml:"openai_env"`
 }
+
+// openaiEnvKeys are the variables Provider::Openai and Setting read.
+var openaiEnvKeys = []string{"OPENAI_ACCESS_TOKEN", "OPENAI_URI_BASE", "OPENAI_MODEL", "LLM_JSON_MODE",
+	"OPENAI_REQUEST_TIMEOUT", "LLM_MAX_ITEMS_PER_CALL", "OPENAI_EXTRA_HEADERS"}
 
 // Step is one action, run on each side.
 type Step struct {
@@ -35,6 +44,10 @@ type Step struct {
 	// Sidekiq had not got to its queue yet. It shows what Go's runner does
 	// with a job it must hand to Rails at run time.
 	GoWorker bool `yaml:"go_worker" json:"go_worker,omitempty"`
+	// PerformJob runs a job as Sidekiq runs its payload
+	// (ActiveJob::Base.execute): retry_on and discard_on apply, other
+	// errors raise. Go runs it with its worker's PerformNow.
+	PerformJob *JobStep `yaml:"perform_job" json:"perform_job,omitempty"`
 	// Enqueue is SyncJob.perform_later(Sync.find(id)): Go routes it to its
 	// queue or to Rails' Sidekiq.
 	Enqueue string `yaml:"enqueue" json:"enqueue,omitempty"`
@@ -42,8 +55,13 @@ type Step struct {
 	ScheduleEntrySync string `yaml:"schedule_entry_sync" json:"schedule_entry_sync,omitempty"`
 	// Cancel is Sync#request_cancel!.
 	Cancel string `yaml:"cancel" json:"cancel,omitempty"`
-	// SQL runs on the side's copy.
+	// SQL runs on the side's copy ({{openai_base}} and {{id:label}}
+	// expanded); Rails clears its settings cache after it.
 	SQL string `yaml:"sql" json:"sql,omitempty"`
+	// PerformCategorize is CategorizeTransactionsJob.perform_now(Family.find(id)).
+	PerformCategorize string `yaml:"perform_categorize" json:"perform_categorize,omitempty"`
+	// PerformAutoCategorize is AutoCategorizeJob.perform_now(family, ids).
+	PerformAutoCategorize *AutoCategorizeStep `yaml:"perform_auto_categorize" json:"perform_auto_categorize,omitempty"`
 	// HoldLock takes a syncable's execution lock on another connection, as
 	// a sync running elsewhere holds it; ReleaseLocks gives it back.
 	HoldLock     *LockTarget `yaml:"hold_lock" json:"hold_lock,omitempty"`
@@ -52,6 +70,19 @@ type Step struct {
 	// Go's runner then runs what it enqueued; Rails' jobs run with the next
 	// perform_queued step.
 	Request *Request `yaml:"request" json:"-"`
+}
+
+type AutoCategorizeStep struct {
+	Family string   `yaml:"family" json:"family"`
+	IDs    []string `yaml:"ids" json:"ids"`
+}
+
+// JobStep is a job class with its arguments: Family is a family record
+// argument (by id, which need not exist).
+type JobStep struct {
+	Class    string `yaml:"class" json:"class"`
+	Family   string `yaml:"family" json:"family,omitempty"`
+	Timezone string `yaml:"timezone" json:"timezone,omitempty"`
 }
 
 type LockTarget struct {

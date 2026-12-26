@@ -28,8 +28,8 @@ type Config struct {
 	EnableBanking *enablebanking.Client
 	// EnableBankingConsentDays is config.x.enable_banking.consent_days.
 	EnableBankingConsentDays int64
-	// SyncJobs, when set (GO_JOBS=1), takes the SyncJob and
-	// EntryScheduledSyncJob the writes enqueue instead of Sidekiq.
+	// SyncJobs, when set (GO_JOBS=1), takes the jobs the writes enqueue:
+	// Go's queue runs the classes it registered, Sidekiq the others.
 	SyncJobs SyncJobs
 }
 

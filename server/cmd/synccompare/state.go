@@ -130,6 +130,9 @@ type job struct {
 	locale     string
 	executions any
 	at         *time.Time
+	// delay is how long after it was enqueued a retried AutoCategorizeJob
+	// is scheduled for, to name its retry_on wait.
+	delay *time.Duration
 }
 
 func redisJobs(ctx context.Context, rdb *redis.Client) ([]job, map[string]string, error) {
@@ -200,11 +203,20 @@ func sidekiqJob(raw, where string, at *time.Time) (job, error) {
 	}
 	payload := value.(map[string]any)
 	data := payload["args"].([]any)[0].(map[string]any)
-	return job{
+	parsed := job{
 		where: where, class: fmt.Sprint(data["job_class"]), queue: fmt.Sprint(data["queue_name"]),
 		arguments: data["arguments"], timezone: fmt.Sprint(data["timezone"]), locale: fmt.Sprint(data["locale"]),
 		executions: data["executions"], at: at,
-	}, nil
+	}
+	if parsed.class == jobqueue.AutoCategorizeJobClass {
+		scheduled, err1 := time.Parse(time.RFC3339Nano, fmt.Sprint(data["scheduled_at"]))
+		enqueued, err2 := time.Parse(time.RFC3339Nano, fmt.Sprint(data["enqueued_at"]))
+		if err1 == nil && err2 == nil {
+			delay := scheduled.Sub(enqueued)
+			parsed.delay = &delay
+		}
+	}
+	return parsed, nil
 }
 
 func goQueueJobs(ctx context.Context, pool *pgxpool.Pool) ([]job, error) {
@@ -212,6 +224,22 @@ func goQueueJobs(ctx context.Context, pool *pgxpool.Pool) ([]job, error) {
 	if err != nil {
 		return nil, err
 	}
+	delays := map[int64]time.Duration{}
+	delayRows, err := pool.Query(ctx, `SELECT id, EXTRACT(EPOCH FROM scheduled_at - updated_at)::float8 FROM go_jobs.jobs
+		WHERE class = $1 AND scheduled_at IS NOT NULL`, jobqueue.AutoCategorizeJobClass)
+	if err != nil {
+		return nil, err
+	}
+	for delayRows.Next() {
+		var id int64
+		var seconds float64
+		if err := delayRows.Scan(&id, &seconds); err != nil {
+			delayRows.Close()
+			return nil, err
+		}
+		delays[id] = time.Duration(seconds * float64(time.Second))
+	}
+	delayRows.Close()
 	var jobs []job
 	for _, row := range rows {
 		arguments, err := activeJobArguments(row)
@@ -227,31 +255,20 @@ func goQueueJobs(ctx context.Context, pool *pgxpool.Pool) ([]job, error) {
 			where: where, class: row.Class, queue: row.Queue, arguments: arguments, timezone: row.Timezone,
 			locale: row.Locale, executions: json.Number(fmt.Sprint(row.Executions)), at: at,
 		})
+		if delay, ok := delays[row.ID]; ok {
+			jobs[len(jobs)-1].delay = &delay
+		}
 	}
 	return jobs, nil
 }
 
 // activeJobArguments is a Go job's arguments as Active Job serializes them.
 func activeJobArguments(row *jobqueue.Job) (any, error) {
-	switch row.Class {
-	case jobqueue.SyncJobClass:
-		var args jobqueue.SyncJobArgs
-		if err := json.Unmarshal(row.Args, &args); err != nil {
-			return nil, err
-		}
-		return []any{map[string]any{"_aj_globalid": "gid://sure/Sync/" + args.SyncID}}, nil
-	case jobqueue.EntryScheduledSyncJobClass:
-		var args jobqueue.EntryScheduledSyncJobArgs
-		if err := json.Unmarshal(row.Args, &args); err != nil {
-			return nil, err
-		}
-		var account any
-		if args.AccountID != nil {
-			account = *args.AccountID
-		}
-		return []any{args.EntryID, account}, nil
+	arguments, err := jobqueue.ActiveJobArguments(row)
+	if err != nil {
+		return nil, err
 	}
-	return decodeJSON(row.Args)
+	return decodeJSON(arguments)
 }
 
 func decodeJSON(data []byte) (any, error) {

@@ -1,0 +1,309 @@
+# synccompare scenarios for CategorizeTransactionsJob and AutoCategorizeJob
+# (Family::Categorizable, Family::AutoCategorizer, Provider::Openai). Run with
+#   -prelude cmd/synccompare/categorize_prelude.sql -fake-openai 0.0.0.0:33048
+# The prelude's ct_seed() gives the Dylan family (0b631e3a-...) a history to
+# learn from, ct_new() what a sync brought in; {{id:txn:<label>}} is the id
+# of the transaction ct_txn made with that label. The AI server is the fake:
+# OPENAI_URI_BASE (or the setting) is {{openai_base}}, the token a fake one.
+x-ai-env: &ai-env
+  OPENAI_ACCESS_TOKEN: sk-fake-harness-token
+  OPENAI_URI_BASE: "{{openai_base}}"
+  OPENAI_MODEL: fake-model-1
+
+scenarios:
+  - name: "categorize after a family sync: similar merchants and Bayes, AI not configured"
+    setup_sql: |
+      SELECT pg_temp.ct_seed(); SELECT pg_temp.ct_new();
+      UPDATE enable_banking_items SET scheduled_for_deletion = true;
+      INSERT INTO syncs (id, syncable_type, syncable_id, status, created_at, updated_at)
+      VALUES ('5c000000-0000-4000-8000-000000000010', 'Family', '0b631e3a-088a-52b3-a227-d61eba1c12fd', 'pending', now(), now());
+    steps:
+      - perform: 5c000000-0000-4000-8000-000000000010
+      - perform_queued: true
+
+  - name: "categorize: locked attributes, transfers and excluded entries untouched"
+    setup_sql: |
+      SELECT pg_temp.ct_seed(); SELECT pg_temp.ct_new();
+    steps:
+      - perform_categorize: 0b631e3a-088a-52b3-a227-d61eba1c12fd
+
+  - name: "categorize with locks of its own (lock_similar_merchants, lock_results) and tuned settings"
+    setup_sql: |
+      SELECT pg_temp.ct_seed(); SELECT pg_temp.ct_new();
+      UPDATE families SET bayes_settings = '{"lock_similar_merchants": true, "lock_results": true, "threshold": "0.5",
+        "merchant_name_words": true, "bigrams": "1", "word_split": "symbols", "prior": true}'
+      WHERE id = '0b631e3a-088a-52b3-a227-d61eba1c12fd';
+    steps:
+      - perform_categorize: 0b631e3a-088a-52b3-a227-d61eba1c12fd
+      # A second run: its own recent labels don't train it, the locks hold.
+      - perform_categorize: 0b631e3a-088a-52b3-a227-d61eba1c12fd
+
+  - name: "categorize: an earlier claim is superseded, a person's category stays"
+    setup_sql: |
+      SELECT pg_temp.ct_seed(); SELECT pg_temp.ct_new();
+      INSERT INTO data_enrichments (id, enrichable_type, enrichable_id, attribute_name, source, value, metadata, created_at, updated_at)
+      VALUES (pg_temp.ct_id('de:new-ica'), 'Transaction', pg_temp.ct_id('txn:new-ica'), 'category_id', 'ai', to_jsonb(pg_temp.ct_id('cat:transport')::text), '{}', '2026-12-01', '2026-12-01'),
+             (pg_temp.ct_id('de:new-netflix'), 'Transaction', pg_temp.ct_id('txn:new-netflix'), 'category_id', 'bayes', to_jsonb(pg_temp.ct_id('cat:groceries')::text),
+              '{"confidence": 0.7}', '2026-12-01', '2026-12-01');
+    steps:
+      - perform_categorize: 0b631e3a-088a-52b3-a227-d61eba1c12fd
+
+  - name: "categorize queues AI for what is left when configured and consented"
+    openai_env: *ai-env
+    setup_sql: |
+      SELECT pg_temp.ct_seed(); SELECT pg_temp.ct_new();
+    steps:
+      - perform_categorize: 0b631e3a-088a-52b3-a227-d61eba1c12fd
+
+  - name: "categorize: no AI without an admin's consent"
+    openai_env: *ai-env
+    setup_sql: |
+      SELECT pg_temp.ct_seed(); SELECT pg_temp.ct_new();
+      UPDATE users SET ai_enabled = false WHERE role IN ('admin', 'super_admin');
+    steps:
+      - perform_categorize: 0b631e3a-088a-52b3-a227-d61eba1c12fd
+
+  - name: "categorize: a custom endpoint without a model is not configured"
+    openai_env:
+      OPENAI_ACCESS_TOKEN: sk-fake-harness-token
+      OPENAI_URI_BASE: "{{openai_base}}"
+    setup_sql: |
+      SELECT pg_temp.ct_seed(); SELECT pg_temp.ct_new();
+    steps:
+      - perform_categorize: 0b631e3a-088a-52b3-a227-d61eba1c12fd
+      - perform_auto_categorize:
+          family: 0b631e3a-088a-52b3-a227-d61eba1c12fd
+          ids: ["{{id:txn:new-unknown}}"]
+
+  - name: "AI batch with several items (strict mode), the rest re-enqueued and answered"
+    openai_env:
+      <<: *ai-env
+      LLM_JSON_MODE: strict
+      LLM_MAX_ITEMS_PER_CALL: "3"
+    setup_sql: |
+      SELECT pg_temp.ct_seed(); SELECT pg_temp.ct_new();
+    openai:
+      - content: |
+          {"categorizations": [
+            {"transaction_id": "{{id:txn:new-unknown}}", "category_name": null},
+            {"transaction_id": "{{id:txn:new-cafe}}", "category_name": "lunch"},
+            {"transaction_id": "{{id:txn:new-refund}}", "category_name": "Groceries"}]}
+      - content: |
+          {"categorizations": [
+            {"transaction_id": "{{id:txn:new-ica}}", "category_name": "Groceries"},
+            {"transaction_id": "{{id:txn:locked-cat}}", "category_name": "Subscriptions"}]}
+    steps:
+      - perform_auto_categorize:
+          family: 0b631e3a-088a-52b3-a227-d61eba1c12fd
+          ids: ["{{id:txn:new-unknown}}", "{{id:txn:new-cafe}}", "{{id:txn:new-refund}}", "{{id:txn:new-ica}}",
+                "{{id:txn:locked-cat}}", "{{id:txn:transfer}}"]
+      - perform_queued: true
+
+  - name: "AI answers partly invalid: unknown names, odd items, ids not asked about, thinking and prose"
+    openai_env:
+      <<: *ai-env
+      LLM_JSON_MODE: json_object
+    setup_sql: |
+      SELECT pg_temp.ct_seed(); SELECT pg_temp.ct_new();
+    openai:
+      - content: |
+          <think>{"categorizations": []} hmm</think>Sure! Here you go:
+          ```json
+          {"categorizations": [
+            {"transaction_id": "{{id:txn:new-unknown}}", "category_name": "Gambling"},
+            "not an item", 42, null,
+            {"transaction_id": "{{id:txn:new-cafe}}", "category_name": "food & drink"},
+            {"transaction_id": "{{id:txn:new-cafe}}", "category_name": "Transport"},
+            {"transaction_id": "{{id:txn:new-refund}}", "category_name": ""},
+            {"transaction_id": "{{id:txn:ica1}}", "category_name": "Salary"},
+            {"transaction_id": "{{id:txn:new-ica}}", "category_name": 7},
+            {"category_name": "Groceries"}
+          ]}
+          ```
+    steps:
+      - perform_auto_categorize:
+          family: 0b631e3a-088a-52b3-a227-d61eba1c12fd
+          ids: ["{{id:txn:new-unknown}}", "{{id:txn:new-cafe}}", "{{id:txn:new-refund}}", "{{id:txn:new-ica}}"]
+
+  - name: "AI JSON modes tried in turn: strict refused (400), json_object not JSON, none answers"
+    openai_env: *ai-env
+    setup_sql: |
+      SELECT pg_temp.ct_seed(); SELECT pg_temp.ct_new();
+    openai:
+      - status: 400
+        body: '{"error": {"message": "response_format json_schema is not supported", "type": "invalid_request_error"}}'
+      - content: "I think it's groceries."
+      - content: '{"categorizations": [{"transaction_id": "{{id:txn:new-ica}}", "category_name": "Groceries"}]}'
+    steps:
+      - perform_auto_categorize:
+          family: 0b631e3a-088a-52b3-a227-d61eba1c12fd
+          ids: ["{{id:txn:new-ica}}"]
+
+  - name: "AI: no mode gives JSON: the last JsonError discards the job with a debug log"
+    openai_env: *ai-env
+    setup_sql: |
+      SELECT pg_temp.ct_seed(); SELECT pg_temp.ct_new();
+    openai:
+      - status: 422
+        body: '{"error": "unprocessable"}'
+      - content: "[1, 2]"
+      - content: "no JSON here"
+    steps:
+      - perform_auto_categorize:
+          family: 0b631e3a-088a-52b3-a227-d61eba1c12fd
+          ids: ["{{id:txn:new-ica}}", "{{id:txn:new-cafe}}"]
+
+  - name: "AI 401: discarded with a debug log, the rest not queued"
+    openai_env:
+      <<: *ai-env
+      LLM_MAX_ITEMS_PER_CALL: "1"
+    setup_sql: |
+      SELECT pg_temp.ct_seed(); SELECT pg_temp.ct_new();
+    openai:
+      - status: 401
+        body: '{"error": {"message": "Incorrect API key provided: sk-fake-***oken.", "type": "invalid_request_error", "code": "invalid_api_key"}}'
+    steps:
+      - perform_auto_categorize:
+          family: 0b631e3a-088a-52b3-a227-d61eba1c12fd
+          ids: ["{{id:txn:new-ica}}", "{{id:txn:new-cafe}}"]
+
+  - name: "AI 404 with an HTML page: discarded, Faraday's message"
+    openai_env: *ai-env
+    setup_sql: |
+      SELECT pg_temp.ct_seed(); SELECT pg_temp.ct_new();
+    openai:
+      - status: 404
+        content_type: text/html
+        body: "<html><body>Not Found</body></html>"
+    steps:
+      - perform_auto_categorize:
+          family: 0b631e3a-088a-52b3-a227-d61eba1c12fd
+          ids: ["{{id:txn:new-ica}}"]
+
+  - name: "AI 429 out of credit: discarded"
+    openai_env: *ai-env
+    setup_sql: |
+      SELECT pg_temp.ct_seed(); SELECT pg_temp.ct_new();
+    openai:
+      - status: 429
+        body: '{"error": {"message": "You exceeded your current quota, please check your plan and billing details.", "type": "insufficient_quota"}}'
+    steps:
+      - perform_auto_categorize:
+          family: 0b631e3a-088a-52b3-a227-d61eba1c12fd
+          ids: ["{{id:txn:new-ica}}"]
+
+  - name: "AI 429 and 5xx: retried polynomially longer, then answered"
+    openai_env: *ai-env
+    setup_sql: |
+      SELECT pg_temp.ct_seed(); SELECT pg_temp.ct_new();
+    openai:
+      - status: 429
+        body: '{"error": {"message": "Rate limit reached for requests", "type": "requests"}}'
+      - status: 503
+        content_type: text/plain
+        body: "upstream unavailable"
+      - content: '{"categorizations": [{"transaction_id": "{{id:txn:new-ica}}", "category_name": "Groceries"}]}'
+    steps:
+      - perform_auto_categorize:
+          family: 0b631e3a-088a-52b3-a227-d61eba1c12fd
+          ids: ["{{id:txn:new-ica}}"]
+      - run_scheduled: true
+      - run_scheduled: true
+
+  - name: "AI 5xx retried until the attempts run out: the failure logged, the job ends"
+    openai_env: *ai-env
+    setup_sql: |
+      SELECT pg_temp.ct_seed(); SELECT pg_temp.ct_new();
+    openai:
+      - {status: 500, body: '{"error": {"message": "The server had an error while processing your request."}}'}
+      - {status: 502, body: '{"error": {"message": "Bad gateway"}}'}
+      - {status: 500, body: '{"error": {"message": "The server had an error while processing your request."}}'}
+      - {status: 504, body: '{"error": {"message": "Gateway timeout"}}'}
+      - {status: 500, body: '{"error": {"message": "Last one"}}'}
+    steps:
+      - perform_auto_categorize:
+          family: 0b631e3a-088a-52b3-a227-d61eba1c12fd
+          ids: ["{{id:txn:new-ica}}", "{{id:txn:new-cafe}}"]
+      - run_scheduled: true
+      - run_scheduled: true
+      - run_scheduled: true
+      - run_scheduled: true
+
+  - name: "AI timeout: retried"
+    openai_env:
+      <<: *ai-env
+      OPENAI_REQUEST_TIMEOUT: "1"
+    setup_sql: |
+      SELECT pg_temp.ct_seed(); SELECT pg_temp.ct_new();
+    openai:
+      - {delay: 2500ms, content: '{"categorizations": []}'}
+    steps:
+      - perform_auto_categorize:
+          family: 0b631e3a-088a-52b3-a227-d61eba1c12fd
+          ids: ["{{id:txn:new-ica}}"]
+
+  - name: "AI timeouts until the attempts run out: Net::ReadTimeout logged"
+    openai_env:
+      <<: *ai-env
+      OPENAI_REQUEST_TIMEOUT: "1"
+    setup_sql: |
+      SELECT pg_temp.ct_seed(); SELECT pg_temp.ct_new();
+    openai:
+      - {delay: 1500ms, content: '{"categorizations": []}'}
+      - {delay: 1500ms, content: '{"categorizations": []}'}
+      - {delay: 1500ms, content: '{"categorizations": []}'}
+      - {delay: 1500ms, content: '{"categorizations": []}'}
+      - {delay: 1500ms, content: '{"categorizations": []}'}
+    steps:
+      - perform_auto_categorize:
+          family: 0b631e3a-088a-52b3-a227-d61eba1c12fd
+          ids: ["{{id:txn:new-ica}}"]
+      - run_scheduled: true
+      - run_scheduled: true
+      - run_scheduled: true
+      - run_scheduled: true
+
+  - name: "AI configured in the settings (encrypted token), turned off before the rest runs"
+    setup_sql: |
+      SELECT pg_temp.ct_seed(); SELECT pg_temp.ct_new();
+      INSERT INTO settings (var, value, created_at, updated_at) VALUES
+        ('openai_access_token', E'--- JzKReP3C7KsMbPywkuTmYMg856kYHXM=--ysR2HNd2Ug8pFiQu--V9rLgJ+SUsURBqTrt3Xihg==\n', now(), now()),
+        ('openai_uri_base', E'--- {{openai_base}}\n', now(), now()),
+        ('openai_model', E'--- fake-model-2\n', now(), now()),
+        ('openai_json_mode', E'--- json_object\n', now(), now()),
+        ('llm_max_items_per_call', E'--- 2\n', now(), now());
+    openai:
+      - content: '{"categorizations": [{"transaction_id": "{{id:txn:new-ica}}", "category_name": "Groceries"}]}'
+    steps:
+      - perform_auto_categorize:
+          family: 0b631e3a-088a-52b3-a227-d61eba1c12fd
+          ids: ["{{id:txn:new-ica}}", "{{id:txn:new-cafe}}", "{{id:txn:new-unknown}}"]
+      - sql: DELETE FROM settings WHERE var = 'openai_access_token'
+      - perform_queued: true
+
+  - name: "AI: categorized meanwhile or locked meanwhile, deleted category, nothing to ask"
+    openai_env: *ai-env
+    setup_sql: |
+      SELECT pg_temp.ct_seed(); SELECT pg_temp.ct_new();
+    openai:
+      - content: |
+          {"categorizations": [
+            {"transaction_id": "{{id:txn:new-ica}}", "category_name": "Groceries"},
+            {"transaction_id": "{{id:txn:new-cafe}}", "category_name": "Lunch"}]}
+    steps:
+      - perform_auto_categorize:
+          family: 0b631e3a-088a-52b3-a227-d61eba1c12fd
+          ids: ["{{id:txn:locked-ica}}", "{{id:txn:transfer}}", "{{id:txn:excluded}}"]
+      - perform_auto_categorize:
+          family: 0b631e3a-088a-52b3-a227-d61eba1c12fd
+          ids: ["{{id:txn:new-ica}}", "{{id:txn:new-cafe}}", "not-a-uuid"]
+
+  - name: "the real OpenAI is never called: without a base URL both sides refuse"
+    openai_env:
+      OPENAI_ACCESS_TOKEN: sk-fake-harness-token
+    setup_sql: |
+      SELECT pg_temp.ct_seed(); SELECT pg_temp.ct_new();
+    steps:
+      - perform_auto_categorize:
+          family: 0b631e3a-088a-52b3-a227-d61eba1c12fd
+          ids: ["{{id:txn:new-ica}}"]

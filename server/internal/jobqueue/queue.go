@@ -229,7 +229,7 @@ func retry(ctx context.Context, db DB, job *Job, runAt time.Time, failure error)
 		}
 		return nil
 	}
-	_, err = db.Exec(ctx, `UPDATE go_jobs.jobs SET status = 'queued', locked_by = NULL, locked_until = NULL, run_at = $2,
+	_, err = db.Exec(ctx, `UPDATE go_jobs.jobs SET status = 'queued', locked_by = NULL, locked_until = NULL, run_at = $2, scheduled_at = $2,
 		executions = $3, exception_executions = $4, retry_count = $5, error_class = $6, error_message = $7, updated_at = now()
 		WHERE id = $1`, job.ID, runAt, job.Executions, exceptions, job.RetryCount, errorClass(failure), failure.Error())
 	if err != nil {

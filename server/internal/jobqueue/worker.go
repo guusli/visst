@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"os"
 	"sync"
 	"time"
@@ -28,6 +29,18 @@ type WorkerConfig struct {
 	// ShutdownTimeout is how long Run waits for running jobs once its
 	// context ends, as Sidekiq's shutdown timeout.
 	ShutdownTimeout time.Duration
+	// Env is the environment jobs read (os.Getenv when nil).
+	Env func(string) string
+	// CheckRequest, when set, may refuse a job's request to an outside
+	// service (the comparison tools allow only their fakes).
+	CheckRequest func(*http.Request) error
+}
+
+func (c WorkerConfig) env() func(string) string {
+	if c.Env == nil {
+		return os.Getenv
+	}
+	return c.Env
 }
 
 func (c WorkerConfig) withDefaults() WorkerConfig {
@@ -244,6 +257,7 @@ func (w *Worker) perform(ctx context.Context, job *Job) error {
 	defer conn.Release()
 	return jobType.Perform(ctx, &Run{
 		Job: job, Conn: conn.Conn(), Pool: w.pool, Runner: w.runner, Router: w.router, Rails: w.router.rails,
+		Env: w.config.env(), CheckRequest: w.config.CheckRequest,
 	})
 }
 

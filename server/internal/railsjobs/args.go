@@ -213,3 +213,12 @@ func bigDecimalString(d decimal.Decimal) string {
 	}
 	return text
 }
+
+// ArgumentsJSON is the "arguments" array Active Job writes for args.
+func ArgumentsJSON(args []any) ([]byte, error) {
+	arguments, err := serializeArguments(args)
+	if err != nil {
+		return nil, err
+	}
+	return encodeJSON(arguments)
+}
