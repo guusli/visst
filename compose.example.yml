@@ -256,7 +256,7 @@ services:
       # "Go job runner"); 0 (the default) leaves every job to Sidekiq.
       # GO_SCHEDULER=0 keeps the schedule on sidekiq-cron with GO_JOBS=1.
       GO_JOBS: ${GO_JOBS:-0}
-      GO_JOBS_CONCURRENCY: ${GO_JOBS_CONCURRENCY:-2}
+      GO_JOBS_CONCURRENCY: ${GO_JOBS_CONCURRENCY:-1}
       GO_SCHEDULER: ${GO_SCHEDULER:-1}
     depends_on:
       db:

@@ -282,7 +282,10 @@ schedule, as before.
 
 Turn it on in Compose with `GO_JOBS=1` in `.env` (the `api-go` service
 passes it, `GO_SCHEDULER` and `GO_JOBS_CONCURRENCY`, how many jobs run at
-once, default 2, through), then `docker compose --profile go up -d`. To turn
+once, default 1, through), then `docker compose --profile go up -d`. The
+default is 1 because Rails' Sidekiq worker runs these jobs one at a time:
+with two, two account syncs of one family can auto-match at once and
+enqueue an `AutoMatchTransfersJob` Rails never does. To turn
 it off, remove it or set `GO_JOBS=0` and restart `api-go`: on start with
 GO_JOBS off, Go hands every job still on its queue to Sidekiq (same class,
 queue, arguments, zone and run time; Active Job's retry counters start
@@ -792,9 +795,8 @@ does not read, a stored token Go cannot decrypt for lack of
 
 `cmd/synccompare -prelude cmd/synccompare/categorize_prelude.sql
 -fake-openai 0.0.0.0:PORT` with `scenarios-categorize.yml` (in-process) and
-`scenarios-categorize-e2e.yml` (a Go server with `GO_JOBS=1`, best with
-`GO_JOBS_CONCURRENCY=1`: two account syncs of one family auto-matching at
-once take Rails' retry path). The prelude seeds a history and new
+`scenarios-categorize-e2e.yml` (a Go server with `GO_JOBS=1` and the default
+`GO_JOBS_CONCURRENCY=1`). The prelude seeds a history and new
 transactions by label (`{{id:txn:<label>}}`); the fake OpenAI answers each
 side in order (Rails at `/rails` through `host.docker.internal`, Go at
 `/go`), and every request (path, headers with the token as a digest, body

@@ -130,7 +130,7 @@ func newGoJobs(ctx context.Context, pool *pgxpool.Pool, rails *railsjobs.Client,
 	if err := jobqueue.EnsureSchema(ctx, pool); err != nil {
 		return nil, nil, err
 	}
-	concurrency, err := strconv.Atoi(envOr("GO_JOBS_CONCURRENCY", "2"))
+	concurrency, err := strconv.Atoi(envOr("GO_JOBS_CONCURRENCY", "1"))
 	if err != nil {
 		return nil, nil, fmt.Errorf("GO_JOBS_CONCURRENCY: %w", err)
 	}

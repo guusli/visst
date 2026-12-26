@@ -49,7 +49,7 @@ func (c WorkerConfig) env() func(string) string {
 
 func (c WorkerConfig) withDefaults() WorkerConfig {
 	if c.Concurrency <= 0 {
-		c.Concurrency = 2
+		c.Concurrency = 1
 	}
 	if c.PollInterval <= 0 {
 		c.PollInterval = time.Second
