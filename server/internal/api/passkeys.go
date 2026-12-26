@@ -12,6 +12,11 @@ type passkeyJSON struct {
 }
 
 func (s *Server) listPasskeys(w http.ResponseWriter, r *http.Request) {
+	s.renderPasskeys(w, r, http.StatusOK)
+}
+
+// renderPasskeys answers with passkeys_json.
+func (s *Server) renderPasskeys(w http.ResponseWriter, r *http.Request, status int) {
 	current := currentFrom(r.Context())
 	rows, err := s.queries.ListPasskeys(r.Context(), current.User.ID)
 	if err != nil {
@@ -27,5 +32,5 @@ func (s *Server) listPasskeys(w http.ResponseWriter, r *http.Request) {
 			LastUsedAt: optionalRailsTime(row.LastUsedAt, current.Location),
 		})
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"passkeys": passkeys})
+	writeJSON(w, status, map[string]any{"passkeys": passkeys})
 }

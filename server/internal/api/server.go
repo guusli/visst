@@ -11,6 +11,7 @@ import (
 	"github.com/guusli/visst/server/internal/railscompat"
 	"github.com/guusli/visst/server/internal/railsjobs"
 	"github.com/guusli/visst/server/internal/store"
+	"github.com/guusli/visst/server/internal/webauthn"
 )
 
 type Config struct {
@@ -19,6 +20,8 @@ type Config struct {
 	SecureCookies bool
 	// Rails' config.assume_ssl: every request counts as HTTPS in the URLs it builds.
 	AssumeSSL bool
+	// WebAuthn is the relying party passkeys are registered for.
+	WebAuthn webauthn.RelyingParty
 }
 
 type Server struct {
@@ -121,6 +124,10 @@ func (s *Server) Handler(rails http.Handler) http.Handler {
 	mux.Handle("PUT /api/v1/me/password", s.jobsWriteRoute(s.updatePassword))
 	mux.Handle("DELETE /api/v1/me", s.jobsWriteRoute(s.destroyMe))
 	mux.Handle("DELETE /api/v1/session", s.writeRoute(s.destroySession))
+	// passkey writes
+	mux.Handle("POST /api/v1/me/passkeys/options", s.jobsWriteRoute(s.passkeyOptionsCreate))
+	mux.Handle("POST /api/v1/me/passkeys", s.jobsWriteRoute(s.passkeyCreate))
+	mux.Handle("DELETE /api/v1/me/passkeys/{id}", s.writeRoute(s.passkeyDestroy))
 	return mux
 }
 

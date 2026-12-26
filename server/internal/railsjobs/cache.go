@@ -2,9 +2,12 @@ package railsjobs
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/redis/go-redis/v9"
 )
 
 // DeleteCache removes a Rails.cache entry. Rails' cache is a
@@ -42,4 +45,16 @@ func (c *Client) IncrementCache(ctx context.Context, key string, expiresIn time.
 		}
 	}
 	return count.Val(), nil
+}
+
+// PeekCounter is the count a counter holds, 0 when it is not set.
+func (c *Client) PeekCounter(ctx context.Context, key string) (int64, error) {
+	count, err := c.redis.Get(ctx, key).Int64()
+	if errors.Is(err, redis.Nil) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, fmt.Errorf("railsjobs: read counter %s: %w", key, err)
+	}
+	return count, nil
 }

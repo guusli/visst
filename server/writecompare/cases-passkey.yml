@@ -1,0 +1,505 @@
+# Passkey writes: POST /me/passkeys/options, POST /me/passkeys, DELETE
+# /me/passkeys/{id}.
+#
+# A registration takes two requests: options stores a challenge in the
+# Rails session cookie, create consumes it. `before` sends options (and
+# whatever else) on each side first, carrying the session cookie on, and
+# `credential` builds body.credential with the software authenticator in
+# internal/webauthn/webauthntest for the challenge that side answered with.
+# Defaults: an ES256 passkey for rp id localhost and origin
+# http://localhost:3000 (Rails' relying party without WEBAUTHN_* set), user
+# present and verified, attestation "none".
+#
+# Ignored, because Rails makes them at random:
+# - options.challenge (32 random bytes; the session cookie holding it is
+#   compared by its attributes only);
+# - options.user.id and users.webauthn_id when the user had no webauthn id
+#   (User#ensure_webauthn_id! makes 64 random bytes). Cases that do not test
+#   that give the users one in setup_sql.
+#
+# Requests carry X-Forwarded-For with a public address: the audit log
+# stores request.remote_ip, and without the header Rails (in Docker) and Go
+# (on the host) see different peer addresses.
+
+x-ids: &webauthn_ids |
+  UPDATE users SET webauthn_id = 'admin-webauthn-id' WHERE id = 'e9de5199-45cd-5b37-9e49-6ee5cd75a55b';
+  UPDATE users SET webauthn_id = 'member-webauthn-id' WHERE id = 'd89a82f3-8140-56df-95b8-e286c0cf8e8e';
+
+cases:
+  # options
+
+  - name: "passkeys options: makes a webauthn id (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/me/passkeys/options
+    body: { password: "Maybetestpassword817983172!" }
+    ignore_body: [options.challenge, options.user.id]
+    ignore_columns: [users.webauthn_id]
+
+  - name: "passkeys options: existing id and passkeys to exclude (member)"
+    cookie: member
+    method: POST
+    path: /api/v1/me/passkeys/options
+    body: { password: "Maybetestpassword817983172!" }
+    setup_sql: |
+      UPDATE users SET webauthn_id = 'member-webauthn-id', first_name = NULL WHERE id = 'd89a82f3-8140-56df-95b8-e286c0cf8e8e';
+      INSERT INTO webauthn_credentials (id, user_id, credential_id, public_key, sign_count, nickname, transports, created_at, updated_at) VALUES
+        ('7a1c0f4e-0000-4000-8000-000000000001', 'd89a82f3-8140-56df-95b8-e286c0cf8e8e', 'Y3JlZC1vbmU', 'pk1', 3, 'Phone', '{internal}', '2026-01-02 10:00:00', '2026-01-02 10:00:00'),
+        ('7a1c0f4e-0000-4000-8000-000000000002', 'd89a82f3-8140-56df-95b8-e286c0cf8e8e', 'Y3JlZC10d28', 'pk2', 0, 'Key', '{usb}', '2026-01-03 10:00:00', '2026-01-03 10:00:00'),
+        ('7a1c0f4e-0000-4000-8000-000000000003', 'e9de5199-45cd-5b37-9e49-6ee5cd75a55b', 'b3RoZXItdXNlcg', 'pk3', 0, 'Admin key', '{}', '2026-01-03 10:00:00', '2026-01-03 10:00:00');
+    ignore_body: [options.challenge]
+
+  - name: "passkeys options: blank webauthn id is replaced (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/me/passkeys/options
+    body: { password: "Maybetestpassword817983172!" }
+    setup_sql: UPDATE users SET webauthn_id = '  ' WHERE id = 'e9de5199-45cd-5b37-9e49-6ee5cd75a55b';
+    ignore_body: [options.challenge, options.user.id]
+    ignore_columns: [users.webauthn_id]
+
+  - name: "passkeys options: wrong password (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/me/passkeys/options
+    body: { password: "wrong" }
+
+  - name: "passkeys options: no password (member)"
+    cookie: member
+    method: POST
+    path: /api/v1/me/passkeys/options
+
+  - name: "passkeys options: password true (member)"
+    cookie: member
+    method: POST
+    path: /api/v1/me/passkeys/options
+    body: { password: true }
+
+  - name: "passkeys options: password with more than 72 bytes counts the first 72 (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/me/passkeys/options
+    body: { password: "éééééééééééééééééééééééééééééééééééé-and-more" }
+    setup_sql: |
+      UPDATE users SET webauthn_id = 'admin-webauthn-id', password_digest = '$2a$04$ryuOXFZwVQ7h6gIxlfs1jeK1RIYm0Ck3N3cU.f8pWSQwmbfVMAQem' WHERE id = 'e9de5199-45cd-5b37-9e49-6ee5cd75a55b';
+    ignore_body: [options.challenge]
+
+  - name: "passkeys options: user without a password (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/me/passkeys/options
+    body: { password: "" }
+    setup_sql: UPDATE users SET password_digest = NULL WHERE id = 'e9de5199-45cd-5b37-9e49-6ee5cd75a55b';
+
+  - name: "passkeys options: rate limited after 10 attempts (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/me/passkeys/options
+    body: { password: "Maybetestpassword817983172!" }
+    before: &ten_wrong_options
+      - { method: POST, path: /api/v1/me/passkeys/options, body: { password: wrong } }
+      - { method: POST, path: /api/v1/me/passkeys/options, body: { password: wrong } }
+      - { method: POST, path: /api/v1/me/passkeys/options, body: { password: wrong } }
+      - { method: POST, path: /api/v1/me/passkeys/options, body: { password: wrong } }
+      - { method: POST, path: /api/v1/me/passkeys/options, body: { password: wrong } }
+      - { method: POST, path: /api/v1/me/passkeys/options, body: { password: wrong } }
+      - { method: POST, path: /api/v1/me/passkeys/options, body: { password: wrong } }
+      - { method: POST, path: /api/v1/me/passkeys/options, body: { password: wrong } }
+      - { method: POST, path: /api/v1/me/passkeys/options, body: { password: wrong } }
+      - { method: POST, path: /api/v1/me/passkeys/options, body: { password: wrong } }
+
+  - name: "passkeys options: 10 attempts are still allowed (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/me/passkeys/options
+    body: { password: "Maybetestpassword817983172!" }
+    setup_sql: *webauthn_ids
+    ignore_body: [options.challenge]
+    before:
+      - { method: POST, path: /api/v1/me/passkeys/options, body: { password: wrong } }
+      - { method: POST, path: /api/v1/me/passkeys/options, body: { password: wrong } }
+      - { method: POST, path: /api/v1/me/passkeys/options, body: { password: wrong } }
+      - { method: POST, path: /api/v1/me/passkeys/options, body: { password: wrong } }
+      - { method: POST, path: /api/v1/me/passkeys/options, body: { password: wrong } }
+      - { method: POST, path: /api/v1/me/passkeys/options, body: { password: wrong } }
+      - { method: POST, path: /api/v1/me/passkeys/options, body: { password: wrong } }
+      - { method: POST, path: /api/v1/me/passkeys/options, body: { password: wrong } }
+      - { method: POST, path: /api/v1/me/passkeys/options, body: { password: wrong } }
+
+  - name: "passkeys options: without CSRF token (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/me/passkeys/options
+    body: { password: "Maybetestpassword817983172!" }
+    headers: { X-CSRF-Token: "" }
+
+  - name: "passkeys options: signed out (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/me/passkeys/options
+    body: { password: "Maybetestpassword817983172!" }
+    drop_cookies: [session_token]
+
+  # create
+
+  - name: "passkeys create: ES256 passkey (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/me/passkeys
+    setup_sql: *webauthn_ids
+    headers: { X-Forwarded-For: "203.0.113.7" }
+    before: &options
+      - { method: POST, path: /api/v1/me/passkeys/options, body: { password: "Maybetestpassword817983172!" } }
+    body: { password: "Maybetestpassword817983172!", name: "  MacBook Touch ID  " }
+    credential: {}
+
+  - name: "passkeys create: RS256 key, default name, odd transports (member)"
+    cookie: member
+    method: POST
+    path: /api/v1/me/passkeys
+    setup_sql: *webauthn_ids
+    headers: { X-Forwarded-For: "198.51.100.4, 10.1.2.3" }
+    before: *options
+    body: { password: "Maybetestpassword817983172!", name: "   " }
+    credential: { key: rs256, seed: member, transports: ["usb", "", 5, " ", "nfc", null, ["x"]] }
+
+  - name: "passkeys create: PS256 key, highest sign count, 80 characters of name (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/me/passkeys
+    setup_sql: *webauthn_ids
+    headers: { X-Forwarded-For: "192.0.2.44", User-Agent: "" }
+    before: *options
+    body: { password: "Maybetestpassword817983172!", name: "ääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääää" }
+    credential: { key: ps256, sign_count: 4294967295, transports: "hybrid" }
+
+  - name: "passkeys create: name true, long user agent, existing passkeys (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/me/passkeys
+    setup_sql: |
+      UPDATE users SET webauthn_id = 'admin-webauthn-id' WHERE id = 'e9de5199-45cd-5b37-9e49-6ee5cd75a55b';
+      INSERT INTO webauthn_credentials (id, user_id, credential_id, public_key, sign_count, nickname, transports, created_at, updated_at, last_used_at) VALUES
+        ('7a1c0f4e-0000-4000-8000-000000000001', 'e9de5199-45cd-5b37-9e49-6ee5cd75a55b', 'Y3JlZC1vbmU', 'pk1', 3, 'Phone', '{internal}', '2026-01-02 10:00:00', '2026-01-02 10:00:00', '2026-02-01 08:00:00');
+    headers:
+      X-Forwarded-For: "203.0.113.7"
+      User-Agent: "Mozilla/5.0 0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789 åäö tail"
+    before: *options
+    body: { password: "Maybetestpassword817983172!", name: true }
+    credential: { seed: second }
+
+  - name: "passkeys create: user present flag missing but verified (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/me/passkeys
+    setup_sql: *webauthn_ids
+    headers: { X-Forwarded-For: "203.0.113.7" }
+    before: *options
+    body: { password: "Maybetestpassword817983172!" }
+    credential: { no_user_present: true, backup_eligible: true, backup_state: true }
+
+  - name: "passkeys create: packed attestation with a junk signature is not checked (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/me/passkeys
+    setup_sql: *webauthn_ids
+    headers: { X-Forwarded-For: "203.0.113.7" }
+    before: *options
+    body: { password: "Maybetestpassword817983172!" }
+    credential: { fmt: packed, att_stmt: { alg: -7, sig: "not a signature" } }
+
+  - name: "passkeys create: credential id in standard Base64 is stored as sent (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/me/passkeys
+    setup_sql: *webauthn_ids
+    headers: { X-Forwarded-For: "203.0.113.7" }
+    before: *options
+    body: { password: "Maybetestpassword817983172!" }
+    credential: { credential_id: "-_-_AQ", id: "+/+/AQ==" }
+
+  - name: "passkeys create: 81 characters of name (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/me/passkeys
+    setup_sql: *webauthn_ids
+    headers: { X-Forwarded-For: "203.0.113.7" }
+    before: *options
+    body: { password: "Maybetestpassword817983172!", name: "äääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääää" }
+    credential: {}
+
+  - name: "passkeys create: wrong password keeps the challenge (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/me/passkeys
+    setup_sql: *webauthn_ids
+    before: *options
+    body: { password: "wrong" }
+    credential: {}
+
+  - name: "passkeys create: after a wrong password the challenge still works (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/me/passkeys
+    setup_sql: *webauthn_ids
+    headers: { X-Forwarded-For: "203.0.113.7" }
+    before:
+      - { method: POST, path: /api/v1/me/passkeys/options, body: { password: "Maybetestpassword817983172!" } }
+      - { method: POST, path: /api/v1/me/passkeys, body: { password: wrong }, credential: {} }
+    body: { password: "Maybetestpassword817983172!" }
+    credential: {}
+
+  - name: "passkeys create: no challenge in the session (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/me/passkeys
+    setup_sql: *webauthn_ids
+    body: { password: "Maybetestpassword817983172!" }
+    credential: { challenge: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" }
+
+  - name: "passkeys create: no challenge and no credential (member)"
+    cookie: member
+    method: POST
+    path: /api/v1/me/passkeys
+    body: { password: "Maybetestpassword817983172!" }
+
+  - name: "passkeys create: challenge used up by the first passkey (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/me/passkeys
+    setup_sql: *webauthn_ids
+    headers: { X-Forwarded-For: "203.0.113.7" }
+    before:
+      - { method: POST, path: /api/v1/me/passkeys/options, body: { password: "Maybetestpassword817983172!" } }
+      - { method: POST, path: /api/v1/me/passkeys, body: { password: "Maybetestpassword817983172!" }, credential: {}, headers: { X-Forwarded-For: "203.0.113.7" } }
+    body: { password: "Maybetestpassword817983172!" }
+    credential: { seed: second }
+    challenge_from: 0
+
+  - name: "passkeys create: stale challenge from an earlier options call (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/me/passkeys
+    setup_sql: *webauthn_ids
+    before:
+      - { method: POST, path: /api/v1/me/passkeys/options, body: { password: "Maybetestpassword817983172!" } }
+      - { method: POST, path: /api/v1/me/passkeys/options, body: { password: "Maybetestpassword817983172!" } }
+    body: { password: "Maybetestpassword817983172!" }
+    credential: {}
+    challenge_from: 0
+
+  - name: "passkeys create: wrong origin (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/me/passkeys
+    setup_sql: *webauthn_ids
+    before: *options
+    body: { password: "Maybetestpassword817983172!" }
+    credential: { origin: "http://localhost:33030" }
+
+  - name: "passkeys create: wrong rp id (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/me/passkeys
+    setup_sql: *webauthn_ids
+    before: *options
+    body: { password: "Maybetestpassword817983172!" }
+    credential: { rp_id: "evil.example" }
+
+  - name: "passkeys create: client data of a sign-in (member)"
+    cookie: member
+    method: POST
+    path: /api/v1/me/passkeys
+    setup_sql: *webauthn_ids
+    before: *options
+    body: { password: "Maybetestpassword817983172!" }
+    credential: { type: webauthn.get }
+
+  - name: "passkeys create: user verification flag missing (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/me/passkeys
+    setup_sql: *webauthn_ids
+    before: *options
+    body: { password: "Maybetestpassword817983172!" }
+    credential: { no_user_verified: true }
+
+  - name: "passkeys create: backed up but not backup eligible (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/me/passkeys
+    setup_sql: *webauthn_ids
+    before: *options
+    body: { password: "Maybetestpassword817983172!" }
+    credential: { backup_state: true }
+
+  - name: "passkeys create: no attested credential data (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/me/passkeys
+    setup_sql: *webauthn_ids
+    before: *options
+    body: { password: "Maybetestpassword817983172!" }
+    credential: { no_attested_data: true }
+
+  - name: "passkeys create: unknown attestation format (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/me/passkeys
+    setup_sql: *webauthn_ids
+    before: *options
+    body: { password: "Maybetestpassword817983172!" }
+    credential: { fmt: "made-up" }
+
+  - name: "passkeys create: EdDSA key is not among the algorithms (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/me/passkeys
+    setup_sql: *webauthn_ids
+    before: *options
+    body: { password: "Maybetestpassword817983172!" }
+    credential: { key: eddsa }
+
+  - name: "passkeys create: unknown COSE algorithm (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/me/passkeys
+    setup_sql: *webauthn_ids
+    before: *options
+    body: { password: "Maybetestpassword817983172!" }
+    credential: { alg: 999 }
+
+  - name: "passkeys create: no COSE algorithm (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/me/passkeys
+    setup_sql: *webauthn_ids
+    before: *options
+    body: { password: "Maybetestpassword817983172!" }
+    credential: { no_alg: true }
+
+  - name: "passkeys create: bytes after the key without extensions (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/me/passkeys
+    setup_sql: *webauthn_ids
+    before: *options
+    body: { password: "Maybetestpassword817983172!" }
+    credential: { trailing_bytes_hex: "00" }
+
+  - name: "passkeys create: credential id of another user's passkey (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/me/passkeys
+    setup_sql: |
+      UPDATE users SET webauthn_id = 'admin-webauthn-id' WHERE id = 'e9de5199-45cd-5b37-9e49-6ee5cd75a55b';
+      INSERT INTO webauthn_credentials (id, user_id, credential_id, public_key, sign_count, nickname, transports, created_at, updated_at) VALUES
+        ('7a1c0f4e-0000-4000-8000-000000000001', 'd89a82f3-8140-56df-95b8-e286c0cf8e8e', 'ZHVwbGljYXRlLWNyZWRlbnRpYWwtaWQ', 'pk1', 3, 'Phone', '{internal}', '2026-01-02 10:00:00', '2026-01-02 10:00:00');
+    headers: { X-Forwarded-For: "203.0.113.7" }
+    before: *options
+    body: { password: "Maybetestpassword817983172!" }
+    credential: { credential_id: "ZHVwbGljYXRlLWNyZWRlbnRpYWwtaWQ" }
+
+  - name: "passkeys create: an excluded credential registered again (member)"
+    cookie: member
+    method: POST
+    path: /api/v1/me/passkeys
+    setup_sql: |
+      UPDATE users SET webauthn_id = 'member-webauthn-id' WHERE id = 'd89a82f3-8140-56df-95b8-e286c0cf8e8e';
+      INSERT INTO webauthn_credentials (id, user_id, credential_id, public_key, sign_count, nickname, transports, created_at, updated_at) VALUES
+        ('7a1c0f4e-0000-4000-8000-000000000001', 'd89a82f3-8140-56df-95b8-e286c0cf8e8e', 'ZHVwbGljYXRlLWNyZWRlbnRpYWwtaWQ', 'pk1', 3, 'Phone', '{internal}', '2026-01-02 10:00:00', '2026-01-02 10:00:00');
+    headers: { X-Forwarded-For: "203.0.113.7" }
+    before: *options
+    body: { password: "Maybetestpassword817983172!" }
+    credential: { credential_id: "ZHVwbGljYXRlLWNyZWRlbnRpYWwtaWQ" }
+
+  - name: "passkeys create: rate limited after 10 attempts, apart from options (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/me/passkeys
+    setup_sql: *webauthn_ids
+    before:
+      - { method: POST, path: /api/v1/me/passkeys/options, body: { password: "Maybetestpassword817983172!" } }
+      - { method: POST, path: /api/v1/me/passkeys, body: { password: wrong } }
+      - { method: POST, path: /api/v1/me/passkeys, body: { password: wrong } }
+      - { method: POST, path: /api/v1/me/passkeys, body: { password: wrong } }
+      - { method: POST, path: /api/v1/me/passkeys, body: { password: wrong } }
+      - { method: POST, path: /api/v1/me/passkeys, body: { password: wrong } }
+      - { method: POST, path: /api/v1/me/passkeys, body: { password: wrong } }
+      - { method: POST, path: /api/v1/me/passkeys, body: { password: wrong } }
+      - { method: POST, path: /api/v1/me/passkeys, body: { password: wrong } }
+      - { method: POST, path: /api/v1/me/passkeys, body: { password: wrong } }
+      - { method: POST, path: /api/v1/me/passkeys, body: { password: wrong } }
+    body: { password: "Maybetestpassword817983172!" }
+    credential: {}
+
+  - name: "passkeys create: without CSRF token (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/me/passkeys
+    setup_sql: *webauthn_ids
+    before: *options
+    headers: { X-CSRF-Token: "" }
+    body: { password: "Maybetestpassword817983172!" }
+    credential: {}
+
+  - name: "passkeys create: signed out (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/me/passkeys
+    setup_sql: *webauthn_ids
+    before: *options
+    drop_cookies: [session_token]
+    body: { password: "Maybetestpassword817983172!" }
+    credential: {}
+
+  # destroy
+
+  - name: "passkeys destroy: own passkey (admin)"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/me/passkeys/7a1c0f4e-0000-4000-8000-000000000001
+    setup_sql: &two_passkeys |
+      INSERT INTO webauthn_credentials (id, user_id, credential_id, public_key, sign_count, nickname, transports, created_at, updated_at) VALUES
+        ('7a1c0f4e-0000-4000-8000-000000000001', 'e9de5199-45cd-5b37-9e49-6ee5cd75a55b', 'Y3JlZC1vbmU', 'pk1', 3, 'Phone', '{internal}', '2026-01-02 10:00:00', '2026-01-02 10:00:00'),
+        ('7a1c0f4e-0000-4000-8000-000000000002', 'd89a82f3-8140-56df-95b8-e286c0cf8e8e', 'Y3JlZC10d28', 'pk2', 0, 'Key', '{usb}', '2026-01-03 10:00:00', '2026-01-03 10:00:00');
+    headers: { X-Forwarded-For: "203.0.113.7" }
+
+  - name: "passkeys destroy: own passkey, id in upper case (member)"
+    cookie: member
+    method: DELETE
+    path: /api/v1/me/passkeys/7A1C0F4E-0000-4000-8000-000000000002
+    setup_sql: *two_passkeys
+    headers: { X-Forwarded-For: "198.51.100.4, 192.168.1.1" }
+
+  - name: "passkeys destroy: another user's passkey (admin)"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/me/passkeys/7a1c0f4e-0000-4000-8000-000000000002
+    setup_sql: *two_passkeys
+
+  - name: "passkeys destroy: not found (admin)"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/me/passkeys/7a1c0f4e-0000-4000-8000-000000000009
+    setup_sql: *two_passkeys
+
+  - name: "passkeys destroy: malformed id (admin)"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/me/passkeys/not-a-uuid
+    setup_sql: *two_passkeys
+
+  - name: "passkeys destroy: without CSRF token (admin)"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/me/passkeys/7a1c0f4e-0000-4000-8000-000000000001
+    setup_sql: *two_passkeys
+    headers: { X-CSRF-Token: "" }
+
+  - name: "passkeys destroy: signed out (admin)"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/me/passkeys/7a1c0f4e-0000-4000-8000-000000000001
+    setup_sql: *two_passkeys
+    drop_cookies: [session_token]

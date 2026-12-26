@@ -29,6 +29,9 @@ const (
 type writeRequest struct {
 	current *Current
 	params  writeParams
+	// session is the Rails session the CSRF check loaded; a handler that
+	// changes it writes it again with rewriteRailsSession.
+	session map[string]any
 }
 
 type writeHandler func(w http.ResponseWriter, r *http.Request, req *writeRequest)
@@ -64,12 +67,12 @@ func (s *Server) writeRoute(next writeHandler) http.Handler {
 			s.handWriteToRails(w, r)
 			return
 		}
-		current, ok := s.checkWrite(w, r, params)
+		current, session, ok := s.checkWrite(w, r, params)
 		if !ok {
 			return
 		}
 		ctx := context.WithValue(r.Context(), currentKey{}, current)
-		next(w, r.WithContext(ctx), &writeRequest{current: current, params: params})
+		next(w, r.WithContext(ctx), &writeRequest{current: current, params: params, session: session})
 	})
 }
 
@@ -87,39 +90,40 @@ func (s *Server) jobsWriteRoute(next writeHandler) http.Handler {
 }
 
 // checkWrite is verify_authenticity_token, then authenticate_user!. ok is
-// false when the request was answered or handed to Rails.
-func (s *Server) checkWrite(w http.ResponseWriter, r *http.Request, params writeParams) (*Current, bool) {
+// false when the request was answered or handed to Rails. The session is
+// the one the CSRF check loaded.
+func (s *Server) checkWrite(w http.ResponseWriter, r *http.Request, params writeParams) (*Current, map[string]any, bool) {
 	check, err := s.verifyAuthenticity(r, params)
 	if errors.Is(err, errLeaveToRails) {
 		s.handWriteToRails(w, r)
-		return nil, false
+		return nil, nil, false
 	}
 	if err != nil {
 		internalError(w, r, err)
-		return nil, false
+		return nil, nil, false
 	}
 	if err := s.refreshRailsSession(w, check.session); err != nil {
 		internalError(w, r, err)
-		return nil, false
+		return nil, nil, false
 	}
 	if !check.valid {
 		writeError(w, http.StatusForbidden, msgInvalidCSRFToken)
-		return nil, false
+		return nil, nil, false
 	}
 	current, err := s.writeCurrent(r)
 	switch {
 	case errors.Is(err, errLeaveToRails):
 		s.handWriteToRails(w, r)
-		return nil, false
+		return nil, nil, false
 	case errors.Is(err, errUnauthenticated):
 		s.deleteSessionTokenCookie(w, r)
 		writeError(w, http.StatusUnauthorized, msgUnauthenticated)
-		return nil, false
+		return nil, nil, false
 	case err != nil:
 		internalError(w, r, err)
-		return nil, false
+		return nil, nil, false
 	}
-	return current, true
+	return current, check.session, true
 }
 
 // handWriteToRails hands a write that Go has not answered or changed
@@ -333,6 +337,20 @@ func realCSRFToken(session map[string]any) ([]byte, error) {
 		return nil, fmt.Errorf("session csrf token: %w", errLeaveToRails)
 	}
 	return real, nil
+}
+
+// rewriteRailsSession replaces the session cookie already set for this
+// response with one for the changed session, as Rails writes a session an
+// action changed.
+func (s *Server) rewriteRailsSession(w http.ResponseWriter, session map[string]any) error {
+	kept := []string{}
+	for _, cookie := range w.Header().Values("Set-Cookie") {
+		if !strings.HasPrefix(cookie, railsSessionCookie+"=") {
+			kept = append(kept, cookie)
+		}
+	}
+	w.Header()["Set-Cookie"] = kept
+	return s.refreshRailsSession(w, session)
 }
 
 // refreshRailsSession writes a loaded session's cookie again, as Rack's

@@ -38,6 +38,8 @@ changes mean equal tables.
 | `cases-household.yml` | `/me`, `/family` (members, invitations, clear_cache), server settings and the family sync writes. |
 | `cases-split.yml` | splitting and unsplitting transactions, and `auto_categorize`. |
 | `cases-auth.yml` | password change (rate limit, audit log, other sessions), sign out, deactivation and email change writes. |
+| `cases-passkey.yml` | passkey options, registration (with the software authenticator) and removal. |
+| `webauthn_diff.rb` | runs `cmd/webauthndiff`'s credentials through the webauthn gem (see that command). |
 | `cases-transfer.yml` | transfer link/unlink, pending-duplicate merge and dismiss writes, and deleting transfer legs with fees. |
 | `../cmd/writecompare` | the comparison. |
 | `../internal/railsjobs` | enqueues Active Job jobs into Sidekiq as Rails does, for Go write handlers. |
@@ -132,7 +134,25 @@ cases:
     ignore_body: [color, items[].token]   # optional: response body paths left out
     ignore_paths: ["response set-cookie _sure_session", "db syncs[*].window_start_date"]
     compare_cache: false                  # optional: fail on Rails.cache differences too
+    before:                               # optional: requests sent first on each side, cookies carried on
+      - { method: POST, path: /api/v1/me/passkeys/options, body: { password: "..." } }
+    credential: { key: rs256 }            # optional: body.credential from the software authenticator
+    challenge_from: 0                     # optional: which before step's options.challenge to sign for
 ```
+
+`before` steps run after signing in (and after the Redis DBs are emptied),
+with the same CSRF token and the cookies each response set, so a two-step
+flow such as a passkey registration (options stores a challenge in the
+session, create consumes it) runs on each side with that side's own
+challenge. Their database and Redis effects count with the write's, the
+timestamp window starts with the first step, and their statuses are compared
+as `before[i] response status`. `credential` (on a case or a step) replaces
+`body.credential` with a credential built by `internal/webauthn/webauthntest`
+for the challenge of step `challenge_from`, or of the last step that answered
+with `options.challenge`; its fields (key type, origin, rp id, flags,
+format, credential id, sign count, transports, ...) are in `Spec`. Keys come
+from a seed, so both sides get the same credential id and public key. Cases
+without these fields run as before.
 
 Ignore only what is random in Rails itself (`Tag::COLORS.sample` when no
 color is given is the example in `cases.yml`) and say why in a comment.

@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/guusli/visst/server/internal/webauthn/webauthntest"
 )
 
 // Case is one write to send to both backends. See server/writecompare/README.md.
@@ -48,6 +50,17 @@ type Case struct {
 	// CompareCache makes differences in Rails.cache entries fail the case;
 	// by default they are only reported.
 	CompareCache bool `yaml:"compare_cache"`
+	// Before are requests sent on each side after signing in and before the
+	// write, with the cookies they set carried on (see Step). Their effects
+	// count with the write's, and their statuses are compared.
+	Before []Step `yaml:"before"`
+	// Credential makes body.credential a passkey credential from the
+	// software authenticator (internal/webauthn/webauthntest), for the
+	// challenge the before step ChallengeFrom answered with, or the last one
+	// that answered with options.challenge. Each side gets the challenge it
+	// made itself.
+	Credential    *webauthntest.Spec `yaml:"credential"`
+	ChallengeFrom *int               `yaml:"challenge_from"`
 
 	// GoBody and GoSetupSQL replace Body and add to SetupSQL on the Go side
 	// only. They exist to check that the tool notices a different write.
@@ -95,6 +108,11 @@ func (c Case) validate() error {
 			return fmt.Errorf("setup_redis has an empty command")
 		}
 	}
+	for i, step := range c.Before {
+		if step.Method == "" || !strings.HasPrefix(step.Path, "/") {
+			return fmt.Errorf("before[%d] needs a method and a path starting with /", i)
+		}
+	}
 	for _, column := range c.IgnoreColumns {
 		if !strings.Contains(column, ".") {
 			return fmt.Errorf("ignore_columns entry %q is not table.column", column)
@@ -118,11 +136,12 @@ func requestBody(body any) (string, error) {
 	return string(encoded), nil
 }
 
-func (c Case) bodyFor(side string) (string, error) {
+func (c Case) bodyFor(side string, before beforeResult) (string, error) {
+	body := c.Body
 	if side == goSide && c.GoBody != nil {
-		return requestBody(c.GoBody)
+		body = c.GoBody
 	}
-	return requestBody(c.Body)
+	return bodyWithCredential(body, c.Credential, c.ChallengeFrom, before.challenges)
 }
 
 func (c Case) setupFor(side string) string {

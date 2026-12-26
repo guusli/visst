@@ -292,7 +292,7 @@ func (r *runner) runCase(ctx context.Context, c Case) caseResult {
 		result.err = err
 		return result
 	}
-	responses, err := r.sendBoth(ctx, c, tokens, jars)
+	responses, befores, err := r.sendBoth(ctx, c, tokens, jars)
 	if err != nil {
 		result.err = err
 		return result
@@ -300,7 +300,7 @@ func (r *runner) runCase(ctx context.Context, c Case) caseResult {
 	result.railsTook, result.goTook = responses[railsSide].took(), responses[goSide].took()
 	result.goFromRail = !r.opts.goIsRails && responses[goSide].header.Get("X-Runtime") != ""
 	result.goStatus = responses[goSide].status
-	sideEffects, err := r.collect(ctx, c, known, responses)
+	sideEffects, err := r.collect(ctx, c, known, responses, befores)
 	if err != nil {
 		result.err = err
 		return result
@@ -384,25 +384,30 @@ func (r *runner) knownAfterSetup(ctx context.Context, c Case) (map[string]bool, 
 	return known, nil
 }
 
-// sendBoth sends the write to Rails, then to Go, one after the other so
-// their times are not skewed by each other.
-func (r *runner) sendBoth(ctx context.Context, c Case, tokens map[string]string, jars map[string]cookieJar) (map[string]response, error) {
-	responses := map[string]response{}
+// sendBoth sends the case's before steps and write to Rails, then to Go,
+// one side after the other so their times are not skewed by each other.
+func (r *runner) sendBoth(ctx context.Context, c Case, tokens map[string]string, jars map[string]cookieJar) (map[string]response, map[string]beforeResult, error) {
+	responses, befores := map[string]response{}, map[string]beforeResult{}
 	for _, s := range r.sides() {
-		body, err := c.bodyFor(s.name)
+		jar := jars[s.name]
+		before, err := s.runBefore(ctx, c, tokens[s.name], &jar)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		res, err := s.send(ctx, c, body, tokens[s.name], jars[s.name])
+		body, err := c.bodyFor(s.name, before)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		responses[s.name] = res
+		res, err := s.send(ctx, c, body, tokens[s.name], jar)
+		if err != nil {
+			return nil, nil, err
+		}
+		responses[s.name], befores[s.name] = res, before
 	}
-	return responses, nil
+	return responses, befores, nil
 }
 
-func (r *runner) collect(ctx context.Context, c Case, known map[string]bool, responses map[string]response) (map[string]effects, error) {
+func (r *runner) collect(ctx context.Context, c Case, known map[string]bool, responses map[string]response, befores map[string]beforeResult) (map[string]effects, error) {
 	var mu sync.Mutex
 	collected := map[string]effects{}
 	err := r.bothSides(func(s *side) error {
@@ -414,9 +419,14 @@ func (r *runner) collect(ctx context.Context, c Case, known map[string]bool, res
 		if err != nil {
 			return err
 		}
-		n := newNormalizer(known, responses[s.name], r.opts.slack, r.decryptor)
+		window := responses[s.name]
+		if len(c.Before) > 0 {
+			window.started = befores[s.name].started
+		}
+		n := newNormalizer(known, window, r.opts.slack, r.decryptor)
 		n.passwords = c.BcryptPasswords
 		e := buildEffects(c, responses[s.name], db, rs, n)
+		befores[s.name].addTo(e)
 		mu.Lock()
 		collected[s.name] = e
 		mu.Unlock()
