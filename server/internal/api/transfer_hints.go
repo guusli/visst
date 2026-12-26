@@ -85,6 +85,23 @@ func (s *Server) transferCandidates(ctx context.Context, current *Current, trans
 // The hint only offers pairs with the same category whose both accounts
 // the user may write to.
 func (s *Server) hintablePairs(ctx context.Context, current *Current, pairs []transferPair) (map[string]bool, error) {
+	offered, err := s.hintCandidatePairs(ctx, current, pairs)
+	if err != nil {
+		return nil, err
+	}
+	hinted := map[string]bool{}
+	for _, p := range offered {
+		hinted[p.inflow], hinted[p.outflow] = true, true
+	}
+	return hinted, nil
+}
+
+// hintCandidatePairs is Family#transfer_hint_candidates given the
+// candidates: the pairs the hint offers, in their order.
+func (s *Server) hintCandidatePairs(ctx context.Context, current *Current, pairs []transferPair) ([]transferPair, error) {
+	if len(pairs) == 0 {
+		return nil, nil
+	}
 	legIDs := []string{}
 	for _, p := range pairs {
 		legIDs = append(legIDs, p.inflow, p.outflow)
@@ -105,14 +122,14 @@ func (s *Server) hintablePairs(ctx context.Context, current *Current, pairs []tr
 	for _, leg := range legs {
 		byID[leg.ID] = leg
 	}
-	hinted := map[string]bool{}
+	offered := []transferPair{}
 	for _, p := range pairs {
 		in, out := byID[p.inflow], byID[p.outflow]
 		if deref(in.CategoryID) == deref(out.CategoryID) && canWrite[in.AccountID] && canWrite[out.AccountID] {
-			hinted[p.inflow], hinted[p.outflow] = true, true
+			offered = append(offered, p)
 		}
 	}
-	return hinted, nil
+	return offered, nil
 }
 
 func uuidString(value any) string {

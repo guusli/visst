@@ -92,7 +92,7 @@ func (s *Server) bulkDestroyTransactions(w http.ResponseWriter, r *http.Request,
 
 // destroyEntry is Entry#destroy with its dependents: split parts, its
 // enrichments and its transaction. Attachments (Active Storage purges them
-// in a job) and transfers with fees are left to Rails.
+// in a job) are left to Rails.
 func destroyEntry(ctx context.Context, queries *store.Queries, entryID string, now time.Time) error {
 	facts, err := queries.DestroyEntryFacts(ctx, entryID)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -144,11 +144,14 @@ func destroyTransactionRecord(ctx context.Context, queries *store.Queries, trans
 	return nil
 }
 
-// destroyTransfer is Transfer#destroy when one leg is deleted: the other leg
-// gets its standalone state back (Transfer#release_transactions).
+// destroyTransfer is Transfer#destroy when one leg is deleted: its fee
+// transactions go, and the other leg gets its standalone state back
+// (Transfer#release_transactions).
 func destroyTransfer(ctx context.Context, queries *store.Queries, transfer store.TransactionTransfersForDestroyRow, now time.Time) error {
 	if transfer.HasFees {
-		return errLeaveToRails
+		if err := destroyTransferFees(ctx, queries, transfer.ID, now); err != nil {
+			return err
+		}
 	}
 	if transfer.Status != "pending" {
 		other := transfer.OtherTransactionID

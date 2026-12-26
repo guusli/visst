@@ -1,0 +1,978 @@
+# Write-compare cases for the transfer and duplicate writes Go serves:
+# PUT/DELETE /transactions/{id}/transfer, POST /transactions/{id}/merge and
+# POST /transactions/{id}/dismiss_duplicate. See README.md next to this file.
+# Cookie names are given on the command line: -cookie admin=... -cookie member=...
+# Fixtures (visst_spike): the Dylan family; the member has full_control on the
+# checking account, read_only on the credit card and nothing on the connected
+# depository account. The snapshot has one suggested (pending) transfer:
+# "Payment to credit card account" (861ad33b, checking, outflow) and
+# "Payment received from checking account" (156a6d2f, credit card, inflow).
+# "Move to savings" (c0aba60e, checking, +250) and "From checking" (2fcc84e4,
+# connected depository, -250) are a match the dialog and the hint offer.
+# Setup SQL adds pending entries, fees, confirmed transfers, other currencies.
+x-anchors:
+  pending_entry: &pending_entry |
+    INSERT INTO transactions (id, kind, category_id, extra, created_at, updated_at) VALUES
+      ('d0b10000-0000-4000-8000-000000000001', 'standard', 'b9e1e220-a3e4-539f-81ee-03ef49f1b64b',
+       '{"enable_banking": {"pending": true}, "potential_posted_match": {"entry_id": "95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b", "reason": "fuzzy", "confidence": "medium"}}', now(), now());
+    INSERT INTO entries (id, account_id, amount, currency, date, entryable_id, entryable_type, name, notes, external_id, source, created_at, updated_at) VALUES
+      ('d0b10000-0000-4000-8000-0000000000e1', '720db67d-edd7-5941-9160-d7f03e14fdac', 10, 'USD', '2026-12-20', 'd0b10000-0000-4000-8000-000000000001', 'Transaction', 'STARBUCKS PENDING', 'Receipt kept', 'eb-pending-1', 'enable_banking', now(), now());
+    INSERT INTO taggings (id, tag_id, taggable_id, taggable_type, created_at, updated_at) VALUES
+      ('d0b10000-0000-4000-8000-0000000000a1', 'b6a70f99-d077-5de1-8522-725ced0fdfbb', 'd0b10000-0000-4000-8000-000000000001', 'Transaction', now(), now()),
+      ('d0b10000-0000-4000-8000-0000000000a2', 'aa67c98c-d81f-5a9c-b0bc-26caa0051aea', 'd0b10000-0000-4000-8000-000000000001', 'Transaction', now(), now());
+  confirmed_transfer: &confirmed_transfer |
+    UPDATE transfers SET status = 'confirmed' WHERE id = 'aa67c98c-d81f-5a9c-b0bc-26caa0051aea';
+    UPDATE transactions SET kind = 'cc_payment' WHERE id = '861ad33b-5174-50aa-b7a3-762bdbfafb70';
+    UPDATE transactions SET kind = 'funds_movement' WHERE id = '156a6d2f-fed5-5696-b557-6c0fbc85d437';
+    UPDATE entries SET idempotency_key = 'key-out' WHERE id = '861ad33b-5174-50aa-b7a3-762bdbfafb70';
+    UPDATE entries SET idempotency_key = 'key-in' WHERE id = '156a6d2f-fed5-5696-b557-6c0fbc85d437';
+  savings_fee: &savings_fee |
+    INSERT INTO transactions (id, kind, transfer_id, created_at, updated_at) VALUES
+      ('fee00000-0000-4000-8000-000000000001', 'standard', 'aa67c98c-d81f-5a9c-b0bc-26caa0051aea', now(), now());
+    INSERT INTO entries (id, account_id, amount, currency, date, entryable_id, entryable_type, name, created_at, updated_at) VALUES
+      ('fee00000-0000-4000-8000-0000000000e1', 'e78f39ef-f10d-543b-bcb0-783bc9c18cd9', 2, 'USD', '2026-12-20', 'fee00000-0000-4000-8000-000000000001', 'Transaction', 'Transfer fee', now(), now());
+    INSERT INTO taggings (id, tag_id, taggable_id, taggable_type, created_at, updated_at) VALUES
+      ('fee00000-0000-4000-8000-0000000000a1', 'b6a70f99-d077-5de1-8522-725ced0fdfbb', 'fee00000-0000-4000-8000-000000000001', 'Transaction', now(), now());
+  connected_transfer: &connected_transfer |
+    UPDATE transactions SET kind = 'funds_movement' WHERE id IN ('5dfe284c-efc2-4dad-86b3-92d892275506', '96594fb5-fe30-479a-bfeb-738dc507aa9a');
+    INSERT INTO transfers (id, inflow_transaction_id, outflow_transaction_id, status, created_at, updated_at) VALUES
+      ('7a4f0000-0000-4000-8000-0000000000f1', '96594fb5-fe30-479a-bfeb-738dc507aa9a', '5dfe284c-efc2-4dad-86b3-92d892275506', 'confirmed', now(), now());
+
+cases:
+  # PUT /transactions/{id}/transfer: confirming the suggestion
+  - name: "transfer: confirm the suggestion from the outflow (admin)"
+    cookie: admin
+    method: PUT
+    path: /api/v1/transactions/861ad33b-5174-50aa-b7a3-762bdbfafb70/transfer
+    body: {"transaction_id": "156a6d2f-fed5-5696-b557-6c0fbc85d437"}
+
+  - name: "transfer: confirm the suggestion from the inflow (admin)"
+    cookie: admin
+    method: PUT
+    path: /api/v1/transactions/156a6d2f-fed5-5696-b557-6c0fbc85d437/transfer
+    body: {"transaction_id": "861ad33b-5174-50aa-b7a3-762bdbfafb70"}
+
+  - name: "transfer: confirm with a fee syncs the fee's account too (admin)"
+    cookie: admin
+    method: PUT
+    path: /api/v1/transactions/861ad33b-5174-50aa-b7a3-762bdbfafb70/transfer
+    body: {"transaction_id": "156a6d2f-fed5-5696-b557-6c0fbc85d437"}
+    setup_sql: *savings_fee
+
+  - name: "transfer: confirm with a future leg schedules its sync (admin)"
+    cookie: admin
+    method: PUT
+    path: /api/v1/transactions/861ad33b-5174-50aa-b7a3-762bdbfafb70/transfer
+    body: {"transaction_id": "156a6d2f-fed5-5696-b557-6c0fbc85d437"}
+    setup_sql: |
+      UPDATE entries SET date = '2027-01-04' WHERE id = '861ad33b-5174-50aa-b7a3-762bdbfafb70';
+      UPDATE entries SET date = '2027-01-01' WHERE id = '156a6d2f-fed5-5696-b557-6c0fbc85d437';
+
+  - name: "transfer: confirm joins a pending sync (admin)"
+    cookie: admin
+    method: PUT
+    path: /api/v1/transactions/861ad33b-5174-50aa-b7a3-762bdbfafb70/transfer
+    body: {"transaction_id": "156a6d2f-fed5-5696-b557-6c0fbc85d437"}
+    setup_sql: |
+      INSERT INTO syncs (id, syncable_type, syncable_id, status, window_start_date, created_at, updated_at) VALUES
+        ('5c000000-0000-4000-8000-000000000001', 'Account', '720db67d-edd7-5941-9160-d7f03e14fdac', 'pending', '2026-12-21', now(), now());
+
+  - name: "transfer: confirm refuses a suggestion too far apart (admin)"
+    cookie: admin
+    method: PUT
+    path: /api/v1/transactions/861ad33b-5174-50aa-b7a3-762bdbfafb70/transfer
+    body: {"transaction_id": "156a6d2f-fed5-5696-b557-6c0fbc85d437"}
+    setup_sql: |
+      UPDATE entries SET date = '2026-12-10' WHERE id = '156a6d2f-fed5-5696-b557-6c0fbc85d437';
+
+  - name: "transfer: confirm refuses legs that don't add up (admin)"
+    cookie: admin
+    method: PUT
+    path: /api/v1/transactions/861ad33b-5174-50aa-b7a3-762bdbfafb70/transfer
+    body: {"transaction_id": "156a6d2f-fed5-5696-b557-6c0fbc85d437"}
+    setup_sql: |
+      UPDATE entries SET amount = -90 WHERE id = '156a6d2f-fed5-5696-b557-6c0fbc85d437';
+
+  - name: "transfer: confirm accepts other currencies that don't add up (admin)"
+    cookie: admin
+    method: PUT
+    path: /api/v1/transactions/861ad33b-5174-50aa-b7a3-762bdbfafb70/transfer
+    body: {"transaction_id": "156a6d2f-fed5-5696-b557-6c0fbc85d437"}
+    setup_sql: |
+      UPDATE entries SET amount = -90, currency = 'EUR' WHERE id = '156a6d2f-fed5-5696-b557-6c0fbc85d437';
+
+  - name: "transfer: confirm refuses legs with the same sign (admin)"
+    cookie: admin
+    method: PUT
+    path: /api/v1/transactions/861ad33b-5174-50aa-b7a3-762bdbfafb70/transfer
+    body: {"transaction_id": "156a6d2f-fed5-5696-b557-6c0fbc85d437"}
+    setup_sql: |
+      UPDATE entries SET amount = 100 WHERE id = '156a6d2f-fed5-5696-b557-6c0fbc85d437';
+
+  - name: "transfer: confirm refuses legs in one account (admin)"
+    cookie: admin
+    method: PUT
+    path: /api/v1/transactions/861ad33b-5174-50aa-b7a3-762bdbfafb70/transfer
+    body: {"transaction_id": "156a6d2f-fed5-5696-b557-6c0fbc85d437"}
+    setup_sql: |
+      UPDATE entries SET account_id = '720db67d-edd7-5941-9160-d7f03e14fdac' WHERE id = '156a6d2f-fed5-5696-b557-6c0fbc85d437';
+
+  - name: "transfer: confirm the suggestion with another id (admin)"
+    cookie: admin
+    method: PUT
+    path: /api/v1/transactions/861ad33b-5174-50aa-b7a3-762bdbfafb70/transfer
+    body: {"transaction_id": "2fcc84e4-db17-412a-b215-d533ce64dc13"}
+
+  - name: "transfer: confirm the suggestion with an upper-case id (admin)"
+    cookie: admin
+    method: PUT
+    path: /api/v1/transactions/861ad33b-5174-50aa-b7a3-762bdbfafb70/transfer
+    body: {"transaction_id": "156A6D2F-FED5-5696-B557-6C0FBC85D437"}
+
+  - name: "transfer: confirm an already confirmed transfer (admin)"
+    cookie: admin
+    method: PUT
+    path: /api/v1/transactions/861ad33b-5174-50aa-b7a3-762bdbfafb70/transfer
+    body: {"transaction_id": "156a6d2f-fed5-5696-b557-6c0fbc85d437"}
+    setup_sql: *confirmed_transfer
+
+  - name: "transfer: member may not confirm with a read-only side (member)"
+    cookie: member
+    method: PUT
+    path: /api/v1/transactions/861ad33b-5174-50aa-b7a3-762bdbfafb70/transfer
+    body: {"transaction_id": "156a6d2f-fed5-5696-b557-6c0fbc85d437"}
+
+  - name: "transfer: member confirms with a read_write share refused (member)"
+    cookie: member
+    method: PUT
+    path: /api/v1/transactions/861ad33b-5174-50aa-b7a3-762bdbfafb70/transfer
+    body: {"transaction_id": "156a6d2f-fed5-5696-b557-6c0fbc85d437"}
+    setup_sql: |
+      UPDATE account_shares SET permission = 'read_write' WHERE account_id = 'd39209a6-df5b-5a21-aab2-21641a771c60';
+
+  - name: "transfer: member confirms with full control on both (member)"
+    cookie: member
+    method: PUT
+    path: /api/v1/transactions/861ad33b-5174-50aa-b7a3-762bdbfafb70/transfer
+    body: {"transaction_id": "156a6d2f-fed5-5696-b557-6c0fbc85d437"}
+    setup_sql: |
+      UPDATE account_shares SET permission = 'full_control' WHERE account_id = 'd39209a6-df5b-5a21-aab2-21641a771c60';
+
+  - name: "transfer: member may not link from a read-only account (member)"
+    cookie: member
+    method: PUT
+    path: /api/v1/transactions/156a6d2f-fed5-5696-b557-6c0fbc85d437/transfer
+    body: {"transaction_id": "861ad33b-5174-50aa-b7a3-762bdbfafb70"}
+
+  # PUT /transactions/{id}/transfer: picking the other side
+  - name: "transfer: link a candidate from the outflow (admin)"
+    cookie: admin
+    method: PUT
+    path: /api/v1/transactions/c0aba60e-5963-4528-b19b-4bcff0a2a048/transfer
+    body: {"transaction_id": "2fcc84e4-db17-412a-b215-d533ce64dc13"}
+
+  - name: "transfer: link a candidate from the inflow (admin)"
+    cookie: admin
+    method: PUT
+    path: /api/v1/transactions/2fcc84e4-db17-412a-b215-d533ce64dc13/transfer
+    body: {"transaction_id": "c0aba60e-5963-4528-b19b-4bcff0a2a048"}
+
+  - name: "transfer: link a candidate into a credit card is a payment (admin)"
+    cookie: admin
+    method: PUT
+    path: /api/v1/transactions/c0aba60e-5963-4528-b19b-4bcff0a2a048/transfer
+    body: {"transaction_id": "2fcc84e4-db17-412a-b215-d533ce64dc13"}
+    setup_sql: |
+      UPDATE entries SET account_id = 'd39209a6-df5b-5a21-aab2-21641a771c60' WHERE id = '2fcc84e4-db17-412a-b215-d533ce64dc13';
+
+  - name: "transfer: link a rejected candidate (admin)"
+    cookie: admin
+    method: PUT
+    path: /api/v1/transactions/c0aba60e-5963-4528-b19b-4bcff0a2a048/transfer
+    body: {"transaction_id": "2fcc84e4-db17-412a-b215-d533ce64dc13"}
+    setup_sql: |
+      INSERT INTO rejected_transfers (id, inflow_transaction_id, outflow_transaction_id, created_at, updated_at) VALUES
+        ('4e100000-0000-4000-8000-000000000001', '96594fb5-fe30-479a-bfeb-738dc507aa9a', '5dfe284c-efc2-4dad-86b3-92d892275506', now(), now());
+
+  - name: "transfer: link a candidate in another currency (admin)"
+    cookie: admin
+    method: PUT
+    path: /api/v1/transactions/c0aba60e-5963-4528-b19b-4bcff0a2a048/transfer
+    body: {"transaction_id": "2fcc84e4-db17-412a-b215-d533ce64dc13"}
+    setup_sql: |
+      UPDATE entries SET currency = 'EUR', amount = -230 WHERE id = '2fcc84e4-db17-412a-b215-d533ce64dc13';
+      INSERT INTO exchange_rates (id, from_currency, to_currency, rate, date, created_at, updated_at) VALUES
+        ('e8000000-0000-4000-8000-000000000001', 'USD', 'EUR', 0.92, '2026-12-22', now(), now());
+
+  - name: "transfer: link a pending entry (admin)"
+    cookie: admin
+    method: PUT
+    path: /api/v1/transactions/c0aba60e-5963-4528-b19b-4bcff0a2a048/transfer
+    body: {"transaction_id": "2fcc84e4-db17-412a-b215-d533ce64dc13"}
+    setup_sql: |
+      UPDATE transactions SET extra = '{"enable_banking": {"pending": true}}' WHERE id = '96594fb5-fe30-479a-bfeb-738dc507aa9a';
+
+  - name: "transfer: link a non-candidate (admin)"
+    cookie: admin
+    method: PUT
+    path: /api/v1/transactions/c0aba60e-5963-4528-b19b-4bcff0a2a048/transfer
+    body: {"transaction_id": "95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b"}
+
+  - name: "transfer: link a candidate by an upper-case id (admin)"
+    cookie: admin
+    method: PUT
+    path: /api/v1/transactions/c0aba60e-5963-4528-b19b-4bcff0a2a048/transfer
+    body: {"transaction_id": "2FCC84E4-DB17-412A-B215-D533CE64DC13"}
+
+  - name: "transfer: link an empty id (admin)"
+    cookie: admin
+    method: PUT
+    path: /api/v1/transactions/c0aba60e-5963-4528-b19b-4bcff0a2a048/transfer
+    body: {"transaction_id": ""}
+
+  - name: "transfer: link a candidate in an unshared account (member)"
+    cookie: member
+    method: PUT
+    path: /api/v1/transactions/c0aba60e-5963-4528-b19b-4bcff0a2a048/transfer
+    body: {"transaction_id": "2fcc84e4-db17-412a-b215-d533ce64dc13"}
+
+  - name: "transfer: link a candidate with full control on both (member)"
+    cookie: member
+    method: PUT
+    path: /api/v1/transactions/c0aba60e-5963-4528-b19b-4bcff0a2a048/transfer
+    body: {"transaction_id": "2fcc84e4-db17-412a-b215-d533ce64dc13"}
+    setup_sql: |
+      INSERT INTO account_shares (id, account_id, user_id, permission, include_in_finances, created_at, updated_at) VALUES
+        ('5a000000-0000-4000-8000-000000000001', '11dfb81d-1a81-52ef-a94f-2fffd93f8e25', 'd89a82f3-8140-56df-95b8-e286c0cf8e8e', 'full_control', true, now(), now());
+
+  - name: "transfer: link a split part (admin)"
+    cookie: admin
+    method: PUT
+    path: /api/v1/transactions/5b1e0000-0000-4000-8000-0000000000e1/transfer
+    body: {"account_id": "e78f39ef-f10d-543b-bcb0-783bc9c18cd9"}
+    setup_sql: |
+      INSERT INTO transactions (id, kind, created_at, updated_at) VALUES
+        ('5b1e0000-0000-4000-8000-000000000001', 'standard', now(), now()),
+        ('5b1e0000-0000-4000-8000-000000000002', 'standard', now(), now());
+      INSERT INTO entries (id, account_id, amount, currency, date, entryable_id, entryable_type, name, parent_entry_id, created_at, updated_at) VALUES
+        ('5b1e0000-0000-4000-8000-0000000000e1', '720db67d-edd7-5941-9160-d7f03e14fdac', 100, 'USD', '2026-12-22', '5b1e0000-0000-4000-8000-000000000001', 'Transaction', 'Part one', 'c0aba60e-5963-4528-b19b-4bcff0a2a048', now(), now()),
+        ('5b1e0000-0000-4000-8000-0000000000e2', '720db67d-edd7-5941-9160-d7f03e14fdac', 150, 'USD', '2026-12-22', '5b1e0000-0000-4000-8000-000000000002', 'Transaction', 'Part two', 'c0aba60e-5963-4528-b19b-4bcff0a2a048', now(), now());
+      UPDATE entries SET excluded = true WHERE id = 'c0aba60e-5963-4528-b19b-4bcff0a2a048';
+
+  - name: "transfer: link a split parent (admin)"
+    cookie: admin
+    method: PUT
+    path: /api/v1/transactions/c0aba60e-5963-4528-b19b-4bcff0a2a048/transfer
+    body: {"transaction_id": "2fcc84e4-db17-412a-b215-d533ce64dc13"}
+    setup_sql: |
+      INSERT INTO transactions (id, kind, created_at, updated_at) VALUES
+        ('5b1e0000-0000-4000-8000-000000000001', 'standard', now(), now());
+      INSERT INTO entries (id, account_id, amount, currency, date, entryable_id, entryable_type, name, parent_entry_id, created_at, updated_at) VALUES
+        ('5b1e0000-0000-4000-8000-0000000000e1', '720db67d-edd7-5941-9160-d7f03e14fdac', 250, 'USD', '2026-12-22', '5b1e0000-0000-4000-8000-000000000001', 'Transaction', 'Part one', 'c0aba60e-5963-4528-b19b-4bcff0a2a048', now(), now());
+
+  # PUT /transactions/{id}/transfer: adding the other side to an account
+  - name: "transfer: add the other side to savings (admin)"
+    cookie: admin
+    method: PUT
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b/transfer
+    body: {"account_id": "e78f39ef-f10d-543b-bcb0-783bc9c18cd9"}
+
+  - name: "transfer: add the other side to a credit card (admin)"
+    cookie: admin
+    method: PUT
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b/transfer
+    body: {"account_id": "d39209a6-df5b-5a21-aab2-21641a771c60"}
+
+  - name: "transfer: add the other side to a loan (admin)"
+    cookie: admin
+    method: PUT
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b/transfer
+    body: {"account_id": "31c59c3c-28bf-5aad-8fd6-6f8e79e846c7"}
+
+  - name: "transfer: add the outflow side for an inflow (admin)"
+    cookie: admin
+    method: PUT
+    path: /api/v1/transactions/2fcc84e4-db17-412a-b215-d533ce64dc13/transfer
+    body: {"account_id": "720db67d-edd7-5941-9160-d7f03e14fdac"}
+
+  - name: "transfer: add the other side with null transaction_id, upper-case account (admin)"
+    cookie: admin
+    method: PUT
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b/transfer
+    body: {"transaction_id": null, "account_id": "E78F39EF-F10D-543B-BCB0-783BC9C18CD9"}
+
+  # A future-dated side is not compared: both sides get the same date, so
+  # their two EntryScheduledSyncJobs share a run time and Sidekiq orders them
+  # by their (random) payloads.
+  - name: "transfer: add the other side in another currency (admin)"
+    cookie: admin
+    method: PUT
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b/transfer
+    body: {"account_id": "e78f39ef-f10d-543b-bcb0-783bc9c18cd9"}
+    setup_sql: |
+      UPDATE entries SET currency = 'EUR', amount = 12.3456 WHERE id = '95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b';
+
+  - name: "transfer: add the other side of a pending entry (admin)"
+    cookie: admin
+    method: PUT
+    path: /api/v1/transactions/d0b10000-0000-4000-8000-0000000000e1/transfer
+    body: {"account_id": "e78f39ef-f10d-543b-bcb0-783bc9c18cd9"}
+    setup_sql: *pending_entry
+
+  - name: "transfer: add the other side in the time zone of the family (admin)"
+    cookie: admin
+    method: PUT
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b/transfer
+    body: {"account_id": "e78f39ef-f10d-543b-bcb0-783bc9c18cd9"}
+    setup_sql: |
+      UPDATE families SET timezone = 'Pacific/Auckland' WHERE id = '0b631e3a-088a-52b3-a227-d61eba1c12fd';
+
+  - name: "transfer: add the other side to a draft account (admin)"
+    cookie: admin
+    method: PUT
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b/transfer
+    body: {"account_id": "e78f39ef-f10d-543b-bcb0-783bc9c18cd9"}
+    setup_sql: |
+      UPDATE accounts SET status = 'draft' WHERE id = 'e78f39ef-f10d-543b-bcb0-783bc9c18cd9';
+
+  - name: "transfer: add the other side to a disabled account (admin)"
+    cookie: admin
+    method: PUT
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b/transfer
+    body: {"account_id": "e78f39ef-f10d-543b-bcb0-783bc9c18cd9"}
+    setup_sql: |
+      UPDATE accounts SET status = 'disabled' WHERE id = 'e78f39ef-f10d-543b-bcb0-783bc9c18cd9';
+
+  - name: "transfer: add the other side to its own account (admin)"
+    cookie: admin
+    method: PUT
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b/transfer
+    body: {"account_id": "720db67d-edd7-5941-9160-d7f03e14fdac"}
+
+  - name: "transfer: add the other side to another family's account (admin)"
+    cookie: admin
+    method: PUT
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b/transfer
+    body: {"account_id": "0e9b2c5a-1111-4222-8333-444455556666"}
+
+  - name: "transfer: add the other side to a malformed account id (admin)"
+    cookie: admin
+    method: PUT
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b/transfer
+    body: {"account_id": "savings"}
+
+  - name: "transfer: add the other side to a transfer leg (admin)"
+    cookie: admin
+    method: PUT
+    path: /api/v1/transactions/861ad33b-5174-50aa-b7a3-762bdbfafb70/transfer
+    body: {"account_id": "e78f39ef-f10d-543b-bcb0-783bc9c18cd9"}
+
+  - name: "transfer: add the other side to a read-only account (member)"
+    cookie: member
+    method: PUT
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b/transfer
+    body: {"account_id": "d39209a6-df5b-5a21-aab2-21641a771c60"}
+
+  - name: "transfer: add the other side to an unshared account (member)"
+    cookie: member
+    method: PUT
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b/transfer
+    body: {"account_id": "e78f39ef-f10d-543b-bcb0-783bc9c18cd9"}
+
+  - name: "transfer: add the other side to a full-control account (member)"
+    cookie: member
+    method: PUT
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b/transfer
+    body: {"account_id": "d39209a6-df5b-5a21-aab2-21641a771c60"}
+    setup_sql: |
+      UPDATE account_shares SET permission = 'full_control' WHERE account_id = 'd39209a6-df5b-5a21-aab2-21641a771c60';
+
+  # PUT /transactions/{id}/transfer: refused requests
+  - name: "transfer: both ids (admin)"
+    cookie: admin
+    method: PUT
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b/transfer
+    body: {"transaction_id": "2fcc84e4-db17-412a-b215-d533ce64dc13", "account_id": "e78f39ef-f10d-543b-bcb0-783bc9c18cd9"}
+
+  - name: "transfer: no id (admin)"
+    cookie: admin
+    method: PUT
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b/transfer
+    body: {}
+
+  - name: "transfer: an id that is a number (admin)"
+    cookie: admin
+    method: PUT
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b/transfer
+    body: {"account_id": 12}
+
+  - name: "transfer: an id that is a list (admin)"
+    cookie: admin
+    method: PUT
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b/transfer
+    body: {"transaction_id": ["2fcc84e4-db17-412a-b215-d533ce64dc13"]}
+
+  - name: "transfer: link on a read-only share (member)"
+    cookie: member
+    method: PUT
+    path: /api/v1/transactions/156a6d2f-fed5-5696-b557-6c0fbc85d437/transfer
+    body: {}
+
+  - name: "transfer: link on an unshared account (member)"
+    cookie: member
+    method: PUT
+    path: /api/v1/transactions/2fcc84e4-db17-412a-b215-d533ce64dc13/transfer
+    body: {"account_id": "720db67d-edd7-5941-9160-d7f03e14fdac"}
+
+  - name: "transfer: link not found (admin)"
+    cookie: admin
+    method: PUT
+    path: /api/v1/transactions/0e9b2c5a-1111-4222-8333-444455556666/transfer
+    body: {"account_id": "e78f39ef-f10d-543b-bcb0-783bc9c18cd9"}
+
+  - name: "transfer: link malformed id (admin)"
+    cookie: admin
+    method: PUT
+    path: /api/v1/transactions/not-a-uuid/transfer
+    body: {"account_id": "e78f39ef-f10d-543b-bcb0-783bc9c18cd9"}
+
+  - name: "transfer: link a valuation entry (admin)"
+    cookie: admin
+    method: PUT
+    path: /api/v1/transactions/1932a610-0e46-5df3-813e-93f969818a38/transfer
+    body: {"account_id": "e78f39ef-f10d-543b-bcb0-783bc9c18cd9"}
+
+  - name: "transfer: link without a CSRF token (admin)"
+    cookie: admin
+    method: PUT
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b/transfer
+    body: {"account_id": "e78f39ef-f10d-543b-bcb0-783bc9c18cd9"}
+    headers: {"X-CSRF-Token": ""}
+
+  - name: "transfer: link without any cookie (admin)"
+    cookie: admin
+    method: PUT
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b/transfer
+    body: {"account_id": "e78f39ef-f10d-543b-bcb0-783bc9c18cd9"}
+    drop_cookies: ["session_token", "_sure_session"]
+
+  # DELETE /transactions/{id}/transfer
+  - name: "transfer: reject the suggestion (admin)"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/transactions/861ad33b-5174-50aa-b7a3-762bdbfafb70/transfer
+
+  - name: "transfer: reject a suggestion already rejected once (admin)"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/transactions/156a6d2f-fed5-5696-b557-6c0fbc85d437/transfer
+    setup_sql: |
+      INSERT INTO rejected_transfers (id, inflow_transaction_id, outflow_transaction_id, created_at, updated_at) VALUES
+        ('4e100000-0000-4000-8000-000000000001', '156a6d2f-fed5-5696-b557-6c0fbc85d437', '861ad33b-5174-50aa-b7a3-762bdbfafb70', now(), now());
+
+  - name: "transfer: unlink a confirmed transfer releases both legs (admin)"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/transactions/861ad33b-5174-50aa-b7a3-762bdbfafb70/transfer
+    setup_sql: *confirmed_transfer
+
+  - name: "transfer: unlink with a fee deletes it and syncs its account (admin)"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/transactions/156a6d2f-fed5-5696-b557-6c0fbc85d437/transfer
+    setup_sql: |
+      UPDATE transfers SET status = 'confirmed' WHERE id = 'aa67c98c-d81f-5a9c-b0bc-26caa0051aea';
+      UPDATE transactions SET kind = 'cc_payment' WHERE id = '861ad33b-5174-50aa-b7a3-762bdbfafb70';
+      UPDATE transactions SET kind = 'funds_movement' WHERE id = '156a6d2f-fed5-5696-b557-6c0fbc85d437';
+      INSERT INTO transactions (id, kind, transfer_id, created_at, updated_at) VALUES
+        ('fee00000-0000-4000-8000-000000000001', 'standard', 'aa67c98c-d81f-5a9c-b0bc-26caa0051aea', now(), now());
+      INSERT INTO entries (id, account_id, amount, currency, date, entryable_id, entryable_type, name, created_at, updated_at) VALUES
+        ('fee00000-0000-4000-8000-0000000000e1', 'e78f39ef-f10d-543b-bcb0-783bc9c18cd9', 2, 'USD', '2026-12-20', 'fee00000-0000-4000-8000-000000000001', 'Transaction', 'Transfer fee', now(), now());
+      INSERT INTO taggings (id, tag_id, taggable_id, taggable_type, created_at, updated_at) VALUES
+        ('fee00000-0000-4000-8000-0000000000a1', 'b6a70f99-d077-5de1-8522-725ced0fdfbb', 'fee00000-0000-4000-8000-000000000001', 'Transaction', now(), now());
+
+  - name: "transfer: unlink a transfer with an unshared leg (member)"
+    cookie: member
+    method: DELETE
+    path: /api/v1/transactions/c0aba60e-5963-4528-b19b-4bcff0a2a048/transfer
+    setup_sql: *connected_transfer
+
+  - name: "transfer: unlink from the read-only leg (member)"
+    cookie: member
+    method: DELETE
+    path: /api/v1/transactions/156a6d2f-fed5-5696-b557-6c0fbc85d437/transfer
+    setup_sql: *confirmed_transfer
+
+  - name: "transfer: unlink with a fee in an unshared account (member)"
+    cookie: member
+    method: DELETE
+    path: /api/v1/transactions/861ad33b-5174-50aa-b7a3-762bdbfafb70/transfer
+    setup_sql: *savings_fee
+
+  - name: "transfer: unlink with both legs read-only (member)"
+    cookie: member
+    method: DELETE
+    path: /api/v1/transactions/156a6d2f-fed5-5696-b557-6c0fbc85d437/transfer
+    setup_sql: |
+      UPDATE account_shares SET permission = 'read_only' WHERE account_id = '720db67d-edd7-5941-9160-d7f03e14fdac';
+
+  - name: "transfer: dismiss the hint (admin)"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/transactions/c0aba60e-5963-4528-b19b-4bcff0a2a048/transfer
+
+  - name: "transfer: dismiss the hint from the inflow (admin)"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/transactions/2fcc84e4-db17-412a-b215-d533ce64dc13/transfer
+
+  - name: "transfer: dismiss a hint with two pairs (admin)"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/transactions/c0aba60e-5963-4528-b19b-4bcff0a2a048/transfer
+    setup_sql: |
+      INSERT INTO transactions (id, kind, created_at, updated_at) VALUES ('a2000000-0000-4000-8000-000000000001', 'standard', now(), now());
+      INSERT INTO entries (id, account_id, amount, currency, date, entryable_id, entryable_type, name, created_at, updated_at) VALUES
+        ('a2000000-0000-4000-8000-0000000000e1', 'e78f39ef-f10d-543b-bcb0-783bc9c18cd9', -250, 'USD', '2026-12-21', 'a2000000-0000-4000-8000-000000000001', 'Transaction', 'Into savings', now(), now());
+
+  - name: "transfer: no hint across categories (admin)"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/transactions/c0aba60e-5963-4528-b19b-4bcff0a2a048/transfer
+    setup_sql: |
+      UPDATE transactions SET category_id = 'b9e1e220-a3e4-539f-81ee-03ef49f1b64b' WHERE id = '5dfe284c-efc2-4dad-86b3-92d892275506';
+
+  - name: "transfer: no hint to an unshared account (member)"
+    cookie: member
+    method: DELETE
+    path: /api/v1/transactions/c0aba60e-5963-4528-b19b-4bcff0a2a048/transfer
+
+  - name: "transfer: unlink what isn't linked (admin)"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/transactions/95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b/transfer
+
+  - name: "transfer: unlink a transfer-kind transaction without a transfer (admin)"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/transactions/c0aba60e-5963-4528-b19b-4bcff0a2a048/transfer
+    setup_sql: |
+      UPDATE transactions SET kind = 'funds_movement' WHERE id = '5dfe284c-efc2-4dad-86b3-92d892275506';
+
+  - name: "transfer: unlink on a read-only share without a transfer (member)"
+    cookie: member
+    method: DELETE
+    path: /api/v1/transactions/156a6d2f-fed5-5696-b557-6c0fbc85d437/transfer
+    setup_sql: |
+      DELETE FROM transfers WHERE id = 'aa67c98c-d81f-5a9c-b0bc-26caa0051aea';
+
+  - name: "transfer: unlink on an unshared account (member)"
+    cookie: member
+    method: DELETE
+    path: /api/v1/transactions/2fcc84e4-db17-412a-b215-d533ce64dc13/transfer
+
+  - name: "transfer: unlink not found (admin)"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/transactions/0e9b2c5a-1111-4222-8333-444455556666/transfer
+
+  - name: "transfer: unlink malformed id (admin)"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/transactions/not-a-uuid/transfer
+
+  - name: "transfer: unlink without a CSRF token (admin)"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/transactions/861ad33b-5174-50aa-b7a3-762bdbfafb70/transfer
+    headers: {"X-CSRF-Token": ""}
+
+  - name: "transfer: unlink without any cookie (admin)"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/transactions/861ad33b-5174-50aa-b7a3-762bdbfafb70/transfer
+    drop_cookies: ["session_token", "_sure_session"]
+
+  # POST /transactions/{id}/merge
+  - name: "merge: into the suggested entry (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/transactions/d0b10000-0000-4000-8000-0000000000e1/merge
+    body: {"into_id": "95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b"}
+    setup_sql: *pending_entry
+
+  - name: "merge: into another booked entry (member)"
+    cookie: member
+    method: POST
+    path: /api/v1/transactions/d0b10000-0000-4000-8000-0000000000e1/merge
+    body: {"into_id": "c0aba60e-5963-4528-b19b-4bcff0a2a048"}
+    setup_sql: *pending_entry
+
+  - name: "merge: into an upper-case id (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/transactions/d0b10000-0000-4000-8000-0000000000e1/merge
+    body: {"into_id": "95BD23E2-D6B8-5FF8-8F8C-E4BDB366A28B"}
+    setup_sql: *pending_entry
+
+  - name: "merge: into a user-modified entry keeps its date and category (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/transactions/d0b10000-0000-4000-8000-0000000000e1/merge
+    body: {"into_id": "95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b"}
+    setup_sql: |
+      INSERT INTO transactions (id, kind, category_id, extra, created_at, updated_at) VALUES
+        ('d0b10000-0000-4000-8000-000000000001', 'standard', 'b9e1e220-a3e4-539f-81ee-03ef49f1b64b', '{"enable_banking": {"pending": true}}', now(), now());
+      INSERT INTO entries (id, account_id, amount, currency, date, entryable_id, entryable_type, name, notes, external_id, source, created_at, updated_at) VALUES
+        ('d0b10000-0000-4000-8000-0000000000e1', '720db67d-edd7-5941-9160-d7f03e14fdac', 10, 'USD', '2026-12-20', 'd0b10000-0000-4000-8000-000000000001', 'Transaction', 'STARBUCKS PENDING', 'Receipt kept', 'eb-pending-1', 'enable_banking', now(), now());
+      UPDATE entries SET user_modified = true, notes = 'Coffee' WHERE id = '95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b';
+
+  - name: "merge: legacy merge record, notes already there (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/transactions/d0b10000-0000-4000-8000-0000000000e1/merge
+    body: {"into_id": "95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b"}
+    setup_sql: |
+      INSERT INTO transactions (id, kind, extra, created_at, updated_at) VALUES
+        ('d0b10000-0000-4000-8000-000000000001', 'standard', '{"enable_banking": {"pending": "true"}}', now(), now());
+      INSERT INTO entries (id, account_id, amount, currency, date, entryable_id, entryable_type, name, notes, external_id, created_at, updated_at) VALUES
+        ('d0b10000-0000-4000-8000-0000000000e1', '720db67d-edd7-5941-9160-d7f03e14fdac', 10, 'USD', '2026-12-22', 'd0b10000-0000-4000-8000-000000000001', 'Transaction', 'STARBUCKS PENDING', E'Order 123\n\nPaid by card', 'eb-pending-1', now(), now());
+      UPDATE transactions SET extra = '{"manual_merge": {"merged_from_entry_id": "x", "merged_from_external_id": "y", "merged_at": "2026-01-01T00:00:00Z", "source": null}}' WHERE id = 'aa67c98c-d81f-5a9c-b0bc-26caa0051aea';
+      UPDATE entries SET notes = E'Lunch\n\nOrder 123\n\n Paid by card ', user_modified = true WHERE id = '95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b';
+
+  - name: "merge: notes that only start the same are added (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/transactions/d0b10000-0000-4000-8000-0000000000e1/merge
+    body: {"into_id": "95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b"}
+    setup_sql: |
+      INSERT INTO transactions (id, kind, extra, created_at, updated_at) VALUES
+        ('d0b10000-0000-4000-8000-000000000001', 'standard', '{"enable_banking": {"pending": true}, "manual_merge": [{"merged_from_entry_id": "x"}]}', now(), now());
+      INSERT INTO entries (id, account_id, amount, currency, date, entryable_id, entryable_type, name, notes, external_id, created_at, updated_at) VALUES
+        ('d0b10000-0000-4000-8000-0000000000e1', '720db67d-edd7-5941-9160-d7f03e14fdac', 10, 'USD', '2026-12-22', 'd0b10000-0000-4000-8000-000000000001', 'Transaction', 'STARBUCKS PENDING', 'Order 123', '  ', now(), now());
+      UPDATE transactions SET extra = '{"manual_merge": [{"merged_from_entry_id": "x"}]}' WHERE id = 'aa67c98c-d81f-5a9c-b0bc-26caa0051aea';
+      UPDATE entries SET notes = E'Order 1234\n\n\n' WHERE id = '95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b';
+
+  - name: "merge: into an excluded entry with AI category (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/transactions/d0b10000-0000-4000-8000-0000000000e1/merge
+    body: {"into_id": "c0aba60e-5963-4528-b19b-4bcff0a2a048"}
+    setup_sql: |
+      INSERT INTO transactions (id, kind, category_id, extra, created_at, updated_at) VALUES
+        ('d0b10000-0000-4000-8000-000000000001', 'standard', 'b9e1e220-a3e4-539f-81ee-03ef49f1b64b', '{"enable_banking": {"pending": true}}', now(), now());
+      INSERT INTO entries (id, account_id, amount, currency, date, entryable_id, entryable_type, name, external_id, source, created_at, updated_at) VALUES
+        ('d0b10000-0000-4000-8000-0000000000e1', '720db67d-edd7-5941-9160-d7f03e14fdac', 250, 'USD', '2027-01-02', 'd0b10000-0000-4000-8000-000000000001', 'Transaction', 'PENDING', 'eb-2', 'enable_banking', now(), now());
+      INSERT INTO data_enrichments (id, enrichable_type, enrichable_id, source, attribute_name, value, created_at, updated_at) VALUES
+        ('de000000-0000-4000-8000-000000000001', 'Transaction', '5dfe284c-efc2-4dad-86b3-92d892275506', 'ai', 'category_id', '"00af9db3-bbd2-5eb6-a7da-8054d96d1b9c"', now(), now());
+
+  - name: "merge: category flows to a booked entry, supersedes AI (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/transactions/d0b10000-0000-4000-8000-0000000000e1/merge
+    body: {"into_id": "c0aba60e-5963-4528-b19b-4bcff0a2a048"}
+    setup_sql: |
+      INSERT INTO transactions (id, kind, category_id, extra, created_at, updated_at) VALUES
+        ('d0b10000-0000-4000-8000-000000000001', 'standard', 'b9e1e220-a3e4-539f-81ee-03ef49f1b64b', '{"enable_banking": {"pending": true}}', now(), now());
+      INSERT INTO entries (id, account_id, amount, currency, date, entryable_id, entryable_type, name, created_at, updated_at) VALUES
+        ('d0b10000-0000-4000-8000-0000000000e1', '720db67d-edd7-5941-9160-d7f03e14fdac', 250, 'USD', '2027-01-02', 'd0b10000-0000-4000-8000-000000000001', 'Transaction', 'PENDING', now(), now());
+      INSERT INTO data_enrichments (id, enrichable_type, enrichable_id, source, attribute_name, value, created_at, updated_at) VALUES
+        ('de000000-0000-4000-8000-000000000001', 'Transaction', '5dfe284c-efc2-4dad-86b3-92d892275506', 'ai', 'category_id', '"00af9db3-bbd2-5eb6-a7da-8054d96d1b9c"', now(), now());
+
+  - name: "merge: a pending transfer leg releases the other leg (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/transactions/861ad33b-5174-50aa-b7a3-762bdbfafb70/merge
+    body: {"into_id": "95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b"}
+    setup_sql: |
+      UPDATE transfers SET status = 'confirmed' WHERE id = 'aa67c98c-d81f-5a9c-b0bc-26caa0051aea';
+      UPDATE transactions SET kind = 'funds_movement' WHERE id = '156a6d2f-fed5-5696-b557-6c0fbc85d437';
+      UPDATE transactions SET extra = '{"enable_banking": {"pending": 1}}' WHERE id = '861ad33b-5174-50aa-b7a3-762bdbfafb70';
+
+  - name: "merge: into an entry in another currency (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/transactions/d0b10000-0000-4000-8000-0000000000e1/merge
+    body: {"into_id": "95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b"}
+    setup_sql: |
+      INSERT INTO transactions (id, kind, extra, created_at, updated_at) VALUES
+        ('d0b10000-0000-4000-8000-000000000001', 'standard', '{"enable_banking": {"pending": true}}', now(), now());
+      INSERT INTO entries (id, account_id, amount, currency, date, entryable_id, entryable_type, name, created_at, updated_at) VALUES
+        ('d0b10000-0000-4000-8000-0000000000e1', '720db67d-edd7-5941-9160-d7f03e14fdac', 10, 'EUR', '2026-12-20', 'd0b10000-0000-4000-8000-000000000001', 'Transaction', 'PENDING', now(), now());
+
+  - name: "merge: into an entry with too many attachments (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/transactions/d0b10000-0000-4000-8000-0000000000e1/merge
+    body: {"into_id": "95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b"}
+    setup_sql: |
+      INSERT INTO transactions (id, kind, extra, created_at, updated_at) VALUES
+        ('d0b10000-0000-4000-8000-000000000001', 'standard', '{"enable_banking": {"pending": true}}', now(), now());
+      INSERT INTO entries (id, account_id, amount, currency, date, entryable_id, entryable_type, name, external_id, created_at, updated_at) VALUES
+        ('d0b10000-0000-4000-8000-0000000000e1', '720db67d-edd7-5941-9160-d7f03e14fdac', 10, 'USD', '2026-12-20', 'd0b10000-0000-4000-8000-000000000001', 'Transaction', 'PENDING', 'eb-1', now(), now());
+      INSERT INTO active_storage_blobs (id, byte_size, content_type, created_at, filename, key, service_name) VALUES
+        ('b10b0000-0000-4000-8000-000000000001', 10, 'image/png', now(), 'r1.png', 'key1', 'local'),
+        ('b10b0000-0000-4000-8000-000000000002', 10, 'image/png', now(), 'r2.png', 'key2', 'local'),
+        ('b10b0000-0000-4000-8000-000000000003', 10, 'image/png', now(), 'r3.png', 'key3', 'local'),
+        ('b10b0000-0000-4000-8000-000000000004', 10, 'image/png', now(), 'r4.png', 'key4', 'local'),
+        ('b10b0000-0000-4000-8000-000000000005', 10, 'image/png', now(), 'r5.png', 'key5', 'local'),
+        ('b10b0000-0000-4000-8000-000000000006', 10, 'image/png', now(), 'r6.png', 'key6', 'local'),
+        ('b10b0000-0000-4000-8000-000000000007', 10, 'image/png', now(), 'r7.png', 'key7', 'local'),
+        ('b10b0000-0000-4000-8000-000000000008', 10, 'image/png', now(), 'r8.png', 'key8', 'local'),
+        ('b10b0000-0000-4000-8000-000000000009', 10, 'image/png', now(), 'r9.png', 'key9', 'local'),
+        ('b10b0000-0000-4000-8000-000000000010', 10, 'image/png', now(), 'r10.png', 'key10', 'local'),
+        ('b10b0000-0000-4000-8000-000000000011', 10, 'image/png', now(), 'r11.png', 'key11', 'local');
+      INSERT INTO active_storage_attachments (id, blob_id, created_at, name, record_id, record_type) VALUES
+        ('a77a0000-0000-4000-8000-000000000001', 'b10b0000-0000-4000-8000-000000000001', now(), 'attachments', 'aa67c98c-d81f-5a9c-b0bc-26caa0051aea', 'Transaction'),
+        ('a77a0000-0000-4000-8000-000000000002', 'b10b0000-0000-4000-8000-000000000002', now(), 'attachments', 'aa67c98c-d81f-5a9c-b0bc-26caa0051aea', 'Transaction'),
+        ('a77a0000-0000-4000-8000-000000000003', 'b10b0000-0000-4000-8000-000000000003', now(), 'attachments', 'aa67c98c-d81f-5a9c-b0bc-26caa0051aea', 'Transaction'),
+        ('a77a0000-0000-4000-8000-000000000004', 'b10b0000-0000-4000-8000-000000000004', now(), 'attachments', 'aa67c98c-d81f-5a9c-b0bc-26caa0051aea', 'Transaction'),
+        ('a77a0000-0000-4000-8000-000000000005', 'b10b0000-0000-4000-8000-000000000005', now(), 'attachments', 'aa67c98c-d81f-5a9c-b0bc-26caa0051aea', 'Transaction'),
+        ('a77a0000-0000-4000-8000-000000000006', 'b10b0000-0000-4000-8000-000000000006', now(), 'attachments', 'aa67c98c-d81f-5a9c-b0bc-26caa0051aea', 'Transaction'),
+        ('a77a0000-0000-4000-8000-000000000007', 'b10b0000-0000-4000-8000-000000000007', now(), 'attachments', 'aa67c98c-d81f-5a9c-b0bc-26caa0051aea', 'Transaction'),
+        ('a77a0000-0000-4000-8000-000000000008', 'b10b0000-0000-4000-8000-000000000008', now(), 'attachments', 'aa67c98c-d81f-5a9c-b0bc-26caa0051aea', 'Transaction'),
+        ('a77a0000-0000-4000-8000-000000000009', 'b10b0000-0000-4000-8000-000000000009', now(), 'attachments', 'aa67c98c-d81f-5a9c-b0bc-26caa0051aea', 'Transaction'),
+        ('a77a0000-0000-4000-8000-000000000010', 'b10b0000-0000-4000-8000-000000000010', now(), 'attachments', 'aa67c98c-d81f-5a9c-b0bc-26caa0051aea', 'Transaction'),
+        ('a77a0000-0000-4000-8000-000000000011', 'b10b0000-0000-4000-8000-000000000011', now(), 'attachments', 'aa67c98c-d81f-5a9c-b0bc-26caa0051aea', 'Transaction');
+
+  - name: "merge: into an entry of another account (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/transactions/d0b10000-0000-4000-8000-0000000000e1/merge
+    body: {"into_id": "2fcc84e4-db17-412a-b215-d533ce64dc13"}
+    setup_sql: *pending_entry
+
+  - name: "merge: into itself (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/transactions/d0b10000-0000-4000-8000-0000000000e1/merge
+    body: {"into_id": "d0b10000-0000-4000-8000-0000000000e1"}
+    setup_sql: *pending_entry
+
+  - name: "merge: into a split part (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/transactions/d0b10000-0000-4000-8000-0000000000e1/merge
+    body: {"into_id": "5b1e0000-0000-4000-8000-0000000000e1"}
+    setup_sql: |
+      INSERT INTO transactions (id, kind, extra, created_at, updated_at) VALUES
+        ('d0b10000-0000-4000-8000-000000000001', 'standard', '{"enable_banking": {"pending": true}}', now(), now()),
+        ('5b1e0000-0000-4000-8000-000000000001', 'standard', '{}', now(), now());
+      INSERT INTO entries (id, account_id, amount, currency, date, entryable_id, entryable_type, name, parent_entry_id, created_at, updated_at) VALUES
+        ('d0b10000-0000-4000-8000-0000000000e1', '720db67d-edd7-5941-9160-d7f03e14fdac', 10, 'USD', '2026-12-20', 'd0b10000-0000-4000-8000-000000000001', 'Transaction', 'PENDING', NULL, now(), now()),
+        ('5b1e0000-0000-4000-8000-0000000000e1', '720db67d-edd7-5941-9160-d7f03e14fdac', 250, 'USD', '2026-12-22', '5b1e0000-0000-4000-8000-000000000001', 'Transaction', 'Part', 'c0aba60e-5963-4528-b19b-4bcff0a2a048', now(), now());
+
+  - name: "merge: into another pending entry (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/transactions/d0b10000-0000-4000-8000-0000000000e1/merge
+    body: {"into_id": "95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b"}
+    setup_sql: |
+      INSERT INTO transactions (id, kind, extra, created_at, updated_at) VALUES
+        ('d0b10000-0000-4000-8000-000000000001', 'standard', '{"enable_banking": {"pending": true}}', now(), now());
+      INSERT INTO entries (id, account_id, amount, currency, date, entryable_id, entryable_type, name, created_at, updated_at) VALUES
+        ('d0b10000-0000-4000-8000-0000000000e1', '720db67d-edd7-5941-9160-d7f03e14fdac', 10, 'USD', '2026-12-20', 'd0b10000-0000-4000-8000-000000000001', 'Transaction', 'PENDING', now(), now());
+      UPDATE transactions SET extra = '{"enable_banking": {"pending": "yes"}}' WHERE id = 'aa67c98c-d81f-5a9c-b0bc-26caa0051aea';
+
+  - name: "merge: a booked entry (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/transactions/c0aba60e-5963-4528-b19b-4bcff0a2a048/merge
+    body: {"into_id": "95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b"}
+
+  - name: "merge: a booked entry with a number for into_id (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/transactions/c0aba60e-5963-4528-b19b-4bcff0a2a048/merge
+    body: {"into_id": 5}
+
+  - name: "merge: without into_id (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/transactions/d0b10000-0000-4000-8000-0000000000e1/merge
+    body: {}
+    setup_sql: *pending_entry
+
+  - name: "merge: a malformed into_id (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/transactions/d0b10000-0000-4000-8000-0000000000e1/merge
+    body: {"into_id": "nope"}
+    setup_sql: *pending_entry
+
+  - name: "merge: a pending split part (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/transactions/5b1e0000-0000-4000-8000-0000000000e1/merge
+    body: {"into_id": "95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b"}
+    setup_sql: |
+      INSERT INTO transactions (id, kind, extra, created_at, updated_at) VALUES
+        ('5b1e0000-0000-4000-8000-000000000001', 'standard', '{"enable_banking": {"pending": true}}', now(), now());
+      INSERT INTO entries (id, account_id, amount, currency, date, entryable_id, entryable_type, name, parent_entry_id, created_at, updated_at) VALUES
+        ('5b1e0000-0000-4000-8000-0000000000e1', '720db67d-edd7-5941-9160-d7f03e14fdac', 250, 'USD', '2026-12-22', '5b1e0000-0000-4000-8000-000000000001', 'Transaction', 'Part', 'c0aba60e-5963-4528-b19b-4bcff0a2a048', now(), now());
+
+  - name: "merge: on a read-only share (member)"
+    cookie: member
+    method: POST
+    path: /api/v1/transactions/d0b10000-0000-4000-8000-0000000000e1/merge
+    body: {"into_id": "nope"}
+    setup_sql: |
+      INSERT INTO transactions (id, kind, extra, created_at, updated_at) VALUES
+        ('d0b10000-0000-4000-8000-000000000001', 'standard', '{"enable_banking": {"pending": true}}', now(), now());
+      INSERT INTO entries (id, account_id, amount, currency, date, entryable_id, entryable_type, name, created_at, updated_at) VALUES
+        ('d0b10000-0000-4000-8000-0000000000e1', 'd39209a6-df5b-5a21-aab2-21641a771c60', 10, 'USD', '2026-12-20', 'd0b10000-0000-4000-8000-000000000001', 'Transaction', 'PENDING', now(), now());
+
+  - name: "merge: on an unshared account (member)"
+    cookie: member
+    method: POST
+    path: /api/v1/transactions/2fcc84e4-db17-412a-b215-d533ce64dc13/merge
+    body: {"into_id": "95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b"}
+
+  - name: "merge: not found (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/transactions/0e9b2c5a-1111-4222-8333-444455556666/merge
+    body: {"into_id": "95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b"}
+
+  - name: "merge: malformed id (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/transactions/not-a-uuid/merge
+    body: {"into_id": "95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b"}
+
+  - name: "merge: without a CSRF token (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/transactions/d0b10000-0000-4000-8000-0000000000e1/merge
+    body: {"into_id": "95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b"}
+    headers: {"X-CSRF-Token": ""}
+    setup_sql: *pending_entry
+
+  - name: "merge: without any cookie (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/transactions/d0b10000-0000-4000-8000-0000000000e1/merge
+    body: {"into_id": "95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b"}
+    drop_cookies: ["session_token", "_sure_session"]
+    setup_sql: *pending_entry
+
+  # POST /transactions/{id}/dismiss_duplicate
+  - name: "dismiss: the suggested duplicate (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/transactions/d0b10000-0000-4000-8000-0000000000e1/dismiss_duplicate
+    setup_sql: *pending_entry
+
+  - name: "dismiss: the suggested duplicate (member)"
+    cookie: member
+    method: POST
+    path: /api/v1/transactions/d0b10000-0000-4000-8000-0000000000e1/dismiss_duplicate
+    body: {}
+    setup_sql: *pending_entry
+
+  - name: "dismiss: one dismissed already (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/transactions/d0b10000-0000-4000-8000-0000000000e1/dismiss_duplicate
+    setup_sql: |
+      INSERT INTO transactions (id, kind, extra, created_at, updated_at) VALUES
+        ('d0b10000-0000-4000-8000-000000000001', 'standard', '{"enable_banking": {"pending": true}, "potential_posted_match": {"entry_id": "95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b", "dismissed": true}}', now(), now());
+      INSERT INTO entries (id, account_id, amount, currency, date, entryable_id, entryable_type, name, created_at, updated_at) VALUES
+        ('d0b10000-0000-4000-8000-0000000000e1', '720db67d-edd7-5941-9160-d7f03e14fdac', 10, 'USD', '2026-12-20', 'd0b10000-0000-4000-8000-000000000001', 'Transaction', 'PENDING', now(), now());
+
+  - name: "dismiss: a suggestion on a booked entry (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/transactions/c0aba60e-5963-4528-b19b-4bcff0a2a048/dismiss_duplicate
+    setup_sql: |
+      UPDATE transactions SET extra = '{"potential_posted_match": {"entry_id": "95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b", "dismissed": "true"}}' WHERE id = '5dfe284c-efc2-4dad-86b3-92d892275506';
+
+  - name: "dismiss: no suggestion (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/transactions/c0aba60e-5963-4528-b19b-4bcff0a2a048/dismiss_duplicate
+
+  - name: "dismiss: an empty suggestion (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/transactions/c0aba60e-5963-4528-b19b-4bcff0a2a048/dismiss_duplicate
+    setup_sql: |
+      UPDATE transactions SET extra = '{"potential_posted_match": {}}' WHERE id = '5dfe284c-efc2-4dad-86b3-92d892275506';
+
+  - name: "dismiss: a suggestion that is false (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/transactions/c0aba60e-5963-4528-b19b-4bcff0a2a048/dismiss_duplicate
+    setup_sql: |
+      UPDATE transactions SET extra = '{"potential_posted_match": false}' WHERE id = '5dfe284c-efc2-4dad-86b3-92d892275506';
+
+  - name: "dismiss: extra that is a list (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/transactions/c0aba60e-5963-4528-b19b-4bcff0a2a048/dismiss_duplicate
+    setup_sql: |
+      UPDATE transactions SET extra = '[1]' WHERE id = '5dfe284c-efc2-4dad-86b3-92d892275506';
+
+  - name: "dismiss: on a read-only share (member)"
+    cookie: member
+    method: POST
+    path: /api/v1/transactions/156a6d2f-fed5-5696-b557-6c0fbc85d437/dismiss_duplicate
+
+  - name: "dismiss: on an unshared account (member)"
+    cookie: member
+    method: POST
+    path: /api/v1/transactions/2fcc84e4-db17-412a-b215-d533ce64dc13/dismiss_duplicate
+
+  - name: "dismiss: not found (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/transactions/0e9b2c5a-1111-4222-8333-444455556666/dismiss_duplicate
+
+  - name: "dismiss: malformed id (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/transactions/not-a-uuid/dismiss_duplicate
+
+  - name: "dismiss: without a CSRF token (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/transactions/d0b10000-0000-4000-8000-0000000000e1/dismiss_duplicate
+    headers: {"X-CSRF-Token": ""}
+    setup_sql: *pending_entry
+
+  - name: "dismiss: without any cookie (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/transactions/d0b10000-0000-4000-8000-0000000000e1/dismiss_duplicate
+    drop_cookies: ["session_token", "_sure_session"]
+    setup_sql: *pending_entry
+
+  # DELETE /transactions/{id} of a transfer leg with a fee (served by Go now)
+  - name: "transaction: delete a transfer leg with a fee (admin)"
+    cookie: admin
+    method: DELETE
+    path: /api/v1/transactions/861ad33b-5174-50aa-b7a3-762bdbfafb70
+    setup_sql: |
+      UPDATE transfers SET status = 'confirmed' WHERE id = 'aa67c98c-d81f-5a9c-b0bc-26caa0051aea';
+      UPDATE transactions SET kind = 'cc_payment' WHERE id = '861ad33b-5174-50aa-b7a3-762bdbfafb70';
+      UPDATE transactions SET kind = 'funds_movement' WHERE id = '156a6d2f-fed5-5696-b557-6c0fbc85d437';
+      UPDATE entries SET idempotency_key = 'key-in' WHERE id = '156a6d2f-fed5-5696-b557-6c0fbc85d437';
+      INSERT INTO transactions (id, kind, transfer_id, created_at, updated_at) VALUES
+        ('fee00000-0000-4000-8000-000000000001', 'standard', 'aa67c98c-d81f-5a9c-b0bc-26caa0051aea', now(), now());
+      INSERT INTO entries (id, account_id, amount, currency, date, entryable_id, entryable_type, name, created_at, updated_at) VALUES
+        ('fee00000-0000-4000-8000-0000000000e1', 'e78f39ef-f10d-543b-bcb0-783bc9c18cd9', 2, 'USD', '2026-12-20', 'fee00000-0000-4000-8000-000000000001', 'Transaction', 'Transfer fee', now(), now());
+      INSERT INTO taggings (id, tag_id, taggable_id, taggable_type, created_at, updated_at) VALUES
+        ('fee00000-0000-4000-8000-0000000000a1', 'b6a70f99-d077-5de1-8522-725ced0fdfbb', 'fee00000-0000-4000-8000-000000000001', 'Transaction', now(), now());
+
+  - name: "transaction: delete the leg of a suggested transfer with a fee (member)"
+    cookie: member
+    method: DELETE
+    path: /api/v1/transactions/861ad33b-5174-50aa-b7a3-762bdbfafb70
+    setup_sql: *savings_fee
+
+  - name: "transaction: bulk delete transfer legs with a fee (admin)"
+    cookie: admin
+    method: POST
+    path: /api/v1/transactions/bulk_delete
+    body: {"transaction_ids": ["861ad33b-5174-50aa-b7a3-762bdbfafb70", "156a6d2f-fed5-5696-b557-6c0fbc85d437"]}
+    setup_sql: *savings_fee

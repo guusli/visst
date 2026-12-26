@@ -36,6 +36,7 @@ changes mean equal tables.
 | `cases-account.yml` | account, account sync and sharing, and balance update writes. |
 | `cases-household.yml` | `/me`, `/family` (members, invitations, clear_cache), server settings and the family sync writes. |
 | `cases-split.yml` | splitting and unsplitting transactions, and `auto_categorize`. |
+| `cases-transfer.yml` | transfer link/unlink, pending-duplicate merge and dismiss writes, and deleting transfer legs with fees. |
 | `../cmd/writecompare` | the comparison. |
 | `../internal/railsjobs` | enqueues Active Job jobs into Sidekiq as Rails does, for Go write handlers. |
 
