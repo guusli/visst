@@ -2,7 +2,6 @@ package jobqueue
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -76,25 +75,12 @@ func asRailsJob(job *Job) (railsjobs.Job, error) {
 	if job.RunAt.After(time.Now()) {
 		railsJob.RunAt = job.RunAt
 	}
-	switch job.Class {
-	case SyncJobClass:
-		var args SyncJobArgs
-		if err := json.Unmarshal(job.Args, &args); err != nil {
-			return railsJob, fmt.Errorf("job %d arguments: %w", job.ID, err)
-		}
-		railsJob.Args = []any{railsjobs.Record("Sync", args.SyncID)}
-	case EntryScheduledSyncJobClass:
-		var args EntryScheduledSyncJobArgs
-		if err := json.Unmarshal(job.Args, &args); err != nil {
-			return railsJob, fmt.Errorf("job %d arguments: %w", job.ID, err)
-		}
-		var accountID any
-		if args.AccountID != nil {
-			accountID = *args.AccountID
-		}
-		railsJob.Args = []any{args.EntryID, accountID}
-	default:
-		return railsJob, fmt.Errorf("job %d: unknown class %s", job.ID, job.Class)
+	jobType, err := jobTypeOf(job.Class)
+	if err != nil {
+		return railsJob, fmt.Errorf("job %d: %w", job.ID, err)
+	}
+	if railsJob.Args, err = jobType.RailsArgs(job.Args); err != nil {
+		return railsJob, fmt.Errorf("job %d: %w", job.ID, err)
 	}
 	return railsJob, nil
 }
