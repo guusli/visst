@@ -79,6 +79,15 @@ Sidekiq.configure_server do |config|
     Rails.logger.error("[MarketDataScheduler] Failed to initialize: #{e.message}")
     MarketDataScheduler.capture_sync_failure(e, source: "Sidekiq startup")
   end
+
+  # Runs after sidekiq-cron has loaded config/schedule.yml (its startup hook is
+  # registered when the gem loads), so a job the Go server owns that the load
+  # created again stays disabled.
+  config.on(:startup) do
+    CronScheduler.disable_go_owned_jobs!
+  rescue => e
+    Rails.logger.error("[CronScheduler] Failed to disable the jobs the Go server runs: #{e.message}")
+  end
 end
 
 Sidekiq.configure_client do |config|

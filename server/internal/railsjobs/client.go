@@ -85,6 +85,9 @@ func NewWithRedis(rdb redis.Cmdable) *Client {
 	return &Client{redis: rdb, now: time.Now, newJobID: newUUID, newJID: newJID}
 }
 
+// Redis is Sidekiq's Redis, for the scheduler's sidekiq-cron handover.
+func (c *Client) Redis() redis.Cmdable { return c.redis }
+
 // Close closes the Redis connection when the client opened it.
 func (c *Client) Close() error {
 	if closer, ok := c.redis.(interface{ Close() error }); ok {

@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/guusli/visst/server/internal/railsjobs"
@@ -74,6 +75,42 @@ func (r *Router) Enqueue(ctx context.Context, job railsjobs.Job) (railsjobs.Enqu
 	}
 	r.wake()
 	return railsjobs.Enqueued{}, nil
+}
+
+// EnqueueInTx is perform_later for the scheduler, inside its claim's
+// transaction: a class Go runs is inserted with tx and runs once tx
+// commits; for any other class the Sidekiq push is returned, to run after
+// the commit (it returns the Sidekiq jid).
+func (r *Router) EnqueueInTx(ctx context.Context, tx pgx.Tx, job railsjobs.Job) (func(context.Context) (string, error), error) {
+	jobType, ok := runsInGo(job.Class)
+	if !ok {
+		return func(ctx context.Context) (string, error) {
+			enqueued, err := r.rails.Enqueue(ctx, job)
+			return enqueued.JID, err
+		}, nil
+	}
+	args, err := jobType.FromRails(job.Args)
+	if err != nil {
+		return nil, fmt.Errorf("%s arguments: %w", job.Class, err)
+	}
+	if _, err := Enqueue(ctx, tx, NewJob{Class: job.Class, Queue: job.Queue, Args: args, Timezone: job.Timezone, RunAt: job.RunAt}); err != nil {
+		return nil, err
+	}
+	return func(context.Context) (string, error) {
+		r.wake()
+		return "", nil
+	}, nil
+}
+
+// Pending reports whether a job of the class is queued or running on Go's
+// queue (sidekiq-unique-jobs' until_executed lock).
+func (r *Router) Pending(ctx context.Context, tx pgx.Tx, class string) (bool, error) {
+	var pending bool
+	err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM go_jobs.jobs WHERE class = $1 AND status IN ('queued', 'running'))`, class).Scan(&pending)
+	if err != nil {
+		return false, fmt.Errorf("pending %s: %w", class, err)
+	}
+	return pending, nil
 }
 
 // SetIfAbsent is the Sidekiq Redis guard Rails code takes (SET NX EX).

@@ -3,6 +3,11 @@
 # boilerplate; subclasses only supply job identity, the relevant Settings,
 # and their own local-time -> cron-string strategy via `build_cron`.
 class CronScheduler
+  # The Go server runs some of the cron jobs itself when GO_JOBS=1 (see
+  # server/README.md, "Scheduler"). It lists them in this Redis hash and keeps
+  # them disabled here, so sidekiq-cron does not enqueue them as well.
+  GO_OWNED_KEY = "go_scheduler:owned"
+
   class << self
     def sync!
       Rails.logger.info("[#{name}] #{enabled_log_label}=#{enabled?}, time=#{time_setting}")
@@ -26,7 +31,9 @@ class CronScheduler
       timezone = ActiveSupport::TimeZone[timezone_str] || ActiveSupport::TimeZone["UTC"]
       cron = build_cron(hour: hour, minute: minute, timezone: timezone)
 
-      job = Sidekiq::Cron::Job.create(**job_attributes(cron))
+      attributes = job_attributes(cron)
+      attributes[:status] = "disabled" if owned_by_go?(job_name)
+      job = Sidekiq::Cron::Job.create(**attributes)
 
       if job.nil? || (job.respond_to?(:valid?) && !job.valid?)
         error_msg = job.respond_to?(:errors) ? job.errors.to_a.join(", ") : "unknown error"
@@ -40,6 +47,26 @@ class CronScheduler
 
     def remove_job
       Sidekiq::Cron::Job.find(job_name)&.destroy
+    end
+
+    def owned_by_go?(name)
+      Sidekiq.redis { |conn| conn.call("HEXISTS", GO_OWNED_KEY, name) } == 1
+    end
+
+    # Sidekiq's boot loads config/schedule.yml, which creates a missing job
+    # enabled; the jobs Go owns are disabled again before the poller starts.
+    def disable_go_owned_jobs!
+      go_owned_job_names.each do |name|
+        job = Sidekiq::Cron::Job.find(name)
+        next unless job&.enabled?
+
+        job.disable!
+        Rails.logger.info("[CronScheduler] #{name} disabled: the Go server runs it")
+      end
+    end
+
+    def go_owned_job_names
+      Sidekiq.redis { |conn| conn.call("HKEYS", GO_OWNED_KEY) }
     end
 
     private
