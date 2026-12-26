@@ -27,6 +27,23 @@ var (
 	knownDelays = []time.Duration{30 * time.Second, time.Minute}
 )
 
+// retryWait names a wait: :polynomially_longer delay by its executions:
+// executions**4 + 2 seconds plus up to 15% of executions**4.
+func retryWait(delay *time.Duration) (string, bool) {
+	if delay == nil {
+		return "", false
+	}
+	for n := 1; n <= 25; n++ {
+		power := float64(n * n * n * n)
+		low := time.Duration((power+2)*float64(time.Second)) - time.Second
+		high := time.Duration((power*1.15+2)*float64(time.Second)) + time.Second
+		if *delay >= low && *delay <= high {
+			return fmt.Sprintf("<retry wait %d>", n), true
+		}
+	}
+	return "", false
+}
+
 // normalizer names what is random or depends on the moment, as
 // writecompare does: new UUIDs become <uuid:N> in the order met, times
 // within the steps <now>, a time a known delay after them <now+DELAY>.
@@ -188,6 +205,9 @@ func buildEffects(changes []rowChange, jobs []job, otherKeys map[string]string, 
 		at := "now"
 		if j.at != nil {
 			at = n.instant(*j.at)
+		}
+		if label, ok := retryWait(j.delay); ok {
+			at = label
 		}
 		if strings.Contains(j.where, "dead") {
 			at = "dead"

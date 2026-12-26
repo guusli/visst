@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"sort"
 	"time"
 
@@ -49,6 +50,10 @@ type Run struct {
 	Rails  *railsjobs.Client
 	// Maintenance runs the clean-up jobs (jobs_sched.go).
 	Maintenance *maintenance.Cleaner
+	// Env is the process environment; CheckRequest may refuse a request to
+	// an outside service (WorkerConfig).
+	Env          func(string) string
+	CheckRequest func(*http.Request) error
 }
 
 // ErrDiscard marks a job Active Job discards (discard_on, a record

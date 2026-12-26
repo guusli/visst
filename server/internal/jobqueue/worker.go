@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"os"
 	"sync"
 	"time"
@@ -32,6 +33,18 @@ type WorkerConfig struct {
 	// Maintenance runs the clean-up jobs; nil reads its settings from the
 	// environment.
 	Maintenance *maintenance.Cleaner
+	// Env is the environment jobs read (os.Getenv when nil).
+	Env func(string) string
+	// CheckRequest, when set, may refuse a job's request to an outside
+	// service (the comparison tools allow only their fakes).
+	CheckRequest func(*http.Request) error
+}
+
+func (c WorkerConfig) env() func(string) string {
+	if c.Env == nil {
+		return os.Getenv
+	}
+	return c.Env
 }
 
 func (c WorkerConfig) withDefaults() WorkerConfig {
@@ -48,7 +61,7 @@ func (c WorkerConfig) withDefaults() WorkerConfig {
 		c.ShutdownTimeout = 25 * time.Second
 	}
 	if c.Maintenance == nil {
-		c.Maintenance = maintenance.New(maintenance.ConfigFromEnv(os.Getenv))
+		c.Maintenance = maintenance.New(maintenance.ConfigFromEnv(c.env()))
 	}
 	return c
 }
@@ -252,6 +265,7 @@ func (w *Worker) perform(ctx context.Context, job *Job) error {
 	return jobType.Perform(ctx, &Run{
 		Job: job, Conn: conn.Conn(), Pool: w.pool, Runner: w.runner, Router: w.router, Rails: w.router.rails,
 		Maintenance: w.config.Maintenance,
+		Env:         w.config.env(), CheckRequest: w.config.CheckRequest,
 	})
 }
 

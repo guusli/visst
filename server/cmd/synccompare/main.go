@@ -34,6 +34,8 @@ type options struct {
 	fakeEB          string
 	fakeFrankfurter string
 	secretKeyBase   string
+	fakeOpenAI      string
+	prelude         string
 }
 
 func main() {
@@ -53,6 +55,8 @@ func main() {
 	flag.StringVar(&opts.fakeEB, "fake-eb", "", "address for a fake Enable Banking (host:port) answering the scenarios' enable_banking; Rails must call it at /rails (the EB container), Go calls it at /go. Empty: Enable Banking items are handed to Rails")
 	flag.StringVar(&opts.fakeFrankfurter, "fake-frankfurter", "127.0.0.1:33025", "address for the fake Frankfurter (host:port) both sides call: Rails at /rails, Go at /go")
 	flag.StringVar(&opts.secretKeyBase, "secret-key-base", envOr("SECRET_KEY_BASE", "spike-only-not-secret"), "Rails' SECRET_KEY_BASE, for the item import's encrypted columns")
+	flag.StringVar(&opts.fakeOpenAI, "fake-openai", "", "address for a fake OpenAI-compatible server (host:port, reachable from the Rails container as host.docker.internal) answering the scenarios' openai; without it neither side may call an AI server")
+	flag.StringVar(&opts.prelude, "prelude", "", "SQL file run before each scenario's setup_sql, in its session (cmd/synccompare/categorize_prelude.sql)")
 	flag.Parse()
 	failed, err := run(opts)
 	if err != nil {

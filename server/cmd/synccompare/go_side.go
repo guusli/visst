@@ -41,6 +41,11 @@ func (c *comparison) runGo(ctx context.Context, steps []Step, jar cookieJar, tok
 			err = c.worker.PerformNow(ctx, jobqueue.NewJob{
 				Class: jobqueue.SyncJobClass, Queue: "high_priority", Args: jobqueue.SyncJobArgs{SyncID: step.Perform}, Timezone: "UTC",
 			})
+		case step.PerformCategorize != "":
+			err = c.performNow(ctx, jobqueue.CategorizeTransactionsJobClass, "medium_priority", railsjobs.Record("Family", step.PerformCategorize))
+		case step.PerformAutoCategorize != nil:
+			err = c.performNow(ctx, jobqueue.AutoCategorizeJobClass, "low_priority",
+				railsjobs.Record("Family", step.PerformAutoCategorize.Family), step.PerformAutoCategorize.IDs)
 		case step.PerformJob != nil:
 			err = c.performJob(ctx, step.PerformJob)
 		case step.PerformQueued:
@@ -96,6 +101,16 @@ func (c *comparison) runGo(ctx context.Context, steps []Step, jar cookieJar, tok
 		}
 	}
 	return notes, nil
+}
+
+// performNow is perform_now of a job Go's queue runs, in UTC as the Rails
+// runner's.
+func (c *comparison) performNow(ctx context.Context, class, queue string, args ...any) error {
+	jobArgs, err := jobqueue.ArgsFromRails(class, args)
+	if err != nil {
+		return err
+	}
+	return c.worker.PerformNow(ctx, jobqueue.NewJob{Class: class, Queue: queue, Args: jobArgs, Timezone: "UTC"})
 }
 
 // performJob is ActiveJob::Base.execute of the job's payload.

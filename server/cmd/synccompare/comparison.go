@@ -48,6 +48,11 @@ type comparison struct {
 	http    *http.Client
 	ebFake  *ebFake
 	fxFake  *fxFake
+	// openaiFake answers both sides' AI requests; scenarioEnv is the
+	// running scenario's openai_env, prelude the -prelude SQL.
+	openaiFake  *openaiFake
+	scenarioEnv map[string]string
+	prelude     string
 	// decryptor reads encrypted columns, whose ciphertext is random.
 	decryptor *railscompat.Decryptor
 }
@@ -113,7 +118,19 @@ func newComparison(ctx context.Context, opts options) (*comparison, error) {
 		return nil, err
 	}
 	config.ExchangeRates = &exchangerates.Service{BaseURL: c.frankfurterURL("go"), Cache: c.jobs}
-	router, worker := jobqueue.New(c.golang.pool, c.jobs, config, jobqueue.WorkerConfig{})
+	if opts.fakeOpenAI != "" {
+		if c.openaiFake, err = startOpenAIFake(opts.fakeOpenAI); err != nil {
+			return nil, err
+		}
+	}
+	if opts.prelude != "" {
+		data, err := os.ReadFile(opts.prelude)
+		if err != nil {
+			return nil, err
+		}
+		c.prelude = string(data) + "\n"
+	}
+	router, worker := jobqueue.New(c.golang.pool, c.jobs, config, jobqueue.WorkerConfig{Env: c.goEnv, CheckRequest: c.checkGoRequest})
 	if importer != nil {
 		importer.Options.SyncJobs = router
 	}
@@ -221,9 +238,16 @@ func (c *comparison) runScenario(ctx context.Context, scenario Scenario) result 
 		c.ebFake.load(scenario.EnableBanking)
 	}
 	c.fxFake.load(scenario.Frankfurter)
+	if c.openaiFake != nil {
+		c.openaiFake.load(scenario.OpenAI, expandLabels)
+	} else if len(scenario.OpenAI) > 0 {
+		res.err = errors.New("the scenario has openai answers: needs -fake-openai")
+		return res
+	}
+	c.scenarioEnv = scenario.OpenAIEnv
 	for _, s := range c.sides() {
 		setupStarts[s.name] = time.Now()
-		if err := c.reset(ctx, s, scenario.SetupSQL); err != nil {
+		if err := c.reset(ctx, s, c.expand(s.name, c.prelude+scenario.SetupSQL)); err != nil {
 			res.err = err
 			return res
 		}
@@ -241,7 +265,7 @@ func (c *comparison) runScenario(ctx context.Context, scenario Scenario) result 
 		return res
 	}
 	railsStart := time.Now()
-	res.railsNotes, err = c.runRails(ctx, scenario.Steps, jars["rails"], tokens["rails"])
+	res.railsNotes, err = c.runRails(ctx, c.expandSteps("rails", scenario.Steps), jars["rails"], tokens["rails"])
 	railsEnd := time.Now()
 	res.railsTook = railsEnd.Sub(railsStart)
 	if err != nil {
@@ -249,7 +273,7 @@ func (c *comparison) runScenario(ctx context.Context, scenario Scenario) result 
 		return res
 	}
 	goStart := time.Now()
-	res.goNotes, err = c.runGo(ctx, scenario.Steps, jars["go"], tokens["go"])
+	res.goNotes, err = c.runGo(ctx, c.expandSteps("go", scenario.Steps), jars["go"], tokens["go"])
 	goEnd := time.Now()
 	res.goTook = goEnd.Sub(goStart)
 	if err != nil {
@@ -319,7 +343,15 @@ func (c *comparison) collect(ctx context.Context, s *side, setup rowSet, known m
 		c.decryptRow(change.before)
 		c.decryptRow(change.after)
 	}
-	return buildEffects(changes, jobs, other, n), nil
+	e := buildEffects(changes, jobs, other, n)
+	if c.openaiFake != nil {
+		c.openaiFake.addEffects(e, s.name)
+		base := c.openaiFake.base(s.name)
+		for key, value := range e {
+			e[key] = strings.ReplaceAll(value, base, "{{openai_base}}")
+		}
+	}
+	return e, nil
 }
 
 // checkRouting checks where Go put the scenario's syncs: on its own queue,
@@ -401,8 +433,12 @@ func (c *comparison) runnerRB(steps []Step) ([]string, error) {
 		}
 	}
 	fake := c.frankfurterURL("rails")
-	out, err := exec.Command("docker", "exec", "-e", "FRANKFURTER_URL="+fake, c.opts.railsContainer,
-		"bin/rails", "runner", dir+"/runner.rb", dir+"/steps.json", fake).CombinedOutput()
+	args := []string{"exec", "-e", "FRANKFURTER_URL=" + fake}
+	for _, env := range c.railsEnv() {
+		args = append(args, "-e", env)
+	}
+	args = append(args, c.opts.railsContainer, "bin/rails", "runner", dir+"/runner.rb", dir+"/steps.json", fake)
+	out, err := exec.Command("docker", args...).CombinedOutput()
 	if err != nil {
 		return nil, fmt.Errorf("rails runner: %v: %s", err, out)
 	}

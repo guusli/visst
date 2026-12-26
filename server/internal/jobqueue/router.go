@@ -21,6 +21,8 @@ type Router struct {
 	runner *syncs.Runner
 	rails  *railsjobs.Client
 	wake   func()
+	// zones resolves a job's timezone, as the sync runner does.
+	zones syncs.ZoneResolver
 }
 
 // EnqueueSyncJob is SyncJob.perform_later(sync) in the given zone.
@@ -143,7 +145,7 @@ func (r *Router) EnqueueEntryScheduledSyncJob(ctx context.Context, entryID, acco
 // New builds the runner, its router and a worker. config's Enqueuer and
 // RailsJobs are set here: syncs a run creates are routed like the writes'.
 func New(pool *pgxpool.Pool, rails *railsjobs.Client, config syncs.Config, workerConfig WorkerConfig) (*Router, *Worker) {
-	router := &Router{pool: pool, rails: rails, wake: func() {}}
+	router := &Router{pool: pool, rails: rails, wake: func() {}, zones: config.Zones}
 	config.Enqueuer = router
 	config.RailsJobs = router
 	router.runner = syncs.NewRunner(config)

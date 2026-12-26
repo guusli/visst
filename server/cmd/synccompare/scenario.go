@@ -23,7 +23,16 @@ type Scenario struct {
 	// Frankfurter are the fake Frankfurter's answers; every request either
 	// side sends it is compared.
 	Frankfurter []fxAnswer `yaml:"frankfurter"`
+	// OpenAI are the fake OpenAI's answers, in order (needs -fake-openai).
+	OpenAI []openaiAnswer `yaml:"openai"`
+	// OpenAIEnv are Provider::Openai's environment variables for both sides
+	// (the others are empty); {{openai_base}} is the side's fake.
+	OpenAIEnv map[string]string `yaml:"openai_env"`
 }
+
+// openaiEnvKeys are the variables Provider::Openai and Setting read.
+var openaiEnvKeys = []string{"OPENAI_ACCESS_TOKEN", "OPENAI_URI_BASE", "OPENAI_MODEL", "LLM_JSON_MODE",
+	"OPENAI_REQUEST_TIMEOUT", "LLM_MAX_ITEMS_PER_CALL", "OPENAI_EXTRA_HEADERS"}
 
 // Step is one action, run on each side.
 type Step struct {
@@ -49,8 +58,13 @@ type Step struct {
 	ScheduleEntrySync string `yaml:"schedule_entry_sync" json:"schedule_entry_sync,omitempty"`
 	// Cancel is Sync#request_cancel!.
 	Cancel string `yaml:"cancel" json:"cancel,omitempty"`
-	// SQL runs on the side's copy.
+	// SQL runs on the side's copy ({{openai_base}} and {{id:label}}
+	// expanded); Rails clears its settings cache after it.
 	SQL string `yaml:"sql" json:"sql,omitempty"`
+	// PerformCategorize is CategorizeTransactionsJob.perform_now(Family.find(id)).
+	PerformCategorize string `yaml:"perform_categorize" json:"perform_categorize,omitempty"`
+	// PerformAutoCategorize is AutoCategorizeJob.perform_now(family, ids).
+	PerformAutoCategorize *AutoCategorizeStep `yaml:"perform_auto_categorize" json:"perform_auto_categorize,omitempty"`
 	// HoldLock takes a syncable's execution lock on another connection, as
 	// a sync running elsewhere holds it; ReleaseLocks gives it back.
 	HoldLock     *LockTarget `yaml:"hold_lock" json:"hold_lock,omitempty"`
@@ -66,6 +80,11 @@ type Step struct {
 	// Go's runner then runs what it enqueued; Rails' jobs run with the next
 	// perform_queued step.
 	Request *Request `yaml:"request" json:"-"`
+}
+
+type AutoCategorizeStep struct {
+	Family string   `yaml:"family" json:"family"`
+	IDs    []string `yaml:"ids" json:"ids"`
 }
 
 // JobStep is a job class with its arguments: Family is a family record

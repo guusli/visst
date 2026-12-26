@@ -212,6 +212,12 @@ func (r *run) now() time.Time { return railsTime(r.opts.Now()) }
 // today is Date.current in the sync's zone.
 func (r *run) today() Date { return newDate(r.opts.Now().In(r.loc)) }
 
+// jobEnqueuer is perform_later: Sidekiq's client, or Go's job router,
+// which puts the classes Go runs on its own queue.
+type jobEnqueuer interface {
+	Enqueue(ctx context.Context, job railsjobs.Job) (railsjobs.Enqueued, error)
+}
+
 // enqueue pushes a job as perform_later does once the transaction it was
 // called in has committed (callers enqueue after their commit).
 func (r *run) enqueue(ctx context.Context, job railsjobs.Job) error {
@@ -231,7 +237,12 @@ func (r *run) enqueue(ctx context.Context, job railsjobs.Job) error {
 	if job.Timezone == "" {
 		job.Timezone = r.tzName
 	}
-	if _, err := r.opts.Jobs.Enqueue(ctx, job); err != nil {
+	enqueuer := jobEnqueuer(r.opts.Jobs)
+	if router, ok := r.opts.SyncJobs.(jobEnqueuer); ok {
+		// With GO_JOBS on: CategorizeTransactionsJob runs in Go.
+		enqueuer = router
+	}
+	if _, err := enqueuer.Enqueue(ctx, job); err != nil {
 		return fmt.Errorf("enqueue %s: %w", job.Class, err)
 	}
 	return nil

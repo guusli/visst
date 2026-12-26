@@ -41,7 +41,7 @@ before using one, and compare it with Rails first.
 | `POST /api/v1/transactions/bulk_delete` | As delete, per entry; one sync per account in Rails' order. |
 | `POST /api/v1/transactions/{id}/unlock` | |
 | `PUT`/`DELETE /api/v1/transactions/{id}/split` | Transaction::Split under its locks, through the original or any part: new parts copy the original's merchant, tags, kind, import lock, reconciled status and exchange rate, a chosen category is recorded and locked; changed parts keep their notes and tags; dropped parts go as a delete does. Then the original's account sync (and EntryScheduledSyncJob for a future date). Rails answers when the original's details are left to it (as for `GET`), when its date fails validation, when a dropped part has attachments or a transfer with fees, and for an exchange rate that is not a positive JSON number (Ruby's `Float()` and the validation). |
-| `POST /api/v1/transactions/auto_categorize` | The refusals in Rails' order (OpenAI not configured, AI turned off, no categories), then `AutoCategorizeJob` with the ids in the order Rails' query returns them (`internal/api/auto_categorize_ids.sql` is that query). Never calls OpenAI. |
+| `POST /api/v1/transactions/auto_categorize` | The refusals in Rails' order (OpenAI not configured, AI turned off, no categories), then `AutoCategorizeJob` with the ids in the order Rails' query returns them (`internal/api/auto_categorize_ids.sql` is that query), on Go's queue with `GO_JOBS=1`. The request never calls OpenAI. |
 | `PUT /api/v1/transactions/{id}/transfer` | Transaction::TransferLink: confirms the suggested match (validated as pending, within 4 days), links a dialog candidate (`transaction_id`, compared exactly as Rails compares strings) or adds the other side to an account (`account_id`, named "Transfer to ...", user-modified). Leg kinds as `Transfer#confirm!`; `SyncJob` per leg and fee account from the leg's date, `EntryScheduledSyncJob` for a future leg. |
 | `DELETE /api/v1/transactions/{id}/transfer` | Rejects the transfer (`RejectedTransfer`, fees deleted, confirmed legs released) and syncs each fee's account, or dismisses the "Transfer?" hint (a `RejectedTransfer` per offered pair). |
 | `POST /api/v1/transactions/{id}/merge` | `Transaction#merge_into!`: the merge record in `extra.manual_merge`, the pending category and date unless the booked entry is protected, notes, tags, user-modified, then the pending entry is destroyed. Syncs the booked entry's account from its date before the merge, as Rails does with its stale record. Rails answers when the pending transaction has attachments (they move). |
@@ -92,6 +92,7 @@ before using one, and compare it with Rails first.
 - `internal/exchangerates`: exchange rates as Rails gets and stores them: the Frankfurter client (`Provider::Frankfurter`), `ExchangeRate::Importer`, `find_or_fetch_rate`, `ExchangeRate::BalanceRefresh` and `MarketDataImporter` (see [Exchange rates](#exchange-rates)); `cmd/synccompare` with `scenarios-rates.yml` checks it against Rails.
 - `internal/ebimport`: an Enable Banking item's import, as `EnableBankingItem::Syncer#perform_sync` runs it (see [Enable Banking import](#enable-banking-import)); `cmd/importcompare` checks it against Rails, `cmd/ebrecord` records a real connection's answers for it.
 - `internal/syncs`: `SyncJob` and `EntryScheduledSyncJob` as Rails performs them: the `Sync` lifecycle, the family, account and item syncers and the post sync (see [Go job runner](#go-job-runner)).
+- `internal/categorize`: `CategorizeTransactionsJob` and `AutoCategorizeJob` (`Family::Categorizable`, `Family::AutoCategorizer`, `Provider::Openai`); see [Categorization jobs](#categorization-jobs).
 - `internal/jobqueue`: Go's job queue (`go_jobs.jobs`), its worker and the router that hands syncs Go cannot run to Sidekiq; `cmd/synccompare` checks a sync's effects against Rails.
 - `internal/scheduler`: Go's cron (`go_jobs.schedule`) and its handover from sidekiq-cron; `cmd/schedhandover` checks the handover against a real sidekiq-cron. `internal/maintenance` and `internal/debuglog`: the cleaner jobs and Rails' debug log entries.
 - `internal/api`: the handlers, one file per area.
@@ -267,13 +268,15 @@ ported, and with them the cron schedule:
 - `AutoMatchTransfersJob` and `DataCacheClearJob`;
 - the exchange rate jobs `ImportMarketDataJob` and
   `ExchangeRateBalanceRefreshJob` (see [Exchange rates](#exchange-rates));
+- the categorization jobs `CategorizeTransactionsJob` and
+  `AutoCategorizeJob` (see [Categorization jobs](#categorization-jobs));
 - the cron schedule itself, taken over from sidekiq-cron (see
   [Cron schedule](#cron-schedule-and-the-handover-from-sidekiq-cron)).
 
 Go runs these when Go enqueues them (its writes, its scheduler, its own
 jobs). What Rails enqueues still runs on Sidekiq, as does every class Go
 has not registered: `DestroyJob`, `UserPurgeJob`,
-the logo jobs, `CategorizeTransactionsJob` and the rest. Off by default:
+the logo jobs and the rest. Off by default:
 then every job is enqueued into Rails' Sidekiq and sidekiq-cron runs the
 schedule, as before.
 
@@ -357,9 +360,10 @@ inside a sync is not one of those: it is recorded on the `Sync` record (failed,
   Rails' `sync_later` can join a sync Go queued and the other way round; the
   job already queued runs it.
 - Jobs the sync enqueues (`CategorizeTransactionsJob`,
-  `AutoMatchTransfersJob`) are enqueued after the commit, carrying the
-  family's zone as Rails' do: a class Go has registered on Go's queue, any
-  other into Sidekiq.
+  `AutoMatchTransfersJob`) go through the router after the commit, carrying
+  the family's zone as Rails' do: on Go's queue for the classes Go registered
+  with `FromRails` (`jobqueue.Register`, one `jobs_<area>.go` per area),
+  into Sidekiq otherwise.
 
 ### What runs in Go
 
@@ -680,7 +684,8 @@ processors, `Account::ProviderImportAdapter`, the pending cleanup,
 `set_current_balance`, sync stats and the debug log entries. It writes what
 Rails writes, column by column, encrypted columns included, and enqueues the
 jobs Rails enqueues (`SyncJob` through the runner's router,
-`CategorizeTransactionsJob` through `internal/railsjobs`).
+`CategorizeTransactionsJob` through the same router when `GO_JOBS=1`, so it
+runs in Go, else through `internal/railsjobs`).
 
 Two entry points:
 
@@ -740,6 +745,78 @@ recorded real answers come from the sandbox's Mock ASPSP, whose
 transactions and balances are empty, so real banks' rows are only covered
 through hand-written answers. Errors Go raises outside the paths Rails
 spells (a database error, say) carry Go's text.
+
+## Categorization jobs
+
+`internal/categorize`, registered in `internal/jobqueue/jobs_cat.go`, runs
+`CategorizeTransactionsJob` (enqueued after every family sync, by Go's
+runner and by `internal/ebimport`) and `AutoCategorizeJob` (its AI batches,
+and `POST /api/v1/transactions/auto_categorize`) on Go's queue when
+`GO_JOBS=1`; with it off they go to Sidekiq as before.
+
+- `Family#categorize_new_transactions`: the near-duplicate merchant fill
+  (`SimilarMerchantFiller`/`SimilarMatcher`, its pool and self-copy rule),
+  Bayes (`BayesCategorizer` with every `BayesSettings` option but
+  `amount_field`, its training set, self-label rule, guard, threshold and
+  `with_lock` recheck), each with Rails' debug log entry, then
+  `AutoCategorizeJob` for the uncategorized, enrichable rest when the provider
+  is configured and an admin has AI on. Writes as `Enrichable` does: the
+  column and `updated_at`, the entry's touch, `clear_merchant_unlinked_association`,
+  the superseded claims, `data_enrichments` found or created and saved when
+  changed (metadata as Ruby writes it: `confidence` rounded half up, the
+  settings digest), `lock_attr!` with `Time.current` in the job's zone.
+  Floats are summed as Ruby's `Array#sum` (Kahan-Babuska) and products kept
+  out of fused multiply-adds.
+- `AutoCategorizeJob`: the first `items_per_call`, the rest re-enqueued after
+  a success; `Family::AutoCategorizer` (the categorizable transactions and
+  categories in the database's order, the request input and schema,
+  `decisions_from` and `category_named`, `apply` under row locks, the log
+  entry); `discard_on Provider::Openai::Error` and `retry_on
+  RetryableError` (polynomially longer, 5 attempts) with `log_failure`.
+- `Provider::Openai`: configuration from `ENV` first, then the settings
+  table (YAML values; the access token decrypted with the key from
+  `SECRET_KEY_BASE`, a value it does not decrypt used as stored), the JSON
+  modes tried in turn, ruby-openai's URL (`File.join`), body (ActiveSupport
+  JSON escaping), headers and per-read timeouts, Faraday's json and
+  raise_error middlewares, and the error classes and messages
+  (`"<status>: <provider message>"`, Faraday's own text, `Net::ReadTimeout
+  with #<TCPSocket:(closed)>`).
+
+Handed to Sidekiq before anything is written (`*syncs.HandOff`): Bayes
+settings with `amount_field` on (`Math.log10` is libm's) or values Go is not
+sure to coerce as Ruby does, non-UUID excluded categories, settings YAML Go
+does not read, a stored token Go cannot decrypt for lack of
+`SECRET_KEY_BASE` or whose payload is not a JSON string.
+
+### Compare with Rails
+
+`cmd/synccompare -prelude cmd/synccompare/categorize_prelude.sql
+-fake-openai 0.0.0.0:PORT` with `scenarios-categorize.yml` (in-process) and
+`scenarios-categorize-e2e.yml` (a Go server with `GO_JOBS=1`, best with
+`GO_JOBS_CONCURRENCY=1`: two account syncs of one family auto-matching at
+once take Rails' retry path). The prelude seeds a history and new
+transactions by label (`{{id:txn:<label>}}`); the fake OpenAI answers each
+side in order (Rails at `/rails` through `host.docker.internal`, Go at
+`/go`), and every request (path, headers with the token as a digest, body
+byte for byte) is compared. `openai_env` sets Provider::Openai's variables
+for both sides (`{{openai_base}}` is the side's fake); the Rails runner
+refuses any URL but the fake's, Go's jobs get only the scenario's
+environment and refuse the same. Retries show as `<retry wait N>`.
+Scenarios: categorization after a sync, locks, transfers and excluded
+entries left alone, its own locks and tuned settings, superseded claims,
+consent and configuration, AI batches with the rest re-enqueued, partial and
+invalid answers and unknown names, the JSON mode fallback, 400/422, 401,
+404 with HTML, 429 (rate limit and out of credit), 5xx retried until the
+attempts run out, timeouts, settings-based configuration turned off before
+the rest runs, and the real API never reached.
+
+Risks: Go's `math.Log`/`Exp` may differ from libm in the last bit, which
+could flip a confidence exactly at the threshold or its third decimal; the
+message of an answer whose JSON Ruby's parser rejects under a JSON content
+type is Go's, not the json gem's; a proxy from `HTTP(S)_PROXY` is used as Go
+reads it; rows read without `ORDER BY` (the AI batch, the categories) follow
+the database's order as Rails' do, which is the same only on the same
+physical rows.
 
 ## Not ported, or different on purpose
 

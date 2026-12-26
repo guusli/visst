@@ -20,6 +20,17 @@ abort "synccompare: no fake Frankfurter URL" unless fake_frankfurter.match?(%r{\
 ENV["FRANKFURTER_URL"] = fake_frankfurter
 abort "synccompare: Frankfurter is not the fake" unless Provider::Frankfurter.new.send(:base_url) == fake_frankfurter
 
+# The AI client may call the fake OpenAI only (SYNCCOMPARE_OPENAI_BASE, set
+# by synccompare -fake-openai); any other URL raises before a request.
+FAKE_OPENAI_BASE = ENV["SYNCCOMPARE_OPENAI_BASE"].to_s
+OpenAI::Client.prepend(Module.new do
+  def uri(path:)
+    url = super
+    raise "synccompare: refusing to call #{url}: not the fake OpenAI" if FAKE_OPENAI_BASE.empty? || !url.start_with?("#{FAKE_OPENAI_BASE}/")
+    url
+  end
+end)
+
 input = JSON.parse(File.read(ARGV.fetch(0)))
 steps = input.fetch("steps")
 JOB_CLASSES = input.fetch("classes").freeze
@@ -88,6 +99,10 @@ steps.each_with_index do |step, index|
   begin
     if step["perform"]
       SyncJob.perform_now(Sync.find(step["perform"]))
+    elsif step["perform_categorize"]
+      CategorizeTransactionsJob.perform_now(Family.find(step["perform_categorize"]))
+    elsif step["perform_auto_categorize"]
+      AutoCategorizeJob.perform_now(Family.find(step["perform_auto_categorize"]["family"]), step["perform_auto_categorize"]["ids"])
     elsif step["perform_job"]
       ActiveJob::Base.execute(job_payload(step["perform_job"]))
     elsif step["perform_queued"]
@@ -113,6 +128,7 @@ steps.each_with_index do |step, index|
       result[:cancelled] = Sync.find(step["cancel"]).request_cancel!
     elsif step["sql"]
       ActiveRecord::Base.connection.execute(step["sql"])
+      Setting.clear_cache
     elsif step["hold_lock"]
       holder ||= ActiveRecord::Base.connection_pool.checkout
       holder.execute("SELECT pg_advisory_lock(#{lock_key(step["hold_lock"]["type"], step["hold_lock"]["id"])})")
