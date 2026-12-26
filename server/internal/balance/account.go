@@ -19,9 +19,10 @@ var ErrAccountNotFound = errors.New("account not found")
 // (Account, Account::Anchorable and the two balance managers). Anchors are
 // read once, as the managers memoize them.
 type account struct {
-	q     *store.Queries
-	today Date
-	now   func() time.Time
+	q         *store.Queries
+	today     Date
+	now       func() time.Time
+	fetchRate RateFetcher
 
 	id                 string
 	familyID           string

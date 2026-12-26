@@ -71,6 +71,7 @@ func New(pool *pgxpool.Pool, rails *railsjobs.Client, config syncs.Config, worke
 	config.Enqueuer = router
 	config.RailsJobs = rails
 	router.runner = syncs.NewRunner(config)
+	configureExchangeRates(router, rails, config)
 	return router, NewWorker(pool, router.runner, router, workerConfig)
 }
 

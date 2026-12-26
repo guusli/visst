@@ -23,10 +23,16 @@ func RubyMessage(err error) string {
 	return err.Error()
 }
 
-// performAccountSync is Account::Syncer#perform_sync. import_market_data is
-// not run: an account that needs exchange rates is handed to Rails.
+// performAccountSync is Account::Syncer#perform_sync: the account's
+// exchange rates (import_market_data), then its balances, which fetch a
+// rate still missing from the provider as Money#exchange_to does. Without
+// the exchange rate service an account that needs rates is handed to Rails.
 func (l *lifecycle) performAccountSync(ctx context.Context, sync *record) error {
-	opts := balance.Options{Today: balance.DateIn(l.s.clock(), l.zone.Location), Now: l.s.clock}
+	rates := l.rates()
+	if rates != nil {
+		l.importAccountMarketData(ctx, rates, sync.SyncableID)
+	}
+	opts := balance.Options{Today: balance.DateIn(l.s.clock(), l.zone.Location), Now: l.s.clock, FetchRate: l.fetchRate(rates)}
 	if sync.WindowStart.Valid {
 		start := balance.DateIn(sync.WindowStart.Time, time.UTC)
 		opts.WindowStartDate = &start

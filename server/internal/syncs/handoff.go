@@ -3,6 +3,8 @@ package syncs
 import (
 	"context"
 	"fmt"
+
+	"github.com/guusli/visst/server/internal/exchangerates"
 )
 
 // handOffReason is why Rails must run this sync, or "" when Go runs it:
@@ -15,8 +17,8 @@ import (
 //     after an error in its start callback, which Go does not copy);
 //   - a family whose time zone ActiveSupport does not know (Rails writes a
 //     debug log entry for it);
-//   - an account that needs exchange rates (Account::MarketDataImporter
-//     fetches them from Frankfurter, which Go does not call);
+//   - an account that needs exchange rates while no exchange rate service
+//     is wired (Config.ExchangeRates);
 //   - a family sync whose post-sync would generate Brandfetch logos for a
 //     website Go cannot read as Ruby's URI does.
 //
@@ -82,14 +84,14 @@ func (l *lifecycle) familyHandOffReason(ctx context.Context, familyID string) (s
 	return "", nil
 }
 
-// accountHandOffReason is Account::MarketDataImporter#needs_exchange_rates?.
+// accountHandOffReason hands an account that needs exchange rates
+// (Account::MarketDataImporter#needs_exchange_rates?) to Rails when Go has
+// no exchange rate service.
 func (l *lifecycle) accountHandOffReason(ctx context.Context, accountID string) (string, error) {
-	var needsRates bool
-	err := l.s.db().QueryRow(ctx, `
-		SELECT EXISTS (SELECT 1 FROM entries e WHERE e.account_id = a.id AND e.currency IS NOT NULL AND e.currency IS DISTINCT FROM a.currency)
-			OR (f.id IS NOT NULL AND a.currency IS DISTINCT FROM f.currency)
-		FROM accounts a LEFT JOIN families f ON f.id = a.family_id
-		WHERE a.id = $1`, accountID).Scan(&needsRates)
+	if l.config.ExchangeRates != nil {
+		return "", nil
+	}
+	needsRates, err := exchangerates.NeedsExchangeRates(ctx, l.s.db(), accountID)
 	if err != nil {
 		return "", fmt.Errorf("exchange rate needs of account %s: %w", accountID, err)
 	}

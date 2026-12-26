@@ -19,6 +19,7 @@ import (
 	"github.com/guusli/visst/server/internal/api"
 	"github.com/guusli/visst/server/internal/ebimport"
 	"github.com/guusli/visst/server/internal/enablebanking"
+	"github.com/guusli/visst/server/internal/exchangerates"
 	"github.com/guusli/visst/server/internal/jobqueue"
 	"github.com/guusli/visst/server/internal/railscompat"
 	"github.com/guusli/visst/server/internal/railsjobs"
@@ -133,6 +134,7 @@ func newGoJobs(ctx context.Context, pool *pgxpool.Pool, rails *railsjobs.Client,
 		ExchangeRateTolerance: syncs.ExchangeRateToleranceFromEnv(os.Getenv("TRANSFER_MATCH_EXCHANGE_RATE_TOLERANCE")),
 		BrandFetch:            brandFetch,
 		ItemImporter:          itemImporter,
+		ExchangeRates:         &exchangerates.Service{BaseURL: exchangerates.BaseURLFromEnv(os.Getenv)},
 	}, jobqueue.WorkerConfig{Concurrency: concurrency})
 	// A sync the import creates (set_current_balance's account sync) goes
 	// where the router sends it, as SyncJob.perform_later would.

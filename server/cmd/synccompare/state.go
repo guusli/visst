@@ -233,25 +233,11 @@ func goQueueJobs(ctx context.Context, pool *pgxpool.Pool) ([]job, error) {
 
 // activeJobArguments is a Go job's arguments as Active Job serializes them.
 func activeJobArguments(row *jobqueue.Job) (any, error) {
-	switch row.Class {
-	case jobqueue.SyncJobClass:
-		var args jobqueue.SyncJobArgs
-		if err := json.Unmarshal(row.Args, &args); err != nil {
-			return nil, err
-		}
-		return []any{map[string]any{"_aj_globalid": "gid://sure/Sync/" + args.SyncID}}, nil
-	case jobqueue.EntryScheduledSyncJobClass:
-		var args jobqueue.EntryScheduledSyncJobArgs
-		if err := json.Unmarshal(row.Args, &args); err != nil {
-			return nil, err
-		}
-		var account any
-		if args.AccountID != nil {
-			account = *args.AccountID
-		}
-		return []any{args.EntryID, account}, nil
+	arguments, err := jobqueue.ActiveJobArguments(row)
+	if err != nil {
+		return nil, err
 	}
-	return decodeJSON(row.Args)
+	return decodeJSON(arguments)
 }
 
 func decodeJSON(data []byte) (any, error) {

@@ -90,7 +90,7 @@ func (c *syncCache) load(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	conv := converter{q: q, to: c.account.currency}
+	conv := converter{q: q, to: c.account.currency, fetch: c.account.fetchRate}
 	var missingPairs []string
 	c.byDate = map[Date][]cachedEntry{}
 	for _, row := range rows {
@@ -302,11 +302,14 @@ func jsonNumberToD(raw string) (decimal.Decimal, error) {
 }
 
 // converter is Money#exchange_to with ExchangeRate.find_or_fetch_rate as its
-// store, without the provider: Go never asks Frankfurter, so a rate that is
-// not stored is missing, as in Rails when the provider does not answer.
+// store: the stored rate of the day, else the newest of the five days
+// before, else the provider's (fetch), stored as it answers. Without fetch
+// a rate that is not stored is missing, as in Rails when the provider does
+// not answer.
 type converter struct {
-	q  *store.Queries
-	to string
+	q     *store.Queries
+	to    string
+	fetch RateFetcher
 }
 
 func (c *converter) exchange(ctx context.Context, amount decimal.Decimal, currency *string, date Date, customRate string) (decimal.Decimal, string, error) {
@@ -354,7 +357,7 @@ func (c *converter) storedRate(ctx context.Context, from, to string, date Date) 
 		})
 	}
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil
+		return c.fetchRate(ctx, from, to, date)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("exchange rate %s/%s on %s: %w", from, to, date, err)
@@ -364,6 +367,13 @@ func (c *converter) storedRate(ctx context.Context, from, to string, date Date) 
 		return nil, err
 	}
 	return &value, nil
+}
+
+func (c *converter) fetchRate(ctx context.Context, from, to string, date Date) (*decimal.Decimal, error) {
+	if c.fetch == nil {
+		return nil, nil
+	}
+	return c.fetch(ctx, from, to, date)
 }
 
 // ExchangeRate::Provided::NEAREST_RATE_LOOKBACK_DAYS

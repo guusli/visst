@@ -13,9 +13,16 @@ if base_url && Provider::EnableBanking::BASE_URL != base_url
   Provider::EnableBanking.const_set(:BASE_URL, base_url.freeze)
 end
 
+# Frankfurter only ever at synccompare's fake: the URL comes from the tool
+# (ARGV[1]), and the runner refuses to run without it.
+fake_frankfurter = ARGV[1].to_s
+abort "synccompare: no fake Frankfurter URL" unless fake_frankfurter.match?(%r{\Ahttp://[^/]+/rails\z})
+ENV["FRANKFURTER_URL"] = fake_frankfurter
+abort "synccompare: Frankfurter is not the fake" unless Provider::Frankfurter.new.send(:base_url) == fake_frankfurter
+
 steps = JSON.parse(File.read(ARGV.fetch(0)))
-JOB_CLASSES = %w[SyncJob EntryScheduledSyncJob].freeze
-QUEUES = %w[high_priority medium_priority low_priority].freeze
+JOB_CLASSES = %w[SyncJob EntryScheduledSyncJob ImportMarketDataJob ExchangeRateBalanceRefreshJob].freeze
+QUEUES = %w[high_priority medium_priority low_priority scheduled].freeze
 
 def lock_key(type, id)
   Digest::MD5.hexdigest("sync:#{type}:#{id}").to_i(16) % (2**62)
@@ -26,24 +33,27 @@ def execute_payload(raw)
   ActiveJob::Base.execute(payload["args"][0])
 end
 
+# One job at a time, from the highest-priority queue that has one, oldest
+# first, as Go's runner claims them (high, medium, then the rest by age).
 def run_queued
   ran = 0
-  loop do
-    ran_now = 0
-    QUEUES.each do |queue|
-      raws = Sidekiq.redis { |conn| conn.call("LRANGE", "queue:#{queue}", 0, -1) }.reverse
-      raws.each do |raw|
-        next unless JOB_CLASSES.include?(JSON.parse(raw)["wrapped"])
-        removed = Sidekiq.redis { |conn| conn.call("LREM", "queue:#{queue}", 1, raw) }
-        next if removed.to_i.zero?
-        execute_payload(raw)
-        ran_now += 1
-      end
-    end
-    ran += ran_now
-    break if ran_now.zero?
+  while (raw = next_queued)
+    execute_payload(raw)
+    ran += 1
   end
   ran
+end
+
+def next_queued
+  QUEUES.each do |queue|
+    raws = Sidekiq.redis { |conn| conn.call("LRANGE", "queue:#{queue}", 0, -1) }.reverse
+    raws.each do |raw|
+      next unless JOB_CLASSES.include?(JSON.parse(raw)["wrapped"])
+      removed = Sidekiq.redis { |conn| conn.call("LREM", "queue:#{queue}", 1, raw) }
+      return raw unless removed.to_i.zero?
+    end
+  end
+  nil
 end
 
 def run_scheduled
@@ -72,6 +82,17 @@ steps.each_with_index do |step, index|
       SyncJob.perform_later(Sync.find(step["enqueue"]))
     elsif step["schedule_entry_sync"]
       EntryScheduledSyncJob.schedule_for(Entry.find(step["schedule_entry_sync"]))
+    elsif step["import_market_data"]
+      ImportMarketDataJob.perform_now(step["import_market_data"])
+    elsif step["enqueue_import_market_data"]
+      ImportMarketDataJob.perform_later(step["enqueue_import_market_data"])
+    elsif step["refresh_rates"]
+      rates = step["refresh_rates"].flat_map do |key|
+        ExchangeRate.where(from_currency: key["from"], to_currency: key["to"]).where("date = #{key["date"]}").map do |rate|
+          { from: rate.from_currency, to: rate.to_currency, date: rate.date, stored_at: rate.created_at }
+        end
+      end
+      ExchangeRate::BalanceRefresh.enqueue(rates, source: "synccompare")
     elsif step["cancel"]
       result[:cancelled] = Sync.find(step["cancel"]).request_cancel!
     elsif step["sql"]

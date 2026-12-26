@@ -259,14 +259,14 @@ scenarios:
       - enqueue: 5c000000-0000-4000-8000-000000000020
     expect_hand_off: [5c000000-0000-4000-8000-000000000020]
 
-  - name: "hand-off: an account that needs exchange rates"
+  - name: "routing: an account that needs exchange rates goes on Go's queue"
     setup_sql: |
       UPDATE entries SET currency = 'EUR' WHERE id = '861ad33b-5174-50aa-b7a3-762bdbfafb70';
       INSERT INTO syncs (id, syncable_type, syncable_id, status, created_at, updated_at)
       VALUES ('5c000000-0000-4000-8000-000000000001', 'Account', '720db67d-edd7-5941-9160-d7f03e14fdac', 'pending', now(), now());
     steps:
       - enqueue: 5c000000-0000-4000-8000-000000000001
-    expect_hand_off: [5c000000-0000-4000-8000-000000000001]
+    expect_go_queued: [5c000000-0000-4000-8000-000000000001]
 
   - name: "hand-off: a family time zone Rails does not know"
     setup_sql: |

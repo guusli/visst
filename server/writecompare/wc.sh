@@ -8,6 +8,8 @@
 #   wc.sh down            stop what `up` started
 #   wc.sh up-eb           a Rails whose Enable Banking calls go to the fake (visst-wc-rails-eb on :33022)
 #   wc.sh down-eb
+#   wc.sh up-rates        a Rails whose Frankfurter calls go to the fake (visst-wc-rails-rates on :33024)
+#   wc.sh down-rates
 #   wc.sh rails-b-up      a second Rails on wc_go (:33011), for the self-check
 #   wc.sh rails-b-down
 #   wc.sh go              run the Go API on wc_go (:33011) in the foreground
@@ -47,6 +49,11 @@ GO_PORT="${GO_PORT:-33011}"
 FAKE_EB_PORT="${FAKE_EB_PORT:-33023}"
 RAILS_EB_NAME="${RAILS_EB_NAME:-visst-wc-rails-eb}"
 RAILS_EB_PORT="${RAILS_EB_PORT:-33022}"
+
+# The fake Frankfurter that synccompare starts on the host (-fake-frankfurter).
+FAKE_FRANKFURTER_PORT="${FAKE_FRANKFURTER_PORT:-33025}"
+RAILS_RATES_NAME="${RAILS_RATES_NAME:-visst-wc-rails-rates}"
+RAILS_RATES_PORT="${RAILS_RATES_PORT:-33024}"
 
 psql_in() {
   local db="$1"
@@ -159,6 +166,7 @@ run_go() {
     REDIS_URL="redis://localhost:${REDIS_PROXY_PORT}/${GO_REDIS_DB}" \
     RAILS_URL="${GO_RAILS_URL:-http://127.0.0.1:9}" \
     ENABLE_BANKING_BASE_URL="${GO_ENABLE_BANKING_BASE_URL:-http://127.0.0.1:${FAKE_EB_PORT}/go}" \
+    FRANKFURTER_URL="${GO_FRANKFURTER_URL:-http://127.0.0.1:${FAKE_FRANKFURTER_PORT}/go}" \
     ADDR=":${GO_PORT}" \
     exec go run ./cmd/visst-api
 }
@@ -230,6 +238,13 @@ case "${1:-}" in
       -e "ENABLE_BANKING_BASE_URL=http://host.docker.internal:${FAKE_EB_PORT}/rails"
     ;;
   down-eb) stop_container "$RAILS_EB_NAME" ;;
+  up-rates)
+    redis_proxy_up
+    start_rails "$RAILS_RATES_NAME" "$RAILS_RATES_PORT" "$RAILS_DB" "$RAILS_REDIS_DB" \
+      -v "$HERE/frankfurter_base_url.rb:/rails/config/initializers/zz_writecompare_frankfurter.rb:ro" \
+      -e "FRANKFURTER_URL=http://host.docker.internal:${FAKE_FRANKFURTER_PORT}/rails"
+    ;;
+  down-rates) stop_container "$RAILS_RATES_NAME" ;;
   go) run_go ;;
   compare) shift; compare "$@" ;;
   self-check) shift; self_check "$@" ;;
@@ -237,7 +252,7 @@ case "${1:-}" in
   check-jobs) check_jobs ;;
   status) status ;;
   *)
-    sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'
     exit 2
     ;;
 esac

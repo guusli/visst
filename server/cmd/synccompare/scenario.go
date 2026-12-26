@@ -20,6 +20,9 @@ type Scenario struct {
 	// EnableBanking are the fake Enable Banking's answers for the
 	// scenario's item syncs (needs -fake-eb).
 	EnableBanking []ebAnswer `yaml:"enable_banking"`
+	// Frankfurter are the fake Frankfurter's answers; every request either
+	// side sends it is compared.
+	Frankfurter []fxAnswer `yaml:"frankfurter"`
 }
 
 // Step is one action, run on each side.
@@ -48,10 +51,28 @@ type Step struct {
 	// a sync running elsewhere holds it; ReleaseLocks gives it back.
 	HoldLock     *LockTarget `yaml:"hold_lock" json:"hold_lock,omitempty"`
 	ReleaseLocks bool        `yaml:"release_locks" json:"release_locks,omitempty"`
+	// ImportMarketData is ImportMarketDataJob.perform_now(opts);
+	// EnqueueImportMarketData is perform_later (Go's queue on Go's side).
+	ImportMarketData        *MarketDataOptions `yaml:"import_market_data" json:"import_market_data,omitempty"`
+	EnqueueImportMarketData *MarketDataOptions `yaml:"enqueue_import_market_data" json:"enqueue_import_market_data,omitempty"`
+	// RefreshRates is ExchangeRate::BalanceRefresh.enqueue for these stored
+	// rates (their created_at as stored_at): ExchangeRateBalanceRefreshJob.
+	RefreshRates []RateKey `yaml:"refresh_rates" json:"refresh_rates,omitempty"`
 	// Request is sent to each side's server (Rails, and Go with GO_JOBS=1).
 	// Go's runner then runs what it enqueued; Rails' jobs run with the next
 	// perform_queued step.
 	Request *Request `yaml:"request" json:"-"`
+}
+
+type MarketDataOptions struct {
+	Mode       string `yaml:"mode" json:"mode"`
+	ClearCache bool   `yaml:"clear_cache" json:"clear_cache"`
+}
+
+type RateKey struct {
+	From string `yaml:"from" json:"from"`
+	To   string `yaml:"to" json:"to"`
+	Date string `yaml:"date" json:"date"`
 }
 
 type LockTarget struct {

@@ -19,6 +19,7 @@ import (
 	"github.com/guusli/visst/server/internal/api"
 	"github.com/guusli/visst/server/internal/ebimport"
 	"github.com/guusli/visst/server/internal/enablebanking"
+	"github.com/guusli/visst/server/internal/exchangerates"
 	"github.com/guusli/visst/server/internal/jobqueue"
 	"github.com/guusli/visst/server/internal/railscompat"
 	"github.com/guusli/visst/server/internal/railsjobs"
@@ -46,6 +47,7 @@ type comparison struct {
 	tempDir string
 	http    *http.Client
 	ebFake  *ebFake
+	fxFake  *fxFake
 	// decryptor reads encrypted columns, whose ciphertext is random.
 	decryptor *railscompat.Decryptor
 }
@@ -104,6 +106,13 @@ func newComparison(ctx context.Context, opts options) (*comparison, error) {
 		}}
 		config.ItemImporter = importer
 	}
+	if opts.fakeFrankfurter == "" {
+		return nil, errors.New("-fake-frankfurter is required: neither side may reach the real Frankfurter")
+	}
+	if c.fxFake, err = startFXFake(opts.fakeFrankfurter); err != nil {
+		return nil, err
+	}
+	config.ExchangeRates = &exchangerates.Service{BaseURL: c.frankfurterURL("go"), Cache: c.jobs}
 	router, worker := jobqueue.New(c.golang.pool, c.jobs, config, jobqueue.WorkerConfig{})
 	if importer != nil {
 		importer.Options.SyncJobs = router
@@ -119,6 +128,16 @@ func newComparison(ctx context.Context, opts options) (*comparison, error) {
 		return nil, err
 	}
 	return c, nil
+}
+
+// frankfurterURL is the fake Frankfurter's base URL for a side: Rails
+// reaches the host from its container.
+func (c *comparison) frankfurterURL(side string) string {
+	_, port, _ := strings.Cut(c.opts.fakeFrankfurter, ":")
+	if side == "rails" {
+		return "http://host.docker.internal:" + port + "/rails"
+	}
+	return "http://127.0.0.1:" + port + "/go"
 }
 
 func newSide(ctx context.Context, name, databaseURL, redisURL, serverURL, host string) (*side, error) {
@@ -201,6 +220,7 @@ func (c *comparison) runScenario(ctx context.Context, scenario Scenario) result 
 	if c.ebFake != nil {
 		c.ebFake.load(scenario.EnableBanking)
 	}
+	c.fxFake.load(scenario.Frankfurter)
 	for _, s := range c.sides() {
 		setupStarts[s.name] = time.Now()
 		if err := c.reset(ctx, s, scenario.SetupSQL); err != nil {
@@ -248,6 +268,11 @@ func (c *comparison) runScenario(ctx context.Context, scenario Scenario) result 
 	}
 	addNotes(sideEffects["rails"], res.railsNotes)
 	addNotes(sideEffects["go"], res.goNotes)
+	for _, s := range c.sides() {
+		for i, request := range c.fxFake.received(s.name) {
+			sideEffects[s.name][fmt.Sprintf("frankfurter[%d]", i)] = request
+		}
+	}
 	res.diffs = compare(sideEffects["rails"], sideEffects["go"])
 	res.shown = sideEffects["rails"]
 	res.checks, err = c.checkRouting(ctx, scenario)
@@ -375,7 +400,9 @@ func (c *comparison) runnerRB(steps []Step) ([]string, error) {
 			return nil, err
 		}
 	}
-	out, err := exec.Command("docker", "exec", c.opts.railsContainer, "bin/rails", "runner", dir+"/runner.rb", dir+"/steps.json").CombinedOutput()
+	fake := c.frankfurterURL("rails")
+	out, err := exec.Command("docker", "exec", "-e", "FRANKFURTER_URL="+fake, c.opts.railsContainer,
+		"bin/rails", "runner", dir+"/runner.rb", dir+"/steps.json", fake).CombinedOutput()
 	if err != nil {
 		return nil, fmt.Errorf("rails runner: %v: %s", err, out)
 	}

@@ -119,15 +119,14 @@ func Enqueue(ctx context.Context, db DB, job NewJob) (int64, error) {
 	if timezone == "" {
 		timezone = "UTC"
 	}
-	var scheduledAt any
-	runAt := time.Now()
+	var scheduledAt, runAt any
 	if !job.RunAt.IsZero() {
 		scheduledAt = job.RunAt
 		runAt = job.RunAt
 	}
 	var id int64
 	err = db.QueryRow(ctx, `INSERT INTO go_jobs.jobs (class, queue, args, timezone, run_at, scheduled_at)
-		VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`, job.Class, job.Queue, args, timezone, runAt, scheduledAt).Scan(&id)
+		VALUES ($1, $2, $3, $4, COALESCE($5::timestamptz, now()), $6) RETURNING id`, job.Class, job.Queue, args, timezone, runAt, scheduledAt).Scan(&id)
 	if err != nil {
 		return 0, fmt.Errorf("enqueue %s: %w", job.Class, err)
 	}

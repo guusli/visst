@@ -1,0 +1,320 @@
+# synccompare scenarios for exchange rates: ImportMarketDataJob,
+# ExchangeRateBalanceRefreshJob and account syncs that need rates, against
+# the fake Frankfurter both sides call (Rails at /rails, Go at /go). Every
+# request each side sends is compared. Dates are relative to today: in SQL
+# with CURRENT_DATE, in the fake's answers with @today-N.
+#
+#   go run ./cmd/synccompare -scenarios cmd/synccompare/scenarios-rates.yml \
+#     -rails-container visst-wc-rails-rates -fake-frankfurter 127.0.0.1:33025 \
+#     -rails-db 'postgres://visst:spike@localhost:55432/wc_rails_split?sslmode=disable' \
+#     -go-db 'postgres://visst:spike@localhost:55432/wc_go_split?sslmode=disable' \
+#     -rails-redis redis://localhost:36379/4 -go-redis redis://localhost:36379/5
+#
+# The checking account (720db67d, USD, family USD) gets two EUR purchases,
+# nine and four days ago, after its valuation.
+fixtures:
+  eur_entries: &eur_entries |
+    UPDATE entries SET date = CURRENT_DATE - 20 WHERE id = '1932a610-0e46-5df3-813e-93f969818a38';
+    UPDATE entries SET date = CURRENT_DATE - 15 WHERE id = '861ad33b-5174-50aa-b7a3-762bdbfafb70';
+    UPDATE entries SET currency = 'EUR', date = CURRENT_DATE - 9 WHERE id = '95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b';
+    UPDATE entries SET currency = 'EUR', date = CURRENT_DATE - 4 WHERE id = 'c0aba60e-5963-4528-b19b-4bcff0a2a048';
+  account_sync: &account_sync |
+    INSERT INTO syncs (id, syncable_type, syncable_id, status, created_at, updated_at)
+    VALUES ('5c000000-0000-4000-8000-000000000001', 'Account', '720db67d-edd7-5941-9160-d7f03e14fdac', 'pending', now(), now());
+  eur_usd_with_gaps: &eur_usd_with_gaps
+    path: /rates
+    query: { base: EUR, quotes: USD }
+    body:
+      - { date: "@today-14", base: EUR, quote: USD, rate: 1.0812 }
+      - { date: "@today-13", base: EUR, quote: USD, rate: 1.0857123456789012 }
+      - { date: "@today-10", base: EUR, quote: USD, rate: 1.0903 }
+      - { date: "@today-7", base: EUR, quote: USD, rate: 1.1 }
+      - { date: "@today-6", base: EUR, quote: GBP, rate: 0.86 }
+      - { date: "@today-3", base: EUR, quote: USD, rate: 3 }
+
+scenarios:
+  - name: "market data: one pair with gaps and weekends carried forward, then the balance refresh and its account sync"
+    setup_sql: *eur_entries
+    frankfurter:
+      - *eur_usd_with_gaps
+    steps:
+      - import_market_data: { mode: full, clear_cache: false }
+      - perform_queued: true
+
+  - name: "market data: stored rates for the start of the range, a pair another provider listed"
+    setup_sql: |
+      UPDATE entries SET date = CURRENT_DATE - 20 WHERE id = '1932a610-0e46-5df3-813e-93f969818a38';
+      UPDATE entries SET currency = 'EUR', date = CURRENT_DATE - 9 WHERE id = '95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b';
+      UPDATE entries SET currency = 'EUR', date = CURRENT_DATE - 4 WHERE id = 'c0aba60e-5963-4528-b19b-4bcff0a2a048';
+      INSERT INTO exchange_rates (id, from_currency, to_currency, date, rate, created_at, updated_at)
+      SELECT md5('EURUSD' || d::date)::uuid, 'EUR', 'USD', d::date, 1.05, date_trunc('hour', now()) - interval '1 day', date_trunc('hour', now()) - interval '1 day'
+      FROM generate_series(CURRENT_DATE - 9, CURRENT_DATE - 6, interval '1 day') d;
+      INSERT INTO exchange_rate_pairs (id, from_currency, to_currency, provider_name, first_provider_rate_on, created_at, updated_at)
+      VALUES ('5c000000-0000-4000-8000-0000000000e1', 'EUR', 'USD', 'synth', CURRENT_DATE - 30, date_trunc('hour', now()) - interval '2 days', date_trunc('hour', now()) - interval '2 days');
+    frankfurter:
+      - path: /rates
+        query: { base: EUR, quotes: USD }
+        body:
+          - { date: "@today-10", base: EUR, quote: USD, rate: 1.0401 }
+          - { date: "@today-4", base: EUR, quote: USD, rate: "1.0702" }
+          - { date: "@today-2", base: EUR, quote: USD, rate: 1.0733 }
+    steps:
+      - import_market_data: { mode: full, clear_cache: false }
+      - perform_queued: true
+
+  - name: "market data: every rate already stored, only the missing inverses"
+    setup_sql: |
+      UPDATE entries SET currency = 'EUR', date = CURRENT_DATE - 3 WHERE id = '95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b';
+      INSERT INTO exchange_rates (id, from_currency, to_currency, date, rate, created_at, updated_at)
+      SELECT md5('EURUSD' || d::date)::uuid, 'EUR', 'USD', d::date, 0.9, date_trunc('hour', now()) - interval '1 day', date_trunc('hour', now()) - interval '1 day'
+      FROM generate_series(CURRENT_DATE - 3, CURRENT_DATE, interval '1 day') d;
+      INSERT INTO exchange_rates (id, from_currency, to_currency, date, rate, created_at, updated_at)
+      VALUES ('5c000000-0000-4000-8000-0000000000f1', 'USD', 'EUR', CURRENT_DATE - 1, 1.111111111111, date_trunc('hour', now()) - interval '1 day', date_trunc('hour', now()) - interval '1 day');
+    steps:
+      - import_market_data: { mode: full, clear_cache: false }
+
+  - name: "market data: clear_cache replaces the stored rates the provider covers"
+    setup_sql: |
+      UPDATE entries SET currency = 'EUR', date = CURRENT_DATE - 6 WHERE id = '95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b';
+      INSERT INTO exchange_rates (id, from_currency, to_currency, date, rate, created_at, updated_at)
+      SELECT md5('EURUSD' || d::date)::uuid, 'EUR', 'USD', d::date, 0.5, date_trunc('hour', now()) - interval '1 day', date_trunc('hour', now()) - interval '1 day'
+      FROM generate_series(CURRENT_DATE - 8, CURRENT_DATE, interval '1 day') d;
+    frankfurter:
+      - path: /rates
+        query: { base: EUR, quotes: USD }
+        body:
+          - { date: "@today-5", base: EUR, quote: USD, rate: 1.2 }
+          - { date: "@today-2", base: EUR, quote: USD, rate: 1.25 }
+    steps:
+      - import_market_data: { mode: full, clear_cache: true }
+
+  - name: "market data: several pairs (entries, a foreign account, one without entries)"
+    setup_sql: |
+      UPDATE entries SET date = CURRENT_DATE - 20 WHERE id = '1932a610-0e46-5df3-813e-93f969818a38';
+      UPDATE entries SET currency = 'EUR', date = CURRENT_DATE - 9 WHERE id = '95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b';
+      UPDATE entries SET currency = 'GBP', date = CURRENT_DATE - 4 WHERE id = 'c0aba60e-5963-4528-b19b-4bcff0a2a048';
+      UPDATE accounts SET currency = 'JPY' WHERE id = 'd39209a6-df5b-5a21-aab2-21641a771c60';
+      UPDATE accounts SET currency = 'SEK' WHERE id = 'e78f39ef-f10d-543b-bcb0-783bc9c18cd9';
+    frankfurter:
+      - path: /rates
+        query: { base: EUR, quotes: USD }
+        body:
+          - { date: "@today-9", base: EUR, quote: USD, rate: 1.08 }
+          - { date: "@today-1", base: EUR, quote: USD, rate: 1.09 }
+      - path: /rates
+        query: { base: GBP, quotes: USD }
+        body:
+          - { date: "@today-4", base: GBP, quote: USD, rate: 1.27 }
+      - path: /rates
+        query: { base: USD, quotes: JPY }
+        body:
+          - { date: "@today-40", base: USD, quote: JPY, rate: 151.2 }
+          - { date: "@today-2", base: USD, quote: JPY, rate: 152.75 }
+      - path: /rates
+        query: { base: JPY, quotes: USD }
+        status: 503
+        body: { message: "upstream unavailable" }
+      - path: /rates
+        query: { base: SEK, quotes: USD }
+        body: []
+    steps:
+      - import_market_data: { mode: full, clear_cache: false }
+      - perform_queued: true
+
+  - name: "market data: snapshot mode, the last 31 days of every pair"
+    setup_sql: |
+      UPDATE entries SET currency = 'EUR', date = CURRENT_DATE - 60 WHERE id = '95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b';
+    frankfurter:
+      - path: /rates
+        query: { base: EUR, quotes: USD }
+        body:
+          - { date: "@today-36", base: EUR, quote: USD, rate: 1.1 }
+          - { date: "@today-20", base: EUR, quote: USD, rate: 1.11 }
+    steps:
+      - import_market_data: { mode: snapshot, clear_cache: false }
+
+  - name: "market data: odd answers (string, integer and zero rates, other quotes, nulls, junk)"
+    setup_sql: |
+      UPDATE entries SET currency = 'EUR', date = CURRENT_DATE - 6 WHERE id = '95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b';
+    frankfurter:
+      - path: /rates
+        query: { base: EUR, quotes: USD }
+        body: '[{"date":"@today-11","quote":"USD","rate":"0.95abc"},{"date":"@today-6","quote":"USD","rate":0},{"date":"@today-5","quote":"USD","rate":null},{"date":"@today-4","quote":"USD","rate":2},{"date":"@today-3","quote":"usd","rate":7},{"date":"@today-2","quote":"USD","rate":-1.5},"junk",{"date":"@today-1","quote":"USD","rate":1e-7}]'
+    steps:
+      - import_market_data: { mode: full, clear_cache: false }
+
+  - name: "market data: the provider rate-limits (429)"
+    setup_sql: *eur_entries
+    frankfurter:
+      - path: /rates
+        status: 429
+        body: { message: "Too many requests" }
+    steps:
+      - import_market_data: { mode: full, clear_cache: false }
+
+  - name: "market data: the provider fails (500), then an account sync fetches each missing day"
+    setup_sql: |
+      UPDATE entries SET date = CURRENT_DATE - 20 WHERE id = '1932a610-0e46-5df3-813e-93f969818a38';
+      UPDATE entries SET date = CURRENT_DATE - 15 WHERE id = '861ad33b-5174-50aa-b7a3-762bdbfafb70';
+      UPDATE entries SET currency = 'EUR', date = CURRENT_DATE - 9 WHERE id = '95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b';
+      UPDATE entries SET currency = 'EUR', date = CURRENT_DATE - 4 WHERE id = 'c0aba60e-5963-4528-b19b-4bcff0a2a048';
+      INSERT INTO syncs (id, syncable_type, syncable_id, status, created_at, updated_at)
+      VALUES ('5c000000-0000-4000-8000-000000000001', 'Account', '720db67d-edd7-5941-9160-d7f03e14fdac', 'pending', now(), now());
+    frankfurter:
+      - path: /rates
+        status: 500
+        body: "Internal Server Error"
+      - path: /rates
+        status: 502
+        body: { message: "bad gateway" }
+      - path: /rate/EUR/USD
+        body: { date: "@today-10", base: EUR, quote: USD, rate: 1.0912345678901234 }
+      - path: /rate/EUR/USD
+        body: { date: "@today-4", base: EUR, quote: USD, rate: 0 }
+    steps:
+      - import_market_data: { mode: full, clear_cache: false }
+      - perform: 5c000000-0000-4000-8000-000000000001
+      - perform_queued: true
+
+  - name: "market data: an answer that is not JSON"
+    setup_sql: *eur_entries
+    frankfurter:
+      - path: /rates
+        body: "<html>maintenance</html>"
+    steps:
+      - import_market_data: { mode: full, clear_cache: false }
+
+  - name: "market data: a timeout, then the retry answers"
+    setup_sql: *eur_entries
+    frankfurter:
+      - path: /rates
+        delay: 25s
+        body: []
+      - *eur_usd_with_gaps
+    steps:
+      - import_market_data: { mode: full, clear_cache: false }
+
+  - name: "market data: a currency the provider does not quote (XAU), and the account sync that cannot convert it"
+    setup_sql: |
+      UPDATE entries SET date = CURRENT_DATE - 20 WHERE id = '1932a610-0e46-5df3-813e-93f969818a38';
+      UPDATE entries SET currency = 'XAU', date = CURRENT_DATE - 9 WHERE id = '95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b';
+      INSERT INTO syncs (id, syncable_type, syncable_id, status, created_at, updated_at)
+      VALUES ('5c000000-0000-4000-8000-000000000001', 'Account', '720db67d-edd7-5941-9160-d7f03e14fdac', 'pending', now(), now());
+    frankfurter:
+      - path: /rates
+        status: 422
+        body: { message: "invalid currency: XAU" }
+    steps:
+      - import_market_data: { mode: full, clear_cache: false }
+      - perform: 5c000000-0000-4000-8000-000000000001
+
+  - name: "account sync: rates imported for the account, then a missing day fetched on demand"
+    setup_sql: |
+      UPDATE entries SET date = CURRENT_DATE - 20 WHERE id = '1932a610-0e46-5df3-813e-93f969818a38';
+      UPDATE entries SET currency = 'EUR', date = CURRENT_DATE - 9 WHERE id = '95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b';
+      UPDATE entries SET currency = 'GBP', date = CURRENT_DATE - 2 WHERE id = 'c0aba60e-5963-4528-b19b-4bcff0a2a048';
+      INSERT INTO syncs (id, syncable_type, syncable_id, status, created_at, updated_at)
+      VALUES ('5c000000-0000-4000-8000-000000000001', 'Account', '720db67d-edd7-5941-9160-d7f03e14fdac', 'pending', now(), now());
+    frankfurter:
+      - path: /rates
+        query: { base: EUR, quotes: USD }
+        body:
+          - { date: "@today-14", base: EUR, quote: USD, rate: 1.07 }
+          - { date: "@today-8", base: EUR, quote: USD, rate: 1.08 }
+      - path: /rates
+        query: { base: GBP, quotes: USD }
+        status: 503
+        body: { message: "unavailable" }
+      - path: /rate/GBP/USD
+        body: { date: "@today-3", base: GBP, quote: USD, rate: 1.2654 }
+    steps:
+      - perform: 5c000000-0000-4000-8000-000000000001
+      - perform_queued: true
+
+  - name: "account sync: a foreign-currency account, its pair from the day before its first entry"
+    setup_sql: |
+      UPDATE accounts SET currency = 'EUR' WHERE id = '720db67d-edd7-5941-9160-d7f03e14fdac';
+      UPDATE entries SET currency = 'EUR' WHERE account_id = '720db67d-edd7-5941-9160-d7f03e14fdac';
+      UPDATE entries SET date = CURRENT_DATE - 6 WHERE id = '1932a610-0e46-5df3-813e-93f969818a38';
+      UPDATE entries SET date = CURRENT_DATE - 5 WHERE id = '861ad33b-5174-50aa-b7a3-762bdbfafb70';
+      UPDATE entries SET date = CURRENT_DATE - 2 WHERE id IN ('95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b', 'c0aba60e-5963-4528-b19b-4bcff0a2a048');
+      INSERT INTO syncs (id, syncable_type, syncable_id, status, created_at, updated_at)
+      VALUES ('5c000000-0000-4000-8000-000000000001', 'Account', '720db67d-edd7-5941-9160-d7f03e14fdac', 'pending', now(), now());
+    frankfurter:
+      - path: /rates
+        query: { base: EUR, quotes: USD }
+        body:
+          - { date: "@today-12", base: EUR, quote: USD, rate: 1.04 }
+          - { date: "@today-5", base: EUR, quote: USD, rate: 1.05 }
+    steps:
+      - perform: 5c000000-0000-4000-8000-000000000001
+      - perform_queued: true
+
+  - name: "account sync in a family time zone: one day fetched on demand, its refresh job left queued in the zone"
+    setup_sql: |
+      UPDATE families SET timezone = 'Pacific/Kiritimati' WHERE id = '0b631e3a-088a-52b3-a227-d61eba1c12fd';
+      UPDATE entries SET date = CURRENT_DATE - 20 WHERE id = '1932a610-0e46-5df3-813e-93f969818a38';
+      UPDATE entries SET currency = 'EUR', date = CURRENT_DATE - 9 WHERE id = '95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b';
+      UPDATE entries SET currency = 'EUR', date = CURRENT_DATE - 1 WHERE id = 'c0aba60e-5963-4528-b19b-4bcff0a2a048';
+      INSERT INTO syncs (id, syncable_type, syncable_id, status, created_at, updated_at)
+      VALUES ('5c000000-0000-4000-8000-000000000001', 'Account', '720db67d-edd7-5941-9160-d7f03e14fdac', 'pending', now(), now());
+    frankfurter:
+      - path: /rate/EUR/USD
+        status: 404
+        body: { message: "not found" }
+      - path: /rate/EUR/USD
+        body: { date: "@today-2", base: EUR, quote: USD, rate: 1.1234 }
+    steps:
+      - perform: 5c000000-0000-4000-8000-000000000001
+
+  - name: "balance refresh: stored rates sync the account from the earliest affected day"
+    setup_sql: |
+      UPDATE entries SET date = CURRENT_DATE - 20 WHERE id = '1932a610-0e46-5df3-813e-93f969818a38';
+      UPDATE entries SET currency = 'EUR', date = CURRENT_DATE - 9 WHERE id = '95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b';
+      UPDATE entries SET currency = 'EUR', date = CURRENT_DATE - 4 WHERE id = 'c0aba60e-5963-4528-b19b-4bcff0a2a048';
+      UPDATE entries SET currency = 'EUR', date = CURRENT_DATE - 5 WHERE id = '156a6d2f-fed5-5696-b557-6c0fbc85d437';
+      INSERT INTO exchange_rates (id, from_currency, to_currency, date, rate, created_at, updated_at) VALUES
+        ('5c000000-0000-4000-8000-000000000f11', 'EUR', 'USD', CURRENT_DATE - 6, 1.1, date_trunc('hour', now()) - interval '1 hour', date_trunc('hour', now()) - interval '1 hour'),
+        ('5c000000-0000-4000-8000-000000000f12', 'EUR', 'USD', CURRENT_DATE - 4, 1.2, date_trunc('hour', now()) - interval '1 hour', date_trunc('hour', now()) - interval '1 hour'),
+        ('5c000000-0000-4000-8000-000000000f13', 'EUR', 'USD', CURRENT_DATE - 30, 1.0, date_trunc('hour', now()) - interval '2 hours', date_trunc('hour', now()) - interval '2 hours');
+    frankfurter:
+      - path: /rates
+        query: { base: EUR, quotes: USD }
+        status: 503
+        body: {}
+    steps:
+      - refresh_rates:
+          - { from: EUR, to: USD, date: "CURRENT_DATE - 6" }
+          - { from: EUR, to: USD, date: "CURRENT_DATE - 4" }
+      - perform_queued: true
+
+  - name: "balance refresh: a running sync is asked for a full resync instead"
+    setup_sql: |
+      UPDATE entries SET currency = 'EUR', date = CURRENT_DATE - 3 WHERE id = '95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b';
+      INSERT INTO exchange_rates (id, from_currency, to_currency, date, rate, created_at, updated_at)
+      VALUES ('5c000000-0000-4000-8000-000000000f14', 'EUR', 'USD', CURRENT_DATE - 3, 1.1, date_trunc('hour', now()) - interval '1 hour', date_trunc('hour', now()) - interval '1 hour');
+      INSERT INTO syncs (id, syncable_type, syncable_id, status, syncing_at, created_at, updated_at)
+      VALUES ('5c000000-0000-4000-8000-000000000002', 'Account', '720db67d-edd7-5941-9160-d7f03e14fdac', 'syncing', now(), now(), now());
+    steps:
+      - refresh_rates:
+          - { from: EUR, to: USD, date: "CURRENT_DATE - 3" }
+      - perform_queued: true
+
+  - name: "balance refresh: an older usable rate already covered the day, nothing to sync"
+    setup_sql: |
+      UPDATE entries SET currency = 'EUR', date = CURRENT_DATE - 3 WHERE id = '95bd23e2-d6b8-5ff8-8f8c-e4bdb366a28b';
+      INSERT INTO exchange_rates (id, from_currency, to_currency, date, rate, created_at, updated_at) VALUES
+        ('5c000000-0000-4000-8000-000000000f15', 'EUR', 'USD', CURRENT_DATE - 5, 1.0, date_trunc('hour', now()) - interval '3 hours', date_trunc('hour', now()) - interval '3 hours'),
+        ('5c000000-0000-4000-8000-000000000f16', 'EUR', 'USD', CURRENT_DATE - 3, 1.1, date_trunc('hour', now()) - interval '1 hour', date_trunc('hour', now()) - interval '1 hour');
+    steps:
+      - refresh_rates:
+          - { from: EUR, to: USD, date: "CURRENT_DATE - 3" }
+      - perform_queued: true
+
+  - name: "routing: ImportMarketDataJob enqueued goes on Go's queue and runs there"
+    setup_sql: *eur_entries
+    frankfurter:
+      - *eur_usd_with_gaps
+    steps:
+      - enqueue_import_market_data: { mode: full, clear_cache: false }
+      - perform_queued: true

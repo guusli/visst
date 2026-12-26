@@ -14,6 +14,8 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/guusli/visst/server/internal/api"
+	"github.com/guusli/visst/server/internal/balance"
+	"github.com/guusli/visst/server/internal/exchangerates"
 	"github.com/guusli/visst/server/internal/jobqueue"
 	"github.com/guusli/visst/server/internal/syncs"
 )
@@ -48,6 +50,17 @@ func (c *comparison) runGo(ctx context.Context, steps []Step, jar cookieJar, tok
 			err = c.router.EnqueueSyncJob(ctx, step.Enqueue, "UTC")
 		case step.ScheduleEntrySync != "":
 			err = c.scheduleEntrySync(ctx, step.ScheduleEntrySync)
+		case step.ImportMarketData != nil:
+			err = c.worker.PerformNow(ctx, jobqueue.NewJob{
+				Class: jobqueue.ImportMarketDataJobClass, Queue: "scheduled", Timezone: "UTC",
+				Args: jobqueue.ImportMarketDataJobArgs{Mode: step.ImportMarketData.Mode, ClearCache: step.ImportMarketData.ClearCache},
+			})
+		case step.EnqueueImportMarketData != nil:
+			err = c.router.EnqueueImportMarketDataJob(ctx, jobqueue.ImportMarketDataJobArgs{
+				Mode: step.EnqueueImportMarketData.Mode, ClearCache: step.EnqueueImportMarketData.ClearCache,
+			}, "UTC")
+		case len(step.RefreshRates) > 0:
+			err = c.refreshRates(ctx, step.RefreshRates)
 		case step.Cancel != "":
 			note, err = c.cancel(ctx, i, step.Cancel)
 		case step.SQL != "":
@@ -80,6 +93,35 @@ func (c *comparison) runGo(ctx context.Context, steps []Step, jar cookieJar, tok
 		}
 	}
 	return notes, nil
+}
+
+// refreshRates is ExchangeRate::BalanceRefresh.enqueue for the stored
+// rates, with their created_at as stored_at.
+func (c *comparison) refreshRates(ctx context.Context, keys []RateKey) error {
+	var rates []exchangerates.StoredRate
+	for _, key := range keys {
+		rows, err := c.golang.pool.Query(ctx, `SELECT from_currency, to_currency, date, created_at FROM exchange_rates
+			WHERE from_currency = $1 AND to_currency = $2 AND date = `+key.Date+` ORDER BY id`, key.From, key.To)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var rate exchangerates.StoredRate
+			var date, created time.Time
+			if err := rows.Scan(&rate.From, &rate.To, &date, &created); err != nil {
+				rows.Close()
+				return err
+			}
+			rate.Date = balance.DateIn(date, time.UTC)
+			rate.StoredAt, rate.Zone = created.UTC(), time.UTC
+			rates = append(rates, rate)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+	}
+	return c.router.EnqueueExchangeRateBalanceRefreshJob(ctx, rates, "UTC")
 }
 
 func (c *comparison) cancel(ctx context.Context, step int, syncID string) (string, error) {
