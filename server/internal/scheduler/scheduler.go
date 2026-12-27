@@ -20,23 +20,6 @@ import (
 	"github.com/guusli/visst/server/internal/jobs"
 )
 
-const schemaSQL = `
-CREATE SCHEMA IF NOT EXISTS go_jobs;
-CREATE TABLE IF NOT EXISTS go_jobs.schedule (
-  name text PRIMARY KEY,
-  last_tick timestamptz,
-  updated_at timestamptz NOT NULL DEFAULT now()
-);
-`
-
-// EnsureSchema creates go_jobs.schedule when it is missing.
-func EnsureSchema(ctx context.Context, pool *pgxpool.Pool) error {
-	if _, err := pool.Exec(ctx, schemaSQL); err != nil {
-		return fmt.Errorf("create go_jobs.schedule: %w", err)
-	}
-	return nil
-}
-
 // Enqueuer queues a job inside the claim's transaction. Pending reports
 // whether a job of the class is queued or running, and Wake starts the queued
 // jobs once the transaction committed.

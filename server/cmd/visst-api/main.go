@@ -17,6 +17,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/guusli/visst/server/db"
 	"github.com/guusli/visst/server/internal/api"
 	"github.com/guusli/visst/server/internal/ebimport"
 	"github.com/guusli/visst/server/internal/enablebanking"
@@ -67,6 +68,9 @@ func run() error {
 		return fmt.Errorf("connect to database: %w", err)
 	}
 	defer pool.Close()
+	if err := db.Migrate(ctx, pool); err != nil {
+		return err
+	}
 	if args := os.Args[1:]; len(args) > 0 {
 		return runCommand(ctx, args, pool, cookies, decryptor)
 	}
@@ -82,14 +86,11 @@ func run() error {
 		ConsentDays: int(consentDays(os.Getenv("ENABLE_BANKING_CONSENT_DAYS"))),
 	}}
 	var server *api.Server
-	queue, worker, err := newJobs(ctx, pool, func(ctx context.Context) (string, int, error) { return server.BrandFetch(ctx) }, itemImporter)
+	queue, worker, err := newJobs(pool, func(ctx context.Context) (string, int, error) { return server.BrandFetch(ctx) }, itemImporter)
 	if err != nil {
 		return err
 	}
 	itemImporter.Options.Jobs = queue
-	if err := scheduler.EnsureSchema(ctx, pool); err != nil {
-		return err
-	}
 	cron := scheduler.New(scheduler.Config{
 		Pool:     pool,
 		Enqueuer: queue,
@@ -116,10 +117,7 @@ func run() error {
 
 // newJobs sets up the job queue, in the app's database, and the worker that
 // runs its jobs in this process.
-func newJobs(ctx context.Context, pool *pgxpool.Pool, brandFetch syncs.BrandFetch, itemImporter *ebimport.ItemImporter) (*jobqueue.Queue, *jobqueue.Worker, error) {
-	if err := jobqueue.EnsureSchema(ctx, pool); err != nil {
-		return nil, nil, err
-	}
+func newJobs(pool *pgxpool.Pool, brandFetch syncs.BrandFetch, itemImporter *ebimport.ItemImporter) (*jobqueue.Queue, *jobqueue.Worker, error) {
 	concurrency, err := strconv.Atoi(envOr("JOBS_CONCURRENCY", "1"))
 	if err != nil {
 		return nil, nil, fmt.Errorf("JOBS_CONCURRENCY: %w", err)

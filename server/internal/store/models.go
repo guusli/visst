@@ -1131,6 +1131,34 @@ type FioItem struct {
 	UpdatedAt               pgtype.Timestamp
 }
 
+type GoJobsJob struct {
+	ID                  int64
+	JobID               string
+	Class               string
+	Queue               string
+	Args                []byte
+	Timezone            string
+	Locale              string
+	RunAt               pgtype.Timestamptz
+	ScheduledAt         pgtype.Timestamptz
+	Executions          int32
+	ExceptionExecutions []byte
+	RetryCount          *int32
+	Status              string
+	LockedBy            *string
+	LockedUntil         pgtype.Timestamptz
+	ErrorClass          *string
+	ErrorMessage        *string
+	CreatedAt           pgtype.Timestamptz
+	UpdatedAt           pgtype.Timestamptz
+}
+
+type GoJobsSchedule struct {
+	Name      string
+	LastTick  pgtype.Timestamptz
+	UpdatedAt pgtype.Timestamptz
+}
+
 type Goal struct {
 	ID              string
 	Color           *string

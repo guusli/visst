@@ -2,8 +2,6 @@
 -- PostgreSQL database dump
 --
 
-\restrict IIjmFg5DQQbLJfWTLJsvOWDifjrxOnO8COQ6rpcFsMSV9ywuygHr3LCjIgIUiFm
-
 -- Dumped from database version 18.7 (Debian 18.7-1.pgdg13+5)
 -- Dumped by pg_dump version 19.0
 
@@ -10504,6 +10502,4 @@ ALTER TABLE ONLY public.recurring_allocations
 --
 -- PostgreSQL database dump complete
 --
-
-\unrestrict IIjmFg5DQQbLJfWTLJsvOWDifjrxOnO8COQ6rpcFsMSV9ywuygHr3LCjIgIUiFm
 
