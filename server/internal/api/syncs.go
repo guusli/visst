@@ -1,6 +1,7 @@
 package api
 
 import (
+	"fmt"
 	"net/http"
 	"time"
 
@@ -17,8 +18,8 @@ type syncJSON struct {
 	LastSyncedAt *string `json:"last_synced_at"`
 }
 
-// getSync serves the family's sync. Rails answers for one account or bank
-// connection, and when AutoSync would start a sync first.
+// getSync serves the family's sync, and starts the first one of the day.
+// Rails answers for one account or bank connection.
 func (s *Server) getSync(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
 	if query.Has("account_id") || query.Has("bank_connection_id") {
@@ -45,16 +46,20 @@ func (s *Server) getSync(w http.ResponseWriter, r *http.Request) {
 		internalError(w, r, err)
 		return
 	}
-	if mayAutoSync(hasActiveAccounts, family.AutoSyncOnLogin, state.LastCreatedAt, current.Location, time.Now()) {
-		s.answerByRails(w, r)
+	if needsDailySync(hasActiveAccounts, family.AutoSyncOnLogin, state.LastCreatedAt, current.Location, time.Now()) {
+		if err := s.familySyncLater(ctx, current, railsNow()); err != nil {
+			internalError(w, r, fmt.Errorf("daily sync: %w", err))
+			return
+		}
+		s.renderFamilySync(w, r)
 		return
 	}
 	writeJSON(w, http.StatusOK, syncJSON{Syncing: state.Syncing, LastSyncedAt: optionalRailsTime(state.LastCompletedAt, current.Location)})
 }
 
-// mayAutoSync is AutoSync#family_needs_auto_sync?, except that a family that
-// has never synced counts as needing one; Rails decides that case.
-func mayAutoSync(hasActiveAccounts, autoSyncOnLogin bool, lastCreatedAt pgtype.Timestamp, location *time.Location, now time.Time) bool {
+// needsDailySync is whether the family has not synced yet today, where it
+// lives.
+func needsDailySync(hasActiveAccounts, autoSyncOnLogin bool, lastCreatedAt pgtype.Timestamp, location *time.Location, now time.Time) bool {
 	if !hasActiveAccounts || !autoSyncOnLogin {
 		return false
 	}

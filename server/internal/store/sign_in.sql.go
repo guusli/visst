@@ -11,6 +11,81 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const acceptInvitation = `-- name: AcceptInvitation :execrows
+UPDATE invitations SET accepted_at = $1, updated_at = $1
+WHERE id = $2 AND accepted_at IS NULL AND expires_at > $1
+`
+
+type AcceptInvitationParams struct {
+	Now pgtype.Timestamp
+	ID  string
+}
+
+// Claims the invitation: no row when someone else just accepted it.
+func (q *Queries) AcceptInvitation(ctx context.Context, arg AcceptInvitationParams) (int64, error) {
+	result, err := q.db.Exec(ctx, acceptInvitation, arg.Now, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const anyUserExists = `-- name: AnyUserExists :one
+SELECT EXISTS (SELECT 1 FROM users)
+`
+
+func (q *Queries) AnyUserExists(ctx context.Context) (bool, error) {
+	row := q.db.QueryRow(ctx, anyUserExists)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
+const endUserSessions = `-- name: EndUserSessions :execrows
+DELETE FROM sessions WHERE user_id = $1
+`
+
+func (q *Queries) EndUserSessions(ctx context.Context, userID string) (int64, error) {
+	result, err := q.db.Exec(ctx, endUserSessions, userID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const findPendingInvitation = `-- name: FindPendingInvitation :one
+SELECT i.id, i.email, i.role, i.family_id, f.name AS family_name
+FROM invitations i JOIN families f ON f.id = i.family_id
+WHERE i.token = ANY($1::text[]) AND i.accepted_at IS NULL AND i.expires_at > $2
+`
+
+type FindPendingInvitationParams struct {
+	Tokens []string
+	Now    pgtype.Timestamp
+}
+
+type FindPendingInvitationRow struct {
+	ID         string
+	Email      *string
+	Role       *string
+	FamilyID   string
+	FamilyName *string
+}
+
+// An invitation by its token, encrypted or, from before encryption, plain.
+func (q *Queries) FindPendingInvitation(ctx context.Context, arg FindPendingInvitationParams) (FindPendingInvitationRow, error) {
+	row := q.db.QueryRow(ctx, findPendingInvitation, arg.Tokens, arg.Now)
+	var i FindPendingInvitationRow
+	err := row.Scan(
+		&i.ID,
+		&i.Email,
+		&i.Role,
+		&i.FamilyID,
+		&i.FamilyName,
+	)
+	return i, err
+}
+
 const findUserByWebauthnID = `-- name: FindUserByWebauthnID :one
 SELECT id, active FROM users WHERE webauthn_id = $1::text
 `
@@ -47,6 +122,22 @@ func (q *Queries) FindUserForSignIn(ctx context.Context, emails []string) (FindU
 	return i, err
 }
 
+const insertFamily = `-- name: InsertFamily :one
+INSERT INTO families (name, created_at, updated_at) VALUES ($1, $2, $2) RETURNING id
+`
+
+type InsertFamilyParams struct {
+	Name *string
+	Now  pgtype.Timestamp
+}
+
+func (q *Queries) InsertFamily(ctx context.Context, arg InsertFamilyParams) (string, error) {
+	row := q.db.QueryRow(ctx, insertFamily, arg.Name, arg.Now)
+	var id string
+	err := row.Scan(&id)
+	return id, err
+}
+
 const insertSession = `-- name: InsertSession :one
 INSERT INTO sessions (user_id, user_agent, ip_address, ip_address_digest, created_at, updated_at)
 VALUES ($1, $2, $3, $4, $5, $5)
@@ -72,6 +163,47 @@ func (q *Queries) InsertSession(ctx context.Context, arg InsertSessionParams) (s
 	var id string
 	err := row.Scan(&id)
 	return id, err
+}
+
+const insertUser = `-- name: InsertUser :one
+INSERT INTO users (family_id, email, password_digest, role, first_name, last_name,
+  onboarded_at, set_onboarding_preferences_at, set_onboarding_goals_at, created_at, updated_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $7, $7, $7, $7)
+RETURNING id
+`
+
+type InsertUserParams struct {
+	FamilyID       string
+	Email          *string
+	PasswordDigest *string
+	Role           string
+	FirstName      *string
+	LastName       *string
+	Now            pgtype.Timestamp
+}
+
+func (q *Queries) InsertUser(ctx context.Context, arg InsertUserParams) (string, error) {
+	row := q.db.QueryRow(ctx, insertUser,
+		arg.FamilyID,
+		arg.Email,
+		arg.PasswordDigest,
+		arg.Role,
+		arg.FirstName,
+		arg.LastName,
+		arg.Now,
+	)
+	var id string
+	err := row.Scan(&id)
+	return id, err
+}
+
+const lockFirstUser = `-- name: LockFirstUser :exec
+SELECT pg_advisory_xact_lock(8391247)
+`
+
+func (q *Queries) LockFirstUser(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, lockFirstUser)
+	return err
 }
 
 const lockPasskeyForSignIn = `-- name: LockPasskeyForSignIn :one
@@ -143,5 +275,31 @@ type RecordSignInParams struct {
 
 func (q *Queries) RecordSignIn(ctx context.Context, arg RecordSignInParams) error {
 	_, err := q.db.Exec(ctx, recordSignIn, arg.Now, arg.ID)
+	return err
+}
+
+const shareFamilyAccountsWithUser = `-- name: ShareFamilyAccountsWithUser :exec
+INSERT INTO account_shares (account_id, user_id, permission, include_in_finances, created_at, updated_at)
+SELECT a.id, $1, $2, true, $3, $3
+FROM accounts a JOIN families f ON f.id = a.family_id
+WHERE a.family_id = $4 AND f.default_account_sharing = 'shared' AND a.owner_id IS DISTINCT FROM $1
+ON CONFLICT (account_id, user_id) DO NOTHING
+`
+
+type ShareFamilyAccountsWithUserParams struct {
+	UserID     string
+	Permission string
+	Now        pgtype.Timestamp
+	FamilyID   string
+}
+
+// The accounts a family shares by default, shared with a new member.
+func (q *Queries) ShareFamilyAccountsWithUser(ctx context.Context, arg ShareFamilyAccountsWithUserParams) error {
+	_, err := q.db.Exec(ctx, shareFamilyAccountsWithUser,
+		arg.UserID,
+		arg.Permission,
+		arg.Now,
+		arg.FamilyID,
+	)
 	return err
 }

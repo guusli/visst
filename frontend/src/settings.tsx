@@ -71,9 +71,6 @@ export function SettingsPage({ section }: { section?: string }) {
             Server
           </Link>
         )}
-        <a href="/settings/profile" className={pill(false)}>
-          More in the full app
-        </a>
       </nav>
       <Page />
     </div>

@@ -36,7 +36,7 @@ class ApiError extends Error {
 async function unwrap<TData>(request: Promise<{ data?: TData; error?: { error?: string }; response: Response }>) {
   const { data, error, response } = await request;
   if (response.status === 401) {
-    window.location.assign("/sessions/new");
+    toSignIn();
     return new Promise<never>(() => {});
   }
   if (data === undefined) {
@@ -465,9 +465,39 @@ export const useSavePassword = () =>
       unwrapEmpty(client.PUT("/me/password", { params: { header: await csrfHeader() }, body })),
   });
 
-const toSignIn = () => {
-  window.location.assign("/sessions/new");
-};
+const toSignIn = () => window.location.assign("/sign-in");
+
+// A full load, so nothing of an earlier session stays in memory.
+const toApp = () => window.location.assign("/");
+
+export const useSignIn = () =>
+  useMutation({
+    mutationFn: async (body: { email: string; password: string }) => unwrapEmpty(client.POST("/session", { body })),
+    onSuccess: toApp,
+  });
+
+export const useSignInWithPasskey = () =>
+  useMutation({
+    mutationFn: async () => {
+      const { options } = await unwrap(client.POST("/session/passkey-options"));
+      const credential = await navigator.credentials.get({
+        publicKey: PublicKeyCredential.parseRequestOptionsFromJSON(options as unknown as PublicKeyCredentialRequestOptionsJSON),
+      });
+      if (!credential) throw new Error("No passkey was used.");
+      return unwrapEmpty(client.POST("/session/passkey", { body: { credential: (credential as PublicKeyCredential).toJSON() } }));
+    },
+    onSuccess: toApp,
+  });
+
+export const useInvitation = (token: string) =>
+  useQuery({ queryKey: ["invitation", token], queryFn: () => unwrap(client.POST("/invitations/lookup", { body: { token } })) });
+
+export const useAcceptInvitation = () =>
+  useMutation({
+    mutationFn: async (body: { token: string; password: string; first_name: string; last_name: string }) =>
+      unwrapEmpty(client.POST("/invitations/accept", { body })),
+    onSuccess: toApp,
+  });
 
 export const useSignOut = () =>
   useMutation({ mutationFn: async () => unwrapEmpty(client.DELETE("/session", { params: { header: await csrfHeader() } })), onSuccess: toSignIn });

@@ -213,6 +213,27 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
   /session:
+    post:
+      operationId: signIn
+      summary: Sign in with email and password
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [email, password]
+              properties:
+                email: { type: string }
+                password: { type: string }
+      responses:
+        "204":
+          description: Signed in; the session is in the cookies
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
     delete:
       operationId: signOut
       summary: Sign out on this device
@@ -223,6 +244,95 @@ paths:
           description: Done
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
+  /session/passkey-options:
+    post:
+      operationId: getPasskeySignInOptions
+      summary: What the browser needs to sign in with a passkey
+      security: []
+      responses:
+        "200":
+          description: PublicKeyCredentialRequestOptions as JSON
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: false, required: [options], properties: { options: { type: object } } }
+        "403": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+  /session/passkey:
+    post:
+      operationId: signInWithPasskey
+      summary: Sign in with a passkey
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [credential]
+              properties:
+                credential: { type: object, description: The PublicKeyCredential as JSON }
+      responses:
+        "204":
+          description: Signed in; the session is in the cookies
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+  /invitations/lookup:
+    post:
+      operationId: showInvitation
+      summary: Who an invitation is for
+      description: The token goes in the body, to keep it out of access logs.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [token]
+              properties:
+                token: { type: string }
+      responses:
+        "200":
+          description: The invitation
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [email, family_name]
+                properties:
+                  email: { type: string }
+                  family_name: { type: string }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+  /invitations/accept:
+    post:
+      operationId: acceptInvitation
+      summary: Join the household you were invited to, and sign in
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [token, password]
+              properties:
+                token: { type: string }
+                password: { type: string }
+                first_name: { type: string }
+                last_name: { type: string }
+      responses:
+        "204":
+          description: Joined and signed in; the session is in the cookies
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
   /family:
     get:
       operationId: getFamily
@@ -575,7 +685,7 @@ paths:
                 country: { type: string }
       responses:
         "200":
-          description: Where to send the browser. It comes back to /next/settings/banks.
+          description: Where to send the browser. It comes back to /settings/banks.
           content:
             application/json:
               schema:

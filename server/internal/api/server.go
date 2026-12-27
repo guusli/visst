@@ -138,6 +138,8 @@ func (s *Server) Handler(rails http.Handler) http.Handler {
 	mux.Handle("POST /api/v1/session", s.publicRoute(s.signIn))
 	mux.Handle("POST /api/v1/session/passkey-options", s.publicRoute(s.passkeySignInOptions))
 	mux.Handle("POST /api/v1/session/passkey", s.publicRoute(s.passkeySignIn))
+	mux.Handle("POST /api/v1/invitations/lookup", s.publicRoute(s.showInvitation))
+	mux.Handle("POST /api/v1/invitations/accept", s.publicRoute(s.acceptInvitation))
 	// passkey writes
 	mux.Handle("POST /api/v1/me/passkeys/options", s.jobsWriteRoute(s.passkeyOptionsCreate))
 	mux.Handle("POST /api/v1/me/passkeys", s.jobsWriteRoute(s.passkeyCreate))

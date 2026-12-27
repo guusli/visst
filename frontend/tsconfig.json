@@ -11,8 +11,7 @@
     "allowJs": true,
     "noEmit": true,
     "skipLibCheck": true,
-    "types": ["vite/client"],
-    "paths": { "utils/*": ["../app/javascript/utils/*.mjs"] }
+    "types": ["vite/client"]
   },
   "include": ["src"]
 }

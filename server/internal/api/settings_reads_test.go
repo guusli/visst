@@ -89,7 +89,7 @@ func TestMayAutoSync(t *testing.T) {
 		{"synced today in the family's zone", true, true, synced(now.Add(-4 * time.Hour)), newYork, false},
 	}
 	for _, c := range cases {
-		if got := mayAutoSync(c.active, c.onLogin, c.last, c.location, now); got != c.want {
+		if got := needsDailySync(c.active, c.onLogin, c.last, c.location, now); got != c.want {
 			t.Errorf("%s: got %v", c.name, got)
 		}
 	}

@@ -1,8 +1,8 @@
 import { type SankeyLink, type SankeyNode, sankey, sankeyCenter, sankeyLinkHorizontal } from "d3-sankey";
 import { useId, useState } from "react";
-import { sankeyLabelOnRight } from "utils/sankey_align";
-import { hiddenSankeyLabels } from "utils/sankey_labels";
-import { withoutSankeySubcategories } from "utils/sankey_subcategories";
+import { sankeyLabelOnRight } from "./sankey_align.mjs";
+import { hiddenSankeyLabels } from "./sankey_labels.mjs";
+import { withoutSankeySubcategories } from "./sankey_subcategories.mjs";
 import { Link } from "wouter";
 import type { Dashboard } from "./api";
 import { transactionsPath } from "./dashboard";

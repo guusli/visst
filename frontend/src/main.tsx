@@ -9,6 +9,7 @@ import { AccountsPage } from "./accounts";
 import { CategorizePage } from "./categorize";
 import { DashboardPage } from "./dashboard";
 import { SettingsPage } from "./settings";
+import { JoinPage, SignInPage } from "./sign-in";
 import { TransactionsPage } from "./transactions";
 import "./style.css";
 
@@ -77,9 +78,6 @@ function App() {
             <NavLink key={page.href} {...page} />
           ))}
         </nav>
-        <a href="/" className="hidden rounded-full px-4 py-2 text-secondary text-sm hover:underline focus-ring sm:block">
-          Full app
-        </a>
       </header>
       <main>
         <Switch>
@@ -106,8 +104,14 @@ function App() {
 createRoot(document.getElementById("root") as HTMLElement).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
-      <Router base="/next">
-        <App />
+      <Router>
+        <Switch>
+          <Route path="/sign-in" component={SignInPage} />
+          <Route path="/join/:token">{({ token }) => <JoinPage token={token} />}</Route>
+          <Route>
+            <App />
+          </Route>
+        </Switch>
       </Router>
     </QueryClientProvider>
   </StrictMode>,

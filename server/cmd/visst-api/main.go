@@ -67,6 +67,9 @@ func run() error {
 		return fmt.Errorf("connect to database: %w", err)
 	}
 	defer pool.Close()
+	if args := os.Args[1:]; len(args) > 0 {
+		return runCommand(ctx, args, pool, cookies, decryptor)
+	}
 
 	jobs, err := newJobs(os.Getenv("REDIS_URL"))
 	if err != nil {

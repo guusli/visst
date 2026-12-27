@@ -194,7 +194,7 @@ func acceptInvitationURL(r *http.Request, token string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return base + "/invitations/" + escapePathSegment(token) + "/accept", nil
+	return base + "/join/" + escapePathSegment(token), nil
 }
 
 // User#admin?: super admins count as admins.
