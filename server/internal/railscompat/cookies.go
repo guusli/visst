@@ -71,6 +71,28 @@ func (c *Cookies) VerifySigned(name, raw string) (json.RawMessage, error) {
 	return openEnvelope(decoded, "cookie."+name)
 }
 
+// SignCookie writes a value VerifySigned and Rails' cookies.signed[name]
+// read, until expires.
+func (c *Cookies) SignCookie(name string, value any, expires time.Time) (string, error) {
+	message, err := json.Marshal(value)
+	if err != nil {
+		return "", fmt.Errorf("encode cookie %s: %w", name, err)
+	}
+	var env envelope
+	env.Rails.Message = base64.StdEncoding.EncodeToString(message)
+	exp := expires.UTC().Format("2006-01-02T15:04:05.000Z")
+	env.Rails.Exp = &exp
+	env.Rails.Pur = "cookie." + name
+	plain, err := json.Marshal(env)
+	if err != nil {
+		return "", fmt.Errorf("encode cookie %s: %w", name, err)
+	}
+	data := base64.StdEncoding.EncodeToString(plain)
+	mac := hmac.New(sha1.New, c.signKey)
+	mac.Write([]byte(data))
+	return url.QueryEscape(data + "--" + hex.EncodeToString(mac.Sum(nil))), nil
+}
+
 // DecryptCookie returns the JSON value of a cookie Rails wrote with
 // cookies.encrypted[name], such as the session cookie.
 func (c *Cookies) DecryptCookie(name, raw string) (json.RawMessage, error) {

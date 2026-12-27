@@ -42,11 +42,12 @@ type Server struct {
 	rails     http.Handler
 	// jobs enqueues Sidekiq jobs for the Rails worker. It is nil without
 	// REDIS_URL: a write that has to enqueue then goes to Rails.
-	jobs *railsjobs.Client
+	jobs     *railsjobs.Client
+	attempts *rateLimiter
 }
 
 func NewServer(pool *pgxpool.Pool, cookies *railscompat.Cookies, decryptor *railscompat.Decryptor, jobs *railsjobs.Client, config Config) *Server {
-	return &Server{pool: pool, queries: store.New(pool), cookies: cookies, decryptor: decryptor, jobs: jobs, config: config}
+	return &Server{pool: pool, queries: store.New(pool), cookies: cookies, decryptor: decryptor, jobs: jobs, config: config, attempts: newRateLimiter()}
 }
 
 // Handler serves the endpoints ported to Go. Every other request, including
@@ -133,6 +134,10 @@ func (s *Server) Handler(rails http.Handler) http.Handler {
 	mux.Handle("PUT /api/v1/me/password", s.jobsWriteRoute(s.updatePassword))
 	mux.Handle("DELETE /api/v1/me", s.jobsWriteRoute(s.destroyMe))
 	mux.Handle("DELETE /api/v1/session", s.writeRoute(s.destroySession))
+	// signing in
+	mux.Handle("POST /api/v1/session", s.publicRoute(s.signIn))
+	mux.Handle("POST /api/v1/session/passkey-options", s.publicRoute(s.passkeySignInOptions))
+	mux.Handle("POST /api/v1/session/passkey", s.publicRoute(s.passkeySignIn))
 	// passkey writes
 	mux.Handle("POST /api/v1/me/passkeys/options", s.jobsWriteRoute(s.passkeyOptionsCreate))
 	mux.Handle("POST /api/v1/me/passkeys", s.jobsWriteRoute(s.passkeyCreate))
