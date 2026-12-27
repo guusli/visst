@@ -36,12 +36,10 @@ type Conn interface {
 	AfterCommit(ctx context.Context, work func(context.Context) error) error
 }
 
-// Cache is Rails.cache (the redis_cache_store on REDIS_URL), for the import
-// lock.
-type Cache interface {
-	WriteCacheIfAbsent(ctx context.Context, key, value string, expiresIn time.Duration) (bool, error)
-	ReadCacheString(ctx context.Context, key string) (string, bool, error)
-	DeleteCache(ctx context.Context, key string) error
+// Locks keeps two imports of the same rates from running at once.
+type Locks interface {
+	SetIfAbsent(key, value string, ttl time.Duration) bool
+	DeleteIf(key, value string)
 }
 
 // Refresher is ExchangeRateBalanceRefreshJob.perform_later(rates) in the
@@ -56,7 +54,7 @@ type Service struct {
 	BaseURL string
 	// LookupEnv reads FRANKFURTER_MIN_REQUEST_INTERVAL; os.LookupEnv when nil.
 	LookupEnv func(string) (string, bool)
-	Cache     Cache
+	Locks     Locks
 	Refresher Refresher
 	// Sleep replaces time.Sleep in the provider's retries and pacing.
 	Sleep func(time.Duration)

@@ -3,9 +3,6 @@
 // same syncable never overlap), window handling, parent and child syncs,
 // finalization, cancellation and the post-sync steps of Family::Syncer and
 // Account::Syncer. Balances come from internal/balance.
-//
-// A sync whose tree needs something not ported (see HandOffReason) is not
-// run here: the caller enqueues Rails' SyncJob for it instead.
 package syncs
 
 import (
@@ -18,20 +15,17 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/guusli/visst/server/internal/exchangerates"
-	"github.com/guusli/visst/server/internal/railsjobs"
+	"github.com/guusli/visst/server/internal/jobs"
 )
 
-// Enqueuer is SyncJob.perform_later for a sync a run created (a child, a
-// full resync): the Go queue or Rails' Sidekiq, whichever runs it.
+// Enqueuer runs a sync that a run created (a child, a full resync).
 type Enqueuer interface {
 	EnqueueSyncJob(ctx context.Context, syncID, timezone string) error
 }
 
-// RailsJobs enqueues the jobs Rails' worker runs (CategorizeTransactionsJob,
-// AutoMatchTransfersJob) and reads and writes Sidekiq's Redis as Rails does.
-type RailsJobs interface {
-	Enqueue(ctx context.Context, job railsjobs.Job) (railsjobs.Enqueued, error)
-	SetIfAbsent(ctx context.Context, key, value string, ttl time.Duration) (bool, error)
+// Guards keeps something from being done twice within a time.
+type Guards interface {
+	SetIfAbsent(key, value string, ttl time.Duration) bool
 }
 
 // Zone is a family's time zone as Rails resolves it.
@@ -49,16 +43,14 @@ type Zone struct {
 type ZoneResolver func(timezone *string) Zone
 
 type Config struct {
-	Enqueuer  Enqueuer
-	RailsJobs RailsJobs
-	Zones     ZoneResolver
-	// ItemImporter imports Enable Banking items. Nil until the importer is
-	// wired: syncs of Enable Banking items, and family syncs that have
-	// any, are then handed to Rails.
+	Enqueuer Enqueuer
+	Jobs     jobs.Enqueuer
+	Guards   Guards
+	Zones    ZoneResolver
+	// ItemImporter imports Enable Banking items.
 	ItemImporter ItemImporter
 	// ExchangeRates fetches and stores exchange rates for account syncs and
-	// the market data jobs. Nil until wired: an account sync that needs
-	// rates is then handed to Rails.
+	// the market data jobs.
 	ExchangeRates *exchangerates.Service
 	// ExchangeRateTolerance is Family::AutoTransferMatchable.exchange_rate_tolerance
 	// (TRANSFER_MATCH_EXCHANGE_RATE_TOLERANCE); ExchangeRateToleranceFromEnv reads it.
@@ -84,11 +76,6 @@ func NewRunner(config Config) *Runner {
 // syncable's execution lock. SyncJob retries on it every 30 s, without limit.
 var ErrConcurrentSync = errors.New("another sync of the syncable is running")
 
-// HandOff says the sync must run in Rails; Reason says why.
-type HandOff struct{ Reason string }
-
-func (h *HandOff) Error() string { return "hand off to Rails: " + h.Reason }
-
 // SyncJob is one execution of a SyncJob.
 type SyncJob struct {
 	SyncID string
@@ -101,8 +88,7 @@ type SyncJob struct {
 
 // PerformSyncJob is SyncJob#perform on conn, which it must have to itself
 // (the execution lock is held on it). It returns ErrSyncNotFound for a sync
-// that is gone (discarded), *HandOff for a sync Rails must run (checked
-// before anything is written), ErrConcurrentSync to retry later, and any
+// that is gone or whose subject is, ErrConcurrentSync to retry later, and any
 // other error as the job's failure. The sync's own failures are recorded on
 // it, as Rails records them, and return nil.
 func (r *Runner) PerformSyncJob(ctx context.Context, conn *pgx.Conn, job SyncJob) error {
@@ -114,12 +100,12 @@ func (r *Runner) PerformSyncJob(ctx context.Context, conn *pgx.Conn, job SyncJob
 	if err != nil {
 		return err
 	}
-	reason, err := l.handOffReason(ctx, sync)
+	state, err := l.loadSyncable(ctx, sync)
 	if err != nil {
 		return err
 	}
-	if reason != "" {
-		return &HandOff{Reason: reason}
+	if !state.exists {
+		return fmt.Errorf("%w: its %s is gone", ErrSyncNotFound, sync.SyncableType)
 	}
 	if sync.pending() {
 		if _, err := conn.Exec(ctx, `UPDATE syncs SET last_attempted_at = $2 WHERE id = $1`, sync.ID, ts(l.s.now())); err != nil {
@@ -133,17 +119,6 @@ func (r *Runner) PerformSyncJob(ctx context.Context, conn *pgx.Conn, job SyncJob
 		}
 	}
 	return err
-}
-
-// HandOffReason says whether Rails must run the sync, and why; "" when Go
-// runs it.
-func (r *Runner) HandOffReason(ctx context.Context, db DB, syncID string) (string, error) {
-	l := r.newLifecycle(db)
-	sync, err := loadRecord(ctx, db, syncID)
-	if err != nil {
-		return "", err
-	}
-	return l.handOffReason(ctx, sync)
 }
 
 func (r *Runner) newLifecycle(conn DB) *lifecycle {
@@ -162,8 +137,6 @@ type lifecycle struct {
 	s        *session
 	families map[string]familyRow
 	zone     Zone
-	// lockLost is set when the connection must not go back to the pool.
-	lockLost bool
 }
 
 // EntryScheduledSyncJob is one execution of an EntryScheduledSyncJob.

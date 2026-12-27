@@ -2,49 +2,38 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
-	"regexp"
+	"os"
 	"slices"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/guusli/visst/server/internal/categorize"
+	"github.com/guusli/visst/server/internal/scheduler"
 	"github.com/guusli/visst/server/internal/store"
 )
 
 const (
-	// Setting.cache_key with cache_prefix "v1".
-	railsSettingsCacheKey = "rails-settings-cached/v1"
 	msgOpenAIModelMissing = "OpenAI model is required when custom URI base is configured"
+	msgInvalidSyncTime    = "Invalid sync time format. Please use HH:MM format (e.g., 02:30)."
 	maxSettingNumber      = 1_000_000
 )
 
-// Changing these reschedules Sidekiq cron jobs, which Rails does.
-var scheduleSettings = []string{"auto_sync_enabled", "auto_sync_time", "market_data_sync_enabled", "market_data_sync_time"}
-
 var settingTexts = []string{"openai_access_token", "openai_uri_base", "openai_model", "brand_fetch_client_id"}
 
-// A string Psych writes as a plain scalar: starts with a letter, no spaces or
-// YAML indicators, not a word YAML reads as a boolean or null. Others go to
-// Rails rather than reproduce Psych's quoting.
-var plainYAMLString = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9._/:+-]*$`)
-
-var yamlReservedWords = []string{"y", "n", "yes", "no", "on", "off", "true", "false", "null"}
-
-// settingChange is one Setting.field = value, in the order Rails saves them.
+// settingChange is a setting and its new value.
 type settingChange struct {
 	field string
 	value any
 }
 
-// updateServerSettings is ServerSettingsController#update. Changes to the
-// sync schedules and a new OpenAI access token (encrypted with a random IV)
-// go to Rails, as does any request when Go cannot clear Rails' settings cache.
+// updateServerSettings changes the settings of the whole server.
 func (s *Server) updateServerSettings(w http.ResponseWriter, r *http.Request, req *writeRequest) {
 	params := req.params
 	current := currentFrom(r.Context())
@@ -53,16 +42,8 @@ func (s *Server) updateServerSettings(w http.ResponseWriter, r *http.Request, re
 		internalError(w, r, err)
 		return
 	}
-	if !s.config.SelfHosted || !managesServer {
+	if !managesServer {
 		writeError(w, http.StatusForbidden, msgNotServerManager)
-		return
-	}
-	if (params.has("onboarding_state") || params.has("require_email_confirmation")) && current.User.Role != "super_admin" {
-		writeError(w, http.StatusForbidden, msgNotServerManager)
-		return
-	}
-	if slices.ContainsFunc(scheduleSettings, params.has) || s.jobs == nil {
-		s.handWriteToRails(w, r)
 		return
 	}
 	settings, err := s.loadRailsSettings(r.Context())
@@ -70,7 +51,7 @@ func (s *Server) updateServerSettings(w http.ResponseWriter, r *http.Request, re
 		internalError(w, r, err)
 		return
 	}
-	changes, err := requestedSettingChanges(params, settings)
+	changes, err := requestedSettingChanges(params, settings, familyTimezone(current))
 	var validation validationError
 	switch {
 	case errors.As(err, &validation):
@@ -78,10 +59,6 @@ func (s *Server) updateServerSettings(w http.ResponseWriter, r *http.Request, re
 		return
 	case err != nil:
 		writeError(w, http.StatusUnprocessableEntity, err.Error())
-		return
-	}
-	if !goWritesSettings(changes) {
-		s.handWriteToRails(w, r)
 		return
 	}
 	if err := s.saveSettings(r.Context(), changes); err != nil {
@@ -97,14 +74,14 @@ func (s *Server) updateServerSettings(w http.ResponseWriter, r *http.Request, re
 }
 
 // requestedSettingChanges checks every change before any is saved.
-func requestedSettingChanges(params writeParams, settings railsSettings) ([]settingChange, error) {
+func requestedSettingChanges(params writeParams, settings railsSettings, timezone string) ([]settingChange, error) {
 	for _, setting := range lockingEnvironment {
 		if envPresent(setting.env) && params.has(setting.field) {
 			return nil, paramError{name: setting.field}
 		}
 	}
 	var changes []settingChange
-	for _, field := range []string{"brand_fetch_high_res_logos", "require_email_confirmation"} {
+	for _, field := range []string{"auto_sync_enabled", "market_data_sync_enabled", "brand_fetch_high_res_logos"} {
 		if !params.has(field) {
 			continue
 		}
@@ -113,6 +90,17 @@ func requestedSettingChanges(params writeParams, settings railsSettings) ([]sett
 			return nil, paramError{name: field}
 		}
 		changes = append(changes, settingChange{field, value})
+	}
+	for _, schedule := range []string{"auto_sync", "market_data_sync"} {
+		field := schedule + "_time"
+		if !params.has(field) {
+			continue
+		}
+		value, ok := params.stringValue(field)
+		if !ok || !scheduler.ValidSyncTime(value) {
+			return nil, validationError{message: msgInvalidSyncTime}
+		}
+		changes = append(changes, settingChange{field, rubyStrip(value)}, settingChange{schedule + "_timezone", timezone})
 	}
 	for _, field := range settingTexts {
 		if !params.has(field) {
@@ -140,13 +128,6 @@ func requestedSettingChanges(params writeParams, settings railsSettings) ([]sett
 			return nil, err
 		}
 		changes = append(changes, settingChange{"openai_json_mode", value})
-	}
-	if params.has("onboarding_state") {
-		value, err := settingChoice(params, "onboarding_state", onboardingStates, false)
-		if err != nil {
-			return nil, err
-		}
-		changes = append(changes, settingChange{"require_invite_for_signup", value == "invite_only"}, settingChange{"onboarding_state", value})
 	}
 	if err := checkOpenAI(changes, settings); err != nil {
 		return nil, err
@@ -235,61 +216,51 @@ func settingString(value any) string {
 	return fmt.Sprint(value)
 }
 
-// goWritesSettings is false when a value is one Go does not write as Rails
-// does: an access token (encrypted with a random IV), a URL Ruby and Go might
-// parse apart, or a string Psych would quote.
-func goWritesSettings(changes []settingChange) bool {
-	for _, change := range changes {
-		text, ok := change.value.(string)
-		if !ok {
-			continue
+// settingPayload is a value as the settings table holds it: YAML, and an
+// access token encrypted before that.
+func settingPayload(change settingChange) (string, error) {
+	value := change.value
+	if text, ok := value.(string); ok && change.field == "openai_access_token" {
+		encrypted, err := categorize.EncryptSetting(text, os.Getenv("SECRET_KEY_BASE"))
+		if err != nil {
+			return "", fmt.Errorf("encrypt %s: %w", change.field, err)
 		}
-		if change.field == "openai_access_token" || !isPlainYAMLString(text) {
-			return false
-		}
-		if change.field == "openai_uri_base" && strings.Contains(text, "@") {
-			return false
-		}
+		value = encrypted
 	}
-	return true
-}
-
-func isPlainYAMLString(text string) bool {
-	return plainYAMLString.MatchString(text) && !strings.HasSuffix(text, ":") &&
-		!slices.Contains(yamlReservedWords, strings.ToLower(text))
-}
-
-// settingYAML is the value column rails-settings-cached writes: Ruby's to_yaml.
-func settingYAML(value any) string {
-	switch v := value.(type) {
-	case nil:
-		return "---\n"
-	case bool:
-		return fmt.Sprintf("--- %t\n", v)
-	case int64:
-		return fmt.Sprintf("--- %d\n", v)
-	case string:
-		return "--- " + v + "\n"
+	if value == nil {
+		return "---\n", nil
 	}
-	panic(fmt.Sprintf("setting value of type %T", value))
+	// A JSON scalar is YAML too, and a quoted string is read back as a string
+	// whatever it says.
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		return "", fmt.Errorf("encode %s: %w", change.field, err)
+	}
+	return "--- " + string(encoded) + "\n", nil
 }
 
-// saveSettings saves each change as Setting's field setter does: a new row,
-// or the value when it differs. Rails' settings cache is cleared after commit.
+func familyTimezone(current *Current) string {
+	if current.Family.Timezone == nil || rubyBlank(*current.Family.Timezone) {
+		return "UTC"
+	}
+	return *current.Family.Timezone
+}
+
+// saveSettings writes each setting that differs from what is saved.
 func (s *Server) saveSettings(ctx context.Context, changes []settingChange) error {
 	now := pgTimestamp(time.Now())
-	err := s.inTx(ctx, func(q *store.Queries) error {
+	return s.inTx(ctx, func(q *store.Queries) error {
 		for _, change := range changes {
-			if err := saveSetting(ctx, q, change.field, settingYAML(change.value), now); err != nil {
+			payload, err := settingPayload(change)
+			if err != nil {
+				return err
+			}
+			if err := saveSetting(ctx, q, change.field, payload, now); err != nil {
 				return err
 			}
 		}
 		return nil
 	})
-	if err != nil {
-		return err
-	}
-	return s.jobs.DeleteCache(ctx, railsSettingsCacheKey)
 }
 
 func saveSetting(ctx context.Context, q *store.Queries, field, value string, now pgtype.Timestamp) error {

@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/guusli/visst/server/internal/api"
+	"github.com/guusli/visst/server/internal/jobs"
 	"github.com/guusli/visst/server/internal/scheduler"
 )
 
@@ -50,8 +51,8 @@ func TestStaticEntriesAreScheduleYML(t *testing.T) {
 		t.Fatalf("%d entries with both schedules off", len(entries))
 	}
 	for _, e := range entries {
-		if want[e.Name] != e.Cron.String() || e.Queue != "scheduled" {
-			t.Errorf("%s: %s on %s", e.Name, e.Cron, e.Queue)
+		if want[e.Name] != e.Cron.String() {
+			t.Errorf("%s: %s", e.Name, e.Cron)
 		}
 	}
 }
@@ -123,23 +124,12 @@ func TestDisabledSchedulesHaveNoEntry(t *testing.T) {
 // MarketDataScheduler: weekdays only, in the zone.
 func TestMarketDataOnWeekdays(t *testing.T) {
 	e, ok := entry(t, scheduler.Settings{MarketDataSyncEnabled: true, MarketDataSyncTime: ptr("22:00"), MarketDataSyncTimezone: ptr("America/New_York")}, scheduler.MarketDataName)
-	if !ok || e.Class != "ImportMarketDataJob" || e.Cron.String() != "0 22 * * 1-5 America/New_York" || len(e.Args) != 1 {
+	if !ok || e.Class != "ImportMarketDataJob" || e.Cron.String() != "0 22 * * 1-5 America/New_York" || e.Args != (jobs.ImportMarketDataArgs{Mode: "full"}) {
 		t.Fatalf("entry %+v", e)
 	}
 	// Sunday 2026-12-27 18:00 in New York: the last tick is Friday 22:00 EST.
 	if got := previous(t, e, "2026-12-27T23:00:00Z"); got != "2026-12-26T03:00:00Z" {
 		t.Errorf("got %s", got)
-	}
-}
-
-func TestGracePeriodFromEnv(t *testing.T) {
-	for value, want := range map[string]time.Duration{
-		"": 600 * time.Second, "900": 900 * time.Second, "0": 600 * time.Second, "-5": 600 * time.Second,
-		"abc": 600 * time.Second, "0x10": 16 * time.Second, "1_000": 1000 * time.Second,
-	} {
-		if got := scheduler.GracePeriodFromEnv(value); got != want {
-			t.Errorf("%q: %s, want %s", value, got, want)
-		}
 	}
 }
 

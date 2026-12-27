@@ -16,7 +16,7 @@ import (
 	"github.com/shopspring/decimal"
 
 	"github.com/guusli/visst/server/internal/balance"
-	"github.com/guusli/visst/server/internal/railsjobs"
+	"github.com/guusli/visst/server/internal/jobs"
 )
 
 //go:embed auto_match.sql
@@ -90,16 +90,12 @@ func (l *lifecycle) lockAutoMatch(ctx context.Context, familyID string) (bool, e
 }
 
 // queueAutoMatchRetry is queue_auto_match_transfers_retry: one
-// AutoMatchTransfersJob a minute later, guarded in Sidekiq's Redis.
+// AutoMatchTransfersJob a minute later, however often it is asked for.
 func (l *lifecycle) queueAutoMatchRetry(ctx context.Context, familyID string) error {
-	queued, err := l.config.RailsJobs.SetIfAbsent(ctx, "auto_match_transfers:retry:"+familyID, "1", autoMatchRetryGuardTTL)
-	if err != nil {
-		return fmt.Errorf("auto match retry guard: %w", err)
-	}
-	if !queued {
+	if !l.config.Guards.SetIfAbsent("auto_match_transfers:retry:"+familyID, "1", autoMatchRetryGuardTTL) {
 		return nil
 	}
-	return l.enqueueRailsJob(ctx, "AutoMatchTransfersJob", l.s.clock().Add(autoMatchRetryWait), railsjobs.Record("Family", familyID))
+	return l.enqueueFamilyJob(ctx, jobs.AutoMatchTransfers, l.s.clock().Add(autoMatchRetryWait), familyID)
 }
 
 type matcher struct {

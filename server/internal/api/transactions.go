@@ -51,13 +51,12 @@ type categoryJSON struct {
 }
 
 type merchantJSON struct {
-	ID           string  `json:"id"`
-	Name         string  `json:"name"`
-	LogoURL      *string `json:"logo_url"`
-	Own          bool    `json:"own"`
-	Color        *string `json:"color"`
-	WebsiteURL   *string `json:"website_url"`
-	UploadedLogo bool    `json:"uploaded_logo"`
+	ID         string  `json:"id"`
+	Name       string  `json:"name"`
+	LogoURL    *string `json:"logo_url"`
+	Own        bool    `json:"own"`
+	Color      *string `json:"color"`
+	WebsiteURL *string `json:"website_url"`
 }
 
 type paginationJSON struct {
@@ -286,13 +285,12 @@ func newMerchantJSON(row store.SearchTransactionsPageRow, brandfetch brandfetchS
 		return nil
 	}
 	return &merchantJSON{
-		ID:           *row.MerchantID,
-		Name:         deref(row.MerchantName),
-		LogoURL:      brandfetch.transform(presence(row.MerchantLogoUrl)),
-		Own:          deref(row.MerchantType) == "FamilyMerchant",
-		Color:        row.MerchantColor,
-		WebsiteURL:   presence(row.MerchantWebsiteUrl),
-		UploadedLogo: row.MerchantUploadedLogo,
+		ID:         *row.MerchantID,
+		Name:       deref(row.MerchantName),
+		LogoURL:    brandfetch.transform(presence(row.MerchantLogoUrl)),
+		Own:        deref(row.MerchantType) == "FamilyMerchant",
+		Color:      row.MerchantColor,
+		WebsiteURL: presence(row.MerchantWebsiteUrl),
 	}
 }
 

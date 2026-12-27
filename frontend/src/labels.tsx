@@ -6,7 +6,6 @@ import {
   type Tag,
   useAddDefaultCategories,
   useCategories,
-  useCategoriesLocked,
   useMe,
   useMerchants,
   useRemovedMerchantIds,
@@ -24,7 +23,6 @@ export function LabelSettings({ kind }: { kind: Label }) {
   const queries = { categories: useCategories(), tags: useTags(), merchants: useMerchants() };
   const { data, error, refetch } = queries[kind];
   const removedIds = useRemovedMerchantIds();
-  const locked = useCategoriesLocked() && kind === "categories";
   const canEdit = (useMe().data?.role ?? "guest") !== "guest";
   const addDefaults = useAddDefaultCategories();
   const [search, setSearch] = useState("");
@@ -49,14 +47,13 @@ export function LabelSettings({ kind }: { kind: Label }) {
             Merge
           </button>
         )}
-        {canEdit && !locked && (
+        {canEdit && (
           <button type="button" className="control" onClick={() => setOpen("new")}>
             New {SINGULAR[kind]}
           </button>
         )}
       </div>
 
-      {locked && <p className="text-secondary text-sm">Adding categories is locked. An admin can unlock it in the full app.</p>}
       {items.length > 10 && (
         <input
           type="search"
@@ -73,7 +70,7 @@ export function LabelSettings({ kind }: { kind: Label }) {
       {data && found.length === 0 && (
         <Card>
           <Message>{items.length > 0 ? "Nothing matches." : `No ${kind} yet.`}</Message>
-          {kind === "categories" && items.length === 0 && canEdit && !locked && (
+          {kind === "categories" && items.length === 0 && canEdit && (
             <div className="flex justify-center pb-4">
               <button type="button" className="control disabled:opacity-50" disabled={addDefaults.isPending} onClick={() => addDefaults.mutate()}>
                 Add the usual categories

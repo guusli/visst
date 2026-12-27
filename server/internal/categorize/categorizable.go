@@ -2,6 +2,7 @@ package categorize
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"time"
@@ -30,15 +31,11 @@ type CategorizeResult struct {
 }
 
 // CategorizeNewTransactions is Family#categorize_new_transactions
-// (CategorizeTransactionsJob). A HandOff error comes before any write.
+// (CategorizeTransactionsJob).
 func CategorizeNewTransactions(ctx context.Context, db DB, env Env, job Job) (CategorizeResult, error) {
 	fam, err := loadFamily(ctx, db, job.FamilyID)
 	if err != nil {
 		return CategorizeResult{}, err
-	}
-	if fam.settings.AmountField {
-		// Math.log10 is libm's; Go's differs in the last bits.
-		return CategorizeResult{}, HandOff{Reason: "bayes amount_field is on"}
 	}
 	if err := checkExcludedCategoryIDs(fam.settings); err != nil {
 		return CategorizeResult{}, err
@@ -71,7 +68,7 @@ func CategorizeNewTransactions(ctx context.Context, db DB, env Env, job Job) (Ca
 func checkExcludedCategoryIDs(settings BayesSettings) error {
 	for _, id := range settings.ExcludedCategoryIDs {
 		if _, ok := castUUID(id); !ok {
-			return HandOff{Reason: "bayes excluded_category_ids holds a value that is not a UUID"}
+			return errors.New("bayes excluded_category_ids holds a value that is not a UUID")
 		}
 	}
 	return nil

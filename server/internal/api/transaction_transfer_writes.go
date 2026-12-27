@@ -45,10 +45,6 @@ func (s *Server) linkTransfer(w http.ResponseWriter, r *http.Request, req *write
 		return
 	}
 	details, err := s.transactionDetails(ctx, current, entry)
-	if errors.Is(err, errLeaveToRails) {
-		s.handWriteToRails(w, r)
-		return
-	}
 	if err != nil {
 		internalError(w, r, err)
 		return
@@ -303,11 +299,11 @@ func loadTransferLegs(ctx context.Context, queries *store.Queries, inflowID, out
 }
 
 // loadTransferLeg reads a transaction with its entry and account; one
-// without an entry is left to Rails.
+// without an entry is not found.
 func loadTransferLeg(ctx context.Context, queries *store.Queries, transactionID string) (store.TransferLegFactsRow, error) {
 	leg, err := queries.TransferLegFacts(ctx, transactionID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return leg, errLeaveToRails
+		return leg, errRecordNotFound
 	}
 	if err != nil {
 		return leg, fmt.Errorf("transfer leg %s: %w", transactionID, err)
@@ -437,10 +433,6 @@ func (s *Server) unlinkTransfer(w http.ResponseWriter, r *http.Request, req *wri
 		return
 	}
 	details, err := s.transactionDetails(ctx, current, entry)
-	if errors.Is(err, errLeaveToRails) {
-		s.handWriteToRails(w, r)
-		return
-	}
 	if err != nil {
 		internalError(w, r, err)
 		return
@@ -558,7 +550,7 @@ func destroyTransferFees(ctx context.Context, queries *store.Queries, transferID
 	}
 	for _, fee := range fees {
 		if fee.EntryID == nil {
-			return errLeaveToRails
+			return fmt.Errorf("a fee of transfer %s has no entry", transferID)
 		}
 		if err := destroyEntry(ctx, queries, *fee.EntryID, now); err != nil {
 			return err

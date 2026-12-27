@@ -16,10 +16,7 @@ type sharingMemberJSON struct {
 // getAccountSharing is AccountSharingsController#show: who else in the
 // family sees the account, which only its owner may ask.
 func (s *Server) getAccountSharing(w http.ResponseWriter, r *http.Request) {
-	id, ok := accountID(r, "account_id")
-	if !ok && s.passToRails(w, r) {
-		return
-	}
+	id := r.PathValue("account_id")
 	current := currentFrom(r.Context())
 	account, found, err := s.accessibleAccountOwner(r.Context(), current, id)
 	if err != nil {

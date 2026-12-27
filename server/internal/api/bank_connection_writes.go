@@ -13,11 +13,9 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/shopspring/decimal"
 
 	"github.com/guusli/visst/server/internal/enablebanking"
-	"github.com/guusli/visst/server/internal/railsjobs"
 	"github.com/guusli/visst/server/internal/store"
 )
 
@@ -103,7 +101,7 @@ func psuTypeNotOffered(psuType *string, stored []byte) (bool, error) {
 		}
 		return !bytes.Contains([]byte(v), []byte(*psuType)), nil
 	}
-	return false, fmt.Errorf("aspsp_psu_types %s: %w", stored, errLeaveToRails)
+	return false, fmt.Errorf("aspsp_psu_types %s is neither a list nor text", stored)
 }
 
 func decodeJSONValue(raw []byte) (any, error) {
@@ -179,9 +177,7 @@ func equalBool(a, b *bool) bool {
 func present(value *string) bool { return value != nil && !rubyBlank(*value) }
 
 // bankProvider is enable_banking_provider: nil without credentials
-// (credentials_configured?). A key
-// Go does not read as OpenSSL does is errLeaveToRails, which callers check
-// before they write anything.
+// (credentials_configured?).
 func (s *Server) bankProvider(c bankConnection) (*enablebanking.Provider, error) {
 	if !present(c.ApplicationID) || !present(c.ClientCertificate) || !present(c.CountryCode) {
 		return nil, nil
@@ -192,7 +188,7 @@ func (s *Server) bankProvider(c bankConnection) (*enablebanking.Provider, error)
 	}
 	key, err := enablebanking.ParsePrivateKey(plain)
 	if errors.Is(err, enablebanking.ErrUnreadableKey) {
-		return nil, fmt.Errorf("bank connection %s: %w: %w", c.ID, errLeaveToRails, err)
+		return nil, unprocessableError(msgInvalidBankKey)
 	}
 	if err != nil {
 		return nil, err
@@ -436,9 +432,8 @@ func (s *Server) renderBankConnection(w http.ResponseWriter, r *http.Request, cu
 	internalError(w, r, fmt.Errorf("bank connection %s gone after its write", id))
 }
 
-// destroyBankConnection is BankConnectionsController#destroy: the links
-// go, the session is revoked at Enable Banking and forgotten, and
-// DestroyJob deletes the connection.
+// destroyBankConnection forgets a bank connection. The accounts and their
+// transactions stay, and are kept by hand from then on.
 func (s *Server) destroyBankConnection(w http.ResponseWriter, r *http.Request, req *writeRequest) {
 	if !requireAdmin(w, r) {
 		return
@@ -448,79 +443,44 @@ func (s *Server) destroyBankConnection(w http.ResponseWriter, r *http.Request, r
 	if s.writeFailed(w, r, err) {
 		return
 	}
-	var provider *enablebanking.Provider
-	if connection.hasSession() {
-		provider, err = s.bankProvider(connection)
-		if s.writeFailed(w, r, err) {
-			return
-		}
-	}
-	if err := s.queries.DeleteBankConnectionLinks(ctx, connection.ID); err != nil {
-		internalError(w, r, fmt.Errorf("unlink bank connection: %w", err))
-		return
-	}
-	if connection.hasSession() {
-		if err := s.revokeBankSession(ctx, connection, provider); s.bankWriteFailed(w, r, err) {
-			return
-		}
-	}
-	if err := s.destroyBankConnectionLater(ctx, req.current, connection.ID); err != nil {
+	s.revokeBankSession(ctx, connection)
+	err = s.inTx(ctx, func(q *store.Queries) error { return deleteBankConnection(ctx, q, connection.ID) })
+	if err != nil {
 		internalError(w, r, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// revokeBankSession is EnableBankingItem#revoke_session: an Enable Banking
-// error is logged, and the session is forgotten in any case.
-func (s *Server) revokeBankSession(ctx context.Context, connection bankConnection, provider *enablebanking.Provider) error {
-	var requestErr error
-	if provider != nil {
-		requestErr = provider.DeleteSession(ctx, *connection.session)
-		var ebErr *enablebanking.Error
-		if errors.As(requestErr, &ebErr) {
-			slog.Warn("failed to revoke enable banking session", "item", connection.ID, "err", ebErr.Message)
-			requestErr = nil
-		}
+// revokeBankSession ends the access at the bank. A failure must not keep the
+// connection from being removed: the access ends by itself in the end.
+func (s *Server) revokeBankSession(ctx context.Context, connection bankConnection) {
+	if !connection.hasSession() {
+		return
 	}
-	cleared := connection
-	cleared.session, cleared.SessionID, cleared.LastPsuIp, cleared.AuthorizationID = nil, nil, nil, nil
-	cleared.SessionExpiresAt = pgtype.Timestamp{}
-	err := s.inTx(ctx, func(q *store.Queries) error {
-		return saveBankConnection(ctx, q, connection, cleared, railsNow())
-	})
+	provider, err := s.bankProvider(connection)
+	if err == nil && provider != nil {
+		err = provider.DeleteSession(ctx, *connection.session)
+	}
 	if err != nil {
-		return err
+		slog.Warn("failed to revoke enable banking session", "item", connection.ID, "err", err)
 	}
-	return requestErr
 }
 
-// destroyBankConnectionLater is DestroyableLater#destroy_later.
-func (s *Server) destroyBankConnectionLater(ctx context.Context, current *Current, id string) error {
-	claimed := false
-	err := s.inTx(ctx, func(q *store.Queries) error {
-		scheduled, err := q.LockBankConnectionForDeletion(ctx, id)
-		if err != nil {
-			return fmt.Errorf("lock bank connection: %w", err)
-		}
-		if scheduled != nil && *scheduled {
-			return nil
-		}
-		claimed = true
-		return q.SetBankConnectionScheduledForDeletion(ctx, store.SetBankConnectionScheduledForDeletionParams{ID: id, Scheduled: ptr(true)})
-	})
-	if err != nil {
-		return fmt.Errorf("schedule bank connection deletion: %w", err)
-	}
-	enqueueErr := s.enqueueJob(ctx, current, "DestroyJob", railsjobs.Record("EnableBankingItem", id))
-	if enqueueErr == nil {
-		return nil
-	}
-	if claimed {
-		err := s.queries.SetBankConnectionScheduledForDeletion(ctx, store.SetBankConnectionScheduledForDeletionParams{ID: id, Scheduled: ptr(false)})
-		if err != nil {
-			return fmt.Errorf("%w; restore scheduled_for_deletion: %w", enqueueErr, err)
+func deleteBankConnection(ctx context.Context, q *store.Queries, id string) error {
+	for _, step := range []struct {
+		name string
+		run  func(context.Context, string) error
+	}{
+		{"links", q.DeleteBankConnectionLinks},
+		{"syncs", q.DeleteBankConnectionSyncs},
+		{"schedule", q.DeleteBankConnectionSchedule},
+		{"bank accounts", q.DeleteBankConnectionAccounts},
+		{"connection", q.DeleteBankConnection},
+	} {
+		if err := step.run(ctx, id); err != nil {
+			return fmt.Errorf("delete bank connection's %s: %w", step.name, err)
 		}
 	}
-	return enqueueErr
+	return nil
 }

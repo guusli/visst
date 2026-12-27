@@ -102,7 +102,7 @@ func (s *Server) sessionIDFromCookie(r *http.Request) (string, error) {
 }
 
 func (s *Server) decryptUser(user *store.GetSessionUserRow) error {
-	for _, field := range []**string{&user.Email, &user.UnconfirmedEmail, &user.FirstName, &user.LastName} {
+	for _, field := range []**string{&user.Email, &user.FirstName, &user.LastName} {
 		if *field == nil {
 			continue
 		}

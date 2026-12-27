@@ -1,7 +1,6 @@
 package api
 
 import (
-	"errors"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -46,14 +45,13 @@ func TestWebsiteDomain(t *testing.T) {
 		"Spotify.COM":                     "Spotify.COM",
 	}
 	for website, want := range cases {
-		got, err := websiteDomain(website)
-		if err != nil || got != want {
-			t.Errorf("websiteDomain(%q) = %q, %v, want %q", website, got, err, want)
+		if got := websiteDomain(website); got != want {
+			t.Errorf("websiteDomain(%q) = %q, want %q", website, got, want)
 		}
 	}
 	for _, website := range []string{"user@host.com", "a b.com", "https://x.com/%zz", "https://[::1]/"} {
-		if _, err := websiteDomain(website); !errors.Is(err, errLeaveToRails) {
-			t.Errorf("websiteDomain(%q) should be left to Rails, got %v", website, err)
+		if got := websiteDomain(website); got != "" {
+			t.Errorf("websiteDomain(%q) = %q, want none", website, got)
 		}
 	}
 }

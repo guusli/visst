@@ -70,8 +70,6 @@ type Period struct {
 	EndDate   Date    `json:"end_date"`
 }
 
-var errInvalidPeriod = fmt.Errorf("invalid period")
-
 // requestedPeriod is Api::V1::BaseController#requested_period.
 func (s *Server) requestedPeriod(r *http.Request, current *Current) (Period, error) {
 	query := r.URL.Query()

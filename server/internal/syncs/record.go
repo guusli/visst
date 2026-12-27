@@ -38,10 +38,9 @@ type record struct {
 	FullResyncRequested bool
 }
 
-func (r *record) pending() bool  { return r.Status == StatusPending }
-func (r *record) syncing() bool  { return r.Status == StatusSyncing }
-func (r *record) stale() bool    { return r.Status == StatusStale }
-func (r *record) finished() bool { return !r.pending() && !r.syncing() }
+func (r *record) pending() bool { return r.Status == StatusPending }
+func (r *record) syncing() bool { return r.Status == StatusSyncing }
+func (r *record) stale() bool   { return r.Status == StatusStale }
 
 const recordColumns = `id, syncable_type, syncable_id, COALESCE(status, 'pending'), parent_id, window_start_date,
 	window_end_date, cancel_requested_at, created_at, error, full_resync_requested`

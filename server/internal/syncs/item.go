@@ -7,7 +7,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 
-	"github.com/guusli/visst/server/internal/railsjobs"
+	"github.com/guusli/visst/server/internal/jobs"
 )
 
 // Window is a sync's window_start_date and window_end_date (invalid for
@@ -81,7 +81,7 @@ func (l *lifecycle) itemPostSync(ctx context.Context, sync *record) error {
 		return fmt.Errorf("family of item %s: %w", sync.SyncableID, err)
 	}
 	if sync.ParentID == nil {
-		if err := l.enqueueRailsJob(ctx, "CategorizeTransactionsJob", time.Time{}, railsjobs.Record("Family", familyID)); err != nil {
+		if err := l.enqueueFamilyJob(ctx, jobs.CategorizeNew, time.Time{}, familyID); err != nil {
 			return err
 		}
 	}

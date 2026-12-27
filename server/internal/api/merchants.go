@@ -86,13 +86,12 @@ func newMerchantsJSON(rows []store.ListMerchantsByIDRow, manageable map[string]b
 	removed := []string{}
 	for _, row := range rows {
 		merchants = append(merchants, merchantJSON{
-			ID:           row.ID,
-			Name:         row.Name,
-			LogoURL:      brandfetch.transform(presence(row.LogoUrl)),
-			Own:          row.Type == "FamilyMerchant",
-			Color:        row.Color,
-			WebsiteURL:   presence(row.WebsiteUrl),
-			UploadedLogo: row.UploadedLogo,
+			ID:         row.ID,
+			Name:       row.Name,
+			LogoURL:    brandfetch.transform(presence(row.LogoUrl)),
+			Own:        row.Type == "FamilyMerchant",
+			Color:      row.Color,
+			WebsiteURL: presence(row.WebsiteUrl),
 		})
 		if !manageable[row.ID] {
 			removed = append(removed, row.ID)

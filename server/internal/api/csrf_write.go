@@ -36,35 +36,18 @@ type writeRequest struct {
 
 type writeHandler func(w http.ResponseWriter, r *http.Request, req *writeRequest)
 
-type writeBodyKey struct{}
-
-// writeRoute runs what Rails runs before a write action, in its order:
-// verify_authenticity_token (the Origin check, then the authenticity_token
-// param and the X-CSRF-Token header), then authenticate_user!. Like Rails it
-// writes the _sure_session cookie again whenever the CSRF check read the
-// session, which every passing check does.
-//
-// A request Go would not read exactly as Rails does goes to Rails untouched:
-// a query string, a body that is not a JSON object (see parseWriteParams), a
-// Forwarded header, a dot in the path (Rails reads it as a format) and a
-// family whose time zone Rails does not know (it logs that in the database).
+// writeRoute checks the CSRF token, then the session, and hands the write to
+// next. A body that is not a JSON object is refused.
 func (s *Server) writeRoute(next writeHandler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		original := r.Body
-		body, err := io.ReadAll(io.LimitReader(original, maxWriteBody+1))
+		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxWriteBody))
 		if err != nil {
-			internalError(w, r, fmt.Errorf("read body: %w", err))
+			s.refuseUnreadable(w)
 			return
 		}
-		if len(body) > maxWriteBody {
-			r.Body = io.NopCloser(io.MultiReader(bytes.NewReader(body), original))
-			s.answerByRails(w, r)
-			return
-		}
-		r = r.WithContext(context.WithValue(r.Context(), writeBodyKey{}, body))
 		params, ok := parseWriteParams(r, body)
-		if !ok || r.Header.Get("Forwarded") != "" || strings.Contains(r.URL.Path, ".") {
-			s.handWriteToRails(w, r)
+		if !ok {
+			s.refuseUnreadable(w)
 			return
 		}
 		current, session, ok := s.checkWrite(w, r, params)
@@ -76,26 +59,19 @@ func (s *Server) writeRoute(next writeHandler) http.Handler {
 	})
 }
 
-// jobsWriteRoute is writeRoute for writes that may enqueue jobs: without a
-// Sidekiq Redis they all go to Rails.
-func (s *Server) jobsWriteRoute(next writeHandler) http.Handler {
-	write := s.writeRoute(next)
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if s.jobs == nil {
-			s.answerByRails(w, r)
-			return
-		}
-		write.ServeHTTP(w, r)
-	})
+// refuseUnreadable answers a request with a value of a kind the API does not
+// take.
+func (s *Server) refuseUnreadable(w http.ResponseWriter) {
+	writeError(w, http.StatusBadRequest, msgBadRequest)
 }
 
 // checkWrite is verify_authenticity_token, then authenticate_user!. ok is
-// false when the request was answered or handed to Rails. The session is
+// false when the request was answered. The session is
 // the one the CSRF check loaded.
 func (s *Server) checkWrite(w http.ResponseWriter, r *http.Request, params writeParams) (*Current, map[string]any, bool) {
 	check, err := s.verifyAuthenticity(r, params)
-	if errors.Is(err, errLeaveToRails) {
-		s.handWriteToRails(w, r)
+	if errors.Is(err, errUnreadable) {
+		s.refuseUnreadable(w)
 		return nil, nil, false
 	}
 	if err != nil {
@@ -112,9 +88,6 @@ func (s *Server) checkWrite(w http.ResponseWriter, r *http.Request, params write
 	}
 	current, err := s.writeCurrent(r)
 	switch {
-	case errors.Is(err, errLeaveToRails):
-		s.handWriteToRails(w, r)
-		return nil, nil, false
 	case errors.Is(err, errUnauthenticated):
 		s.deleteSessionTokenCookie(w, r)
 		writeError(w, http.StatusUnauthorized, msgUnauthenticated)
@@ -126,21 +99,9 @@ func (s *Server) checkWrite(w http.ResponseWriter, r *http.Request, params write
 	return current, check.session, true
 }
 
-// handWriteToRails hands a write that Go has not answered or changed
-// anything for to Rails, with the body as it came and without the cookies
-// Go would have set.
-func (s *Server) handWriteToRails(w http.ResponseWriter, r *http.Request) {
-	w.Header().Del("Set-Cookie")
-	if body, ok := r.Context().Value(writeBodyKey{}).([]byte); ok {
-		r.Body = io.NopCloser(bytes.NewReader(body))
-	}
-	s.answerByRails(w, r)
-}
-
 // writeCurrent is authenticate_user! for a write. A session that has expired
 // or whose user is inactive is destroyed, as Session.find_active_by_cookie
-// does, and the request is unauthenticated. Rails logs a family time zone it
-// does not know; Go leaves that to it.
+// does, and the request is unauthenticated.
 func (s *Server) writeCurrent(r *http.Request) (*Current, error) {
 	sessionID, err := s.sessionIDFromCookie(r)
 	if err != nil {
@@ -162,14 +123,7 @@ func (s *Server) writeCurrent(r *http.Request) (*Current, error) {
 		}
 		return nil, errUnauthenticated
 	}
-	current, err := s.loadCurrent(r)
-	if err != nil {
-		return nil, err
-	}
-	if !railsKnowsTimeZone(current.Family.Timezone) {
-		return nil, errLeaveToRails
-	}
-	return current, nil
+	return s.loadCurrent(r)
 }
 
 // destroyStaleSession is the session_record.destroy! of
@@ -214,14 +168,8 @@ func railsKnowsTimeZone(timezone *string) bool {
 	return false
 }
 
-// jobTimezone is Time.zone.name while Rails handles the request: the
-// family's zone as it is stored, or UTC.
-func jobTimezone(current *Current) string {
-	if current.Family.Timezone == nil || rubyBlank(*current.Family.Timezone) {
-		return "UTC"
-	}
-	return *current.Family.Timezone
-}
+// jobTimezone is the zone the jobs a request starts run in.
+func jobTimezone(current *Current) string { return familyTimezone(current) }
 
 // authenticityCheck is the outcome of verified_request?. session is the
 // Rails session when the check read it (and so Rails writes it again), nil
@@ -277,7 +225,7 @@ func validRequestOrigin(r *http.Request) (bool, error) {
 	}
 	base, err := railsBaseURL(r)
 	if err != nil {
-		return false, fmt.Errorf("%w: %w", errLeaveToRails, err)
+		return false, fmt.Errorf("%w: %w", errUnreadable, err)
 	}
 	return origin == base, nil
 }
@@ -334,7 +282,7 @@ func realCSRFToken(session map[string]any) ([]byte, error) {
 	}
 	real, ok := railscompat.DecodeCSRFToken(token)
 	if !ok || len(real) != railscompat.CSRFTokenLength {
-		return nil, fmt.Errorf("session csrf token: %w", errLeaveToRails)
+		return nil, errors.New("the session's csrf token is not a token")
 	}
 	return real, nil
 }

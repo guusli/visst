@@ -15,44 +15,19 @@ import (
 	"github.com/guusli/visst/server/internal/balance"
 )
 
-// importLockTTL is the Rails.cache lock's expires_in.
 const importLockTTL = 5 * time.Minute
 
-// ImportProviderRates is ExchangeRate.import_provider_rates: the
-// importer, unless another worker holds the pair's lock for the same start
-// date (exchange_rate_import:FROM:TO:START in Rails.cache, an owner token
-// released only by its owner).
+// ImportProviderRates imports the pair's rates, unless an import of the pair
+// from the same start date is running.
 func (r *Run) ImportProviderRates(ctx context.Context, from, to string, start, end balance.Date, clearCache bool) error {
 	key := fmt.Sprintf("exchange_rate_import:%s:%s:%s", from, to, start)
 	token := newUUID()
-	acquired := false
-	if r.Cache != nil {
-		var err error
-		acquired, err = r.Cache.WriteCacheIfAbsent(ctx, key, token, importLockTTL)
-		if err != nil {
-			slog.Error("Rails.cache write failed", "key", key, "err", err)
-		}
-	}
-	if !acquired {
+	if !r.Locks.SetIfAbsent(key, token, importLockTTL) {
 		slog.Info("Skipping exchange rate import: already in progress", "from", from, "to", to, "start", start)
 		return nil
 	}
-	defer r.releaseImportLock(context.WithoutCancel(ctx), key, token)
+	defer r.Locks.DeleteIf(key, token)
 	return r.newImporter(from, to, start, end, clearCache).importProviderRates(ctx)
-}
-
-func (r *Run) releaseImportLock(ctx context.Context, key, token string) {
-	held, ok, err := r.Cache.ReadCacheString(ctx, key)
-	if err != nil {
-		slog.Error("Rails.cache read failed", "key", key, "err", err)
-		return
-	}
-	if !ok || held != token {
-		return
-	}
-	if err := r.Cache.DeleteCache(ctx, key); err != nil {
-		slog.Error("Rails.cache delete failed", "key", key, "err", err)
-	}
 }
 
 // newUUID is SecureRandom.uuid (version 4).

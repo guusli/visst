@@ -102,16 +102,12 @@ func TestGroupSkipParam(t *testing.T) {
 			t.Errorf("%q: got %d %v, want %d", query, got, err, want)
 		}
 	}
-	for _, query := range []string{"skip=-1", "skip=abc", "skip=00", "skip[]=1", "skip=1.5"} {
+	for _, query := range []string{"skip=-1", "skip=abc", "skip=00", "skip[]=1", "skip=1.5", "skip=99999999999999999999999"} {
 		values, _ := url.ParseQuery(query)
 		var invalid paramError
 		if _, err := groupSkipParam(values); !errors.As(err, &invalid) {
 			t.Errorf("%q: got %v, want invalid skip", query, err)
 		}
-	}
-	values, _ := url.ParseQuery("skip=99999999999999999999999")
-	if _, err := groupSkipParam(values); !errors.Is(err, errLeaveToRails) {
-		t.Errorf("huge skip: got %v, want it left to Rails", err)
 	}
 }
 
@@ -179,19 +175,6 @@ func TestCustomOpenAIEndpoint(t *testing.T) {
 	} {
 		if got := customOpenAIEndpoint(uri); got != want {
 			t.Errorf("%q: got %v, want %v", uri, got, want)
-		}
-	}
-}
-
-func TestSanitizedFilename(t *testing.T) {
-	for name, want := range map[string]string{
-		"receipt.pdf":          "receipt.pdf",
-		" foo:bar.jpg\n":       "foo-bar.jpg",
-		"a/b\\c|d$e%f?.png":    "a-b-c-d-e-f-.png",
-		"\x00 x \u202Ey.txt\t": "x -y.txt",
-	} {
-		if got := sanitizedFilename(name); got != want {
-			t.Errorf("%q: got %q, want %q", name, got, want)
 		}
 	}
 }

@@ -18,6 +18,7 @@ const (
 	categoryReservedName = "__uncategorized__"
 	msgCategoryLevels    = "Parent can't have more than 2 levels of subcategories"
 	msgMergeIntoChild    = "A parent category cannot be merged into its own subcategory"
+	msgCategoryBudgeted  = "This category is used in a budget and cannot be deleted."
 	msgMergeWithChildren = "Cannot merge a category with subcategories into a subcategory"
 )
 
@@ -43,7 +44,7 @@ type categoryChanges struct {
 
 func (s *Server) createCategory(w http.ResponseWriter, r *http.Request, req *writeRequest) {
 	current := currentFrom(r.Context())
-	if !requireMember(w, current) || !s.requireUnlocked(w, r, current) {
+	if !requireMember(w, current) {
 		return
 	}
 	created, err := s.insertRequestedCategory(r.Context(), current, req.params)
@@ -101,7 +102,7 @@ func (s *Server) updateCategory(w http.ResponseWriter, r *http.Request, req *wri
 			return err
 		}
 		if changes.parentID != nil && *changes.parentID == existing.ID {
-			return errLeaveToRails
+			return invalidParam("parent_id")
 		}
 		updated, err = saveCategory(ctx, q, existing, changes)
 		return err
@@ -303,20 +304,6 @@ func findFamilyCategory(ctx context.Context, q *store.Queries, current *Current,
 	return categoryRecord{ID: row.ID, Name: row.Name, Color: row.Color, Icon: row.LucideIcon, ParentID: row.ParentID, FamilyID: row.FamilyID}, nil
 }
 
-// requireUnlocked is CategoriesController#require_unlocked.
-func (s *Server) requireUnlocked(w http.ResponseWriter, r *http.Request, current *Current) bool {
-	family, err := s.queries.GetFamilySettings(r.Context(), current.Family.ID)
-	if err != nil {
-		internalError(w, r, fmt.Errorf("load family: %w", err))
-		return false
-	}
-	if family.CategoriesLocked {
-		writeError(w, http.StatusUnprocessableEntity, msgCategoriesLocked)
-		return false
-	}
-	return true
-}
-
 func (s *Server) destroyCategory(w http.ResponseWriter, r *http.Request, req *writeRequest) {
 	current := currentFrom(r.Context())
 	if !requireMember(w, current) {
@@ -364,15 +351,14 @@ func (s *Server) replacementCategory(ctx context.Context, q *store.Queries, para
 }
 
 // destroyCategoryRecord is Category#destroy!: its callbacks, the dependent
-// nullifies, then the row. budget_categories would stop it with a foreign
-// key error, which is left to Rails.
+// nullifies, then the row. A budget keeps the category.
 func destroyCategoryRecord(ctx context.Context, q *store.Queries, id string) error {
 	budgeted, err := q.CategoryHasBudgetCategories(ctx, id)
 	if err != nil {
 		return fmt.Errorf("category budgets: %w", err)
 	}
 	if budgeted {
-		return errLeaveToRails
+		return unprocessableError(msgCategoryBudgeted)
 	}
 	if _, err := reassignCategory(ctx, q, id, nil); err != nil {
 		return err
@@ -542,7 +528,7 @@ func mergeCategorySources(ctx context.Context, q *store.Queries, current *Curren
 // then the index.
 func (s *Server) createDefaultCategories(w http.ResponseWriter, r *http.Request, req *writeRequest) {
 	current := currentFrom(r.Context())
-	if !requireMember(w, current) || !s.requireUnlocked(w, r, current) {
+	if !requireMember(w, current) {
 		return
 	}
 	ctx := r.Context()

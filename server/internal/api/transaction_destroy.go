@@ -101,8 +101,8 @@ func destroyEntry(ctx context.Context, queries *store.Queries, entryID string, n
 	if err != nil {
 		return fmt.Errorf("entry %s: %w", entryID, err)
 	}
-	if facts.HasAttachments || deref(facts.EntryableType) != "Transaction" || facts.EntryableID == nil {
-		return errLeaveToRails
+	if deref(facts.EntryableType) != "Transaction" || facts.EntryableID == nil {
+		return fmt.Errorf("entry %s is not a transaction's", entryID)
 	}
 	for _, childID := range facts.ChildIds {
 		if err := destroyEntry(ctx, queries, childID, now); err != nil {

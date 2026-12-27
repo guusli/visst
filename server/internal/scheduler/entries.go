@@ -5,49 +5,35 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/guusli/visst/server/internal/railsjobs"
+	"github.com/guusli/visst/server/internal/jobs"
 )
 
-// Entry is one sidekiq-cron job Go runs instead: Name is its sidekiq-cron
-// name, Args perform_later's arguments.
+// Entry is one scheduled job.
 type Entry struct {
 	Name  string
 	Cron  *Cron
 	Class string
-	Queue string
-	Args  []any
-	// UniqueUntilExecuted is sidekiq-unique-jobs' lock: :until_executed: no
+	Args  any
+	// UniqueUntilExecuted means no
 	// second job of the class while one is queued or running.
 	UniqueUntilExecuted bool
 }
 
-// The sidekiq-cron names of the Settings-driven entries.
+// The names of the entries the server settings time.
 const (
 	AutoSyncName   = "sync_all_accounts"
 	MarketDataName = "import_market_data"
 )
 
-// staticLines is config/schedule.yml without backfill_account_logos, which
-// stays on sidekiq-cron (AccountLogoBackfillJob runs in Rails).
 var staticLines = []struct {
 	name, cron, class string
 	unique            bool
 }{
-	{"clean_syncs", "0 * * * *", "SyncCleanerJob", false},
-	{"sync_scheduled_items", "*/15 * * * *", "SyncScheduledItemsJob", true},
-	{"clean_data", "0 3 * * *", "DataCleanerJob", false},
-	{"clean_debug_log_entries", "30 3 * * *", "DebugLogCleanupJob", false},
-	{"clean_sessions", "15 4 * * *", "SessionCleanerJob", false},
-}
-
-// OwnedNames are the sidekiq-cron jobs Go takes over: their entries are
-// disabled in sidekiq-cron while Go runs them.
-func OwnedNames() []string {
-	names := make([]string, 0, len(staticLines)+2)
-	for _, line := range staticLines {
-		names = append(names, line.name)
-	}
-	return append(names, AutoSyncName, MarketDataName)
+	{"clean_syncs", "0 * * * *", jobs.CleanSyncs, false},
+	{"sync_scheduled_items", "*/15 * * * *", jobs.SyncScheduledItems, true},
+	{"clean_data", "0 3 * * *", jobs.CleanData, false},
+	{"clean_debug_log_entries", "30 3 * * *", jobs.CleanDebugLog, false},
+	{"clean_sessions", "15 4 * * *", jobs.CleanSessions, false},
 }
 
 func staticEntries() ([]Entry, error) {
@@ -57,14 +43,13 @@ func staticEntries() ([]Entry, error) {
 		if err != nil {
 			return nil, err
 		}
-		entries = append(entries, Entry{Name: line.name, Cron: cron, Class: line.class, Queue: "scheduled", UniqueUntilExecuted: line.unique})
+		entries = append(entries, Entry{Name: line.name, Cron: cron, Class: line.class, UniqueUntilExecuted: line.unique})
 	}
 	return entries, nil
 }
 
-// Settings are what AutoSyncScheduler and MarketDataScheduler read: the
-// Setting fields, their environment defaults applied. A nil time or zone is
-// one Setting returns nil for.
+// Settings are the server settings that time the daily jobs. A nil time or
+// zone means the default.
 type Settings struct {
 	AutoSyncEnabled        bool
 	AutoSyncTime           *string
@@ -78,9 +63,7 @@ type Settings struct {
 // (UTC when unknown) and gives its tzinfo name.
 type ZoneName func(name string) string
 
-// Entries are the entries Go schedules: the static ones, then the
-// Settings-driven ones that are enabled (a disabled one has no
-// sidekiq-cron job: CronScheduler#remove_job).
+// Entries are the maintenance jobs, then the daily ones that are enabled.
 func Entries(settings Settings, zoneName ZoneName) ([]Entry, error) {
 	entries, err := staticEntries()
 	if err != nil {
@@ -91,7 +74,7 @@ func Entries(settings Settings, zoneName ZoneName) ([]Entry, error) {
 		if err != nil {
 			return nil, err
 		}
-		entries = append(entries, Entry{Name: AutoSyncName, Cron: cron, Class: "SyncAllJob", Queue: "scheduled", UniqueUntilExecuted: true})
+		entries = append(entries, Entry{Name: AutoSyncName, Cron: cron, Class: jobs.SyncAll, UniqueUntilExecuted: true})
 	}
 	if settings.MarketDataSyncEnabled {
 		cron, err := dailyCron(settings.MarketDataSyncTime, settings.MarketDataSyncTimezone, "22:00", "1-5", zoneName)
@@ -99,11 +82,8 @@ func Entries(settings Settings, zoneName ZoneName) ([]Entry, error) {
 			return nil, err
 		}
 		entries = append(entries, Entry{
-			Name: MarketDataName, Cron: cron, Class: "ImportMarketDataJob", Queue: "scheduled",
-			Args: []any{railsjobs.Hash{
-				{Key: "mode", Value: "full", StringKey: true},
-				{Key: "clear_cache", Value: false, StringKey: true},
-			}},
+			Name: MarketDataName, Cron: cron, Class: jobs.ImportMarketData,
+			Args: jobs.ImportMarketDataArgs{Mode: "full"},
 		})
 	}
 	return entries, nil
@@ -119,7 +99,7 @@ func dailyCron(timeSetting, zoneSetting *string, defaultTime, weekdays string, z
 	if timeSetting != nil {
 		timeString = *timeSetting
 	}
-	if !validSyncTime(timeString) {
+	if !ValidSyncTime(timeString) {
 		timeString = defaultTime
 	}
 	hourPart, minutePart, _ := strings.Cut(timeString, ":")
@@ -130,8 +110,8 @@ func dailyCron(timeSetting, zoneSetting *string, defaultTime, weekdays string, z
 	return ParseCron(fmt.Sprintf("%d %d * * %s %s", rubyToI(minutePart), rubyToI(hourPart), weekdays, zoneName(zone)))
 }
 
-// validSyncTime is Setting.valid_auto_sync_time?.
-func validSyncTime(value string) bool {
+// ValidSyncTime is whether the value is a time of day, HH:MM.
+func ValidSyncTime(value string) bool {
 	return strings.TrimSpace(value) != "" && syncTimeFormat.MatchString(strings.TrimSpace(value))
 }
 

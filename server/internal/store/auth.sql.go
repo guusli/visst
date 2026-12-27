@@ -52,7 +52,7 @@ func (q *Queries) GetFamily(ctx context.Context, id string) (GetFamilyRow, error
 const getSessionUser = `-- name: GetSessionUser :one
 SELECT
   s.updated_at AS session_updated_at,
-  u.id, u.family_id, u.active, u.email, u.unconfirmed_email, u.first_name, u.last_name,
+  u.id, u.family_id, u.active, u.email, u.first_name, u.last_name,
   u.role, u.default_period, u.theme, u.ai_enabled
 FROM sessions s
 JOIN users u ON u.id = s.user_id
@@ -65,7 +65,6 @@ type GetSessionUserRow struct {
 	FamilyID         string
 	Active           bool
 	Email            *string
-	UnconfirmedEmail *string
 	FirstName        *string
 	LastName         *string
 	Role             string
@@ -83,7 +82,6 @@ func (q *Queries) GetSessionUser(ctx context.Context, id string) (GetSessionUser
 		&i.FamilyID,
 		&i.Active,
 		&i.Email,
-		&i.UnconfirmedEmail,
 		&i.FirstName,
 		&i.LastName,
 		&i.Role,
@@ -92,20 +90,6 @@ func (q *Queries) GetSessionUser(ctx context.Context, id string) (GetSessionUser
 		&i.AiEnabled,
 	)
 	return i, err
-}
-
-const hasProfileImage = `-- name: HasProfileImage :one
-SELECT EXISTS (
-  SELECT 1 FROM active_storage_attachments
-  WHERE record_type = 'User' AND record_id = $1 AND name = 'profile_image'
-)
-`
-
-func (q *Queries) HasProfileImage(ctx context.Context, recordID string) (bool, error) {
-	row := q.db.QueryRow(ctx, hasProfileImage, recordID)
-	var exists bool
-	err := row.Scan(&exists)
-	return exists, err
 }
 
 const touchSession = `-- name: TouchSession :exec

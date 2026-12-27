@@ -10,7 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
-	"github.com/guusli/visst/server/internal/railsjobs"
+	"github.com/guusli/visst/server/internal/jobs"
 	"github.com/guusli/visst/server/internal/store"
 )
 
@@ -199,55 +199,26 @@ func optionalPgDate(date *Date) pgtype.Date {
 	return date.pg()
 }
 
-// enqueueSyncJobs is SyncJob.perform_later for each sync a committed write
-// created.
+// enqueueSyncJobs runs the syncs a committed write created.
 func (s *Server) enqueueSyncJobs(ctx context.Context, current *Current, syncIDs []string) error {
 	for _, id := range syncIDs {
 		if id == "" {
 			continue
 		}
-		if s.config.SyncJobs != nil {
-			if err := s.config.SyncJobs.EnqueueSyncJob(ctx, id, jobTimezone(current)); err != nil {
-				return fmt.Errorf("enqueue SyncJob for sync %s: %w", id, err)
-			}
-			continue
-		}
-		if err := s.enqueueJob(ctx, current, "SyncJob", railsjobs.Record("Sync", id)); err != nil {
-			return fmt.Errorf("enqueue SyncJob for sync %s: %w", id, err)
+		if err := s.enqueue(ctx, current, jobs.Job{Class: jobs.Sync, Args: jobs.SyncArgs{SyncID: id}}); err != nil {
+			return fmt.Errorf("sync %s: %w", id, err)
 		}
 	}
 	return nil
 }
 
-// enqueueJob is perform_later of a job class with its queue_as.
-func (s *Server) enqueueJob(ctx context.Context, current *Current, class string, args ...any) error {
-	return s.enqueue(ctx, current, railsjobs.Job{Class: class, Args: args})
-}
-
-// enqueue is perform_later from a request in the family's time zone; the
-// queue is the class's queue_as unless the job names one.
-func (s *Server) enqueue(ctx context.Context, current *Current, job railsjobs.Job) error {
-	if job.Queue == "" {
-		queue, ok := railsjobs.QueueFor(job.Class)
-		if !ok {
-			return fmt.Errorf("no queue known for %s", job.Class)
-		}
-		job.Queue = queue
-	}
+// enqueue runs a job in the family's time zone.
+func (s *Server) enqueue(ctx context.Context, current *Current, job jobs.Job) error {
 	job.Timezone = jobTimezone(current)
-	if _, err := s.enqueueJobAnywhere(ctx, job); err != nil {
+	if err := s.config.Jobs.Enqueue(ctx, job); err != nil {
 		return fmt.Errorf("enqueue %s: %w", job.Class, err)
 	}
 	return nil
-}
-
-// enqueueJobAnywhere is perform_later: on Go's queue for the classes it
-// runs when GO_JOBS is on, else into Sidekiq.
-func (s *Server) enqueueJobAnywhere(ctx context.Context, job railsjobs.Job) (railsjobs.Enqueued, error) {
-	if s.config.SyncJobs != nil {
-		return s.config.SyncJobs.Enqueue(ctx, job)
-	}
-	return s.jobs.Enqueue(ctx, job)
 }
 
 // inTx runs work in one transaction, as Rails runs a write.

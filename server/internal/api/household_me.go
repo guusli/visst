@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/http"
 	"regexp"
@@ -34,9 +33,7 @@ type meChanges struct {
 // optionalText is a value for a column that may become NULL.
 type optionalText struct{ value *string }
 
-// updateMe is MeController#update. A new email address is changed as
-// User#initiate_email_change does on a self-hosted server that does not
-// require confirmation; otherwise Rails sends the confirmation email.
+// updateMe changes the profile and preferences.
 func (s *Server) updateMe(w http.ResponseWriter, r *http.Request, req *writeRequest) {
 	params := req.params
 	current := currentFrom(r.Context())
@@ -45,22 +42,9 @@ func (s *Server) updateMe(w http.ResponseWriter, r *http.Request, req *writeRequ
 		writeError(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
-	newEmail, err := s.requestedEmailChange(r.Context(), current, params)
-	if errors.Is(err, errLeaveToRails) {
-		s.handWriteToRails(w, r)
-		return
-	}
+	newEmail, err := s.requestedEmailChange(current, params)
 	if err != nil {
 		s.writeFailed(w, r, err)
-		return
-	}
-	hasPicture, err := s.queries.HasProfileImage(r.Context(), current.User.ID)
-	if err != nil {
-		internalError(w, r, err)
-		return
-	}
-	if hasPicture {
-		s.handWriteToRails(w, r)
 		return
 	}
 	if changes.defaultPeriod != nil && !slices.Contains(periodKeys, *changes.defaultPeriod) {
@@ -85,10 +69,8 @@ type emailChange struct {
 }
 
 // requestedEmailChange is the email param when it differs from the saved
-// address, nil when there is none. Rails takes the change when it would
-// email a confirmation (errLeaveToRails), and when Go cannot downcase,
-// encrypt or validate the user as Rails does.
-func (s *Server) requestedEmailChange(ctx context.Context, current *Current, params writeParams) (*emailChange, error) {
+// address, nil when there is none.
+func (s *Server) requestedEmailChange(current *Current, params writeParams) (*emailChange, error) {
 	if !params.has("email") {
 		return nil, nil
 	}
@@ -96,41 +78,14 @@ func (s *Server) requestedEmailChange(ctx context.Context, current *Current, par
 	if err != nil {
 		return nil, err
 	}
-	if email == nil {
-		return nil, errLeaveToRails
-	}
-	if *email == deref(current.User.Email) {
+	if email == deref(current.User.Email) {
 		return nil, nil
 	}
-	confirm, err := s.emailChangeNeedsConfirmation(ctx)
+	lookups, err := s.invitationEmailValues(email)
 	if err != nil {
 		return nil, err
-	}
-	_, savable, err := s.userSavableByGo(ctx, current)
-	if err != nil {
-		return nil, err
-	}
-	lookups, ok, err := s.invitationEmailValues(*email)
-	if err != nil {
-		return nil, err
-	}
-	if confirm || !savable || !ok {
-		return nil, errLeaveToRails
 	}
 	return &emailChange{encrypted: lookups[0], lookups: lookups}, nil
-}
-
-// emailChangeNeedsConfirmation is the branch of User#initiate_email_change
-// that sends EmailConfirmationMailer.
-func (s *Server) emailChangeNeedsConfirmation(ctx context.Context) (bool, error) {
-	if !s.config.SelfHosted {
-		return true, nil
-	}
-	settings, err := s.loadRailsSettings(ctx)
-	if err != nil {
-		return false, err
-	}
-	return settings.boolean("require_email_confirmation", envFetch("REQUIRE_EMAIL_CONFIRMATION", "true") == "true"), nil
 }
 
 // changeEmail is update(email:) after the other changes were saved: a
@@ -200,32 +155,13 @@ func normalizedName(value string) *string {
 	return &stripped
 }
 
-// emailParam is MeController#email_param. Ruby lowercases outside ASCII in
-// ways Go does not always match, so such an address is no answer (nil): Rails
-// decides.
-func emailParam(params writeParams) (*string, error) {
+func emailParam(params writeParams) (string, error) {
 	value, ok := params.stringValue("email")
-	if !ok {
-		return nil, paramError{name: "email"}
+	email := strings.ToLower(rubyStrip(value))
+	if !ok || !emailPattern.MatchString(email) {
+		return "", paramError{name: "email"}
 	}
-	stripped := rubyStrip(value)
-	if !isASCII(stripped) {
-		return nil, nil
-	}
-	email := strings.ToLower(stripped)
-	if !emailPattern.MatchString(email) {
-		return nil, paramError{name: "email"}
-	}
-	return &email, nil
-}
-
-func isASCII(s string) bool {
-	for i := 0; i < len(s); i++ {
-		if s[i] >= 0x80 {
-			return false
-		}
-	}
-	return true
+	return email, nil
 }
 
 // saveMe is update!: only what differs from the saved value is written, and

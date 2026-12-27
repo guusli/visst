@@ -3,7 +3,6 @@ package api
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -31,15 +30,13 @@ type familySettingsJSON struct {
 	Countries                    []option         `json:"countries"`
 	Members                      []memberJSON     `json:"members"`
 	Invitations                  []invitationJSON `json:"invitations"`
-	InvitationsEmailed           bool             `json:"invitations_emailed"`
 }
 
 type memberJSON struct {
-	ID         string  `json:"id"`
-	Name       string  `json:"name"`
-	Email      *string `json:"email"`
-	Role       string  `json:"role"`
-	PictureURL *string `json:"picture_url"`
+	ID    string  `json:"id"`
+	Name  string  `json:"name"`
+	Email *string `json:"email"`
+	Role  string  `json:"role"`
 }
 
 type invitationJSON struct {
@@ -50,15 +47,8 @@ type invitationJSON struct {
 	URL       *string `json:"url"`
 }
 
-// getFamily serves the family settings. Rails answers when they include
-// something Go does not reproduce: a member's profile picture (Active
-// Storage), a time zone outside the usual list, or whether SMTP is ready.
 func (s *Server) getFamily(w http.ResponseWriter, r *http.Request) {
 	body, err := s.familySettings(r)
-	if errors.Is(err, errLeaveToRails) {
-		s.answerByRails(w, r)
-		return
-	}
 	if err != nil {
 		internalError(w, r, err)
 		return
@@ -72,9 +62,6 @@ func (s *Server) familySettings(r *http.Request) (familySettingsJSON, error) {
 	family, err := s.queries.GetFamilySettings(ctx, current.Family.ID)
 	if err != nil {
 		return familySettingsJSON{}, fmt.Errorf("load family: %w", err)
-	}
-	if !timezoneListed(family.Timezone) || s.smtpNeedsChecking() {
-		return familySettingsJSON{}, errLeaveToRails
 	}
 	members, err := s.familyMembers(ctx, family.ID)
 	if err != nil {
@@ -93,16 +80,13 @@ func (s *Server) familySettings(r *http.Request) (familySettingsJSON, error) {
 		MonthStartDay:                family.MonthStartDay,
 		DefaultAccountSharing:        family.DefaultAccountSharing,
 		AutoGenerateTransactionNames: family.AutoGenerateTransactionNames,
-		Timezones:                    timezoneOptions,
+		Timezones:                    timezoneOptionsWith(family.Timezone),
 		Countries:                    countryOptions,
 		Members:                      members,
 		Invitations:                  invitations,
-		InvitationsEmailed:           !s.config.SelfHosted,
 	}, nil
 }
 
-// A saved zone outside the list is added to it by Rails, which needs its
-// standard offset; Go leaves that to Rails.
 func timezoneListed(timezone *string) bool {
 	if timezone == nil || rubyBlank(*timezone) {
 		return true
@@ -110,11 +94,12 @@ func timezoneListed(timezone *string) bool {
 	return slices.ContainsFunc(timezoneOptions, func(o option) bool { return o.value == *timezone })
 }
 
-// Invitation.emailable?: a self-hosted server emails invitations only when
-// ConfigurationHealth finds SMTP configured. Without SMTP_ADDRESS it never
-// is; with it, Rails checks the rest.
-func (s *Server) smtpNeedsChecking() bool {
-	return s.config.SelfHosted && envPresent("SMTP_ADDRESS")
+// timezoneOptionsWith adds a saved zone that is not among the usual ones.
+func timezoneOptionsWith(saved *string) []option {
+	if timezoneListed(saved) {
+		return timezoneOptions
+	}
+	return append([]option{{value: *saved, label: *saved}}, timezoneOptions...)
 }
 
 func (s *Server) familyMembers(ctx context.Context, familyID string) ([]memberJSON, error) {
@@ -124,9 +109,6 @@ func (s *Server) familyMembers(ctx context.Context, familyID string) ([]memberJS
 	}
 	members := make([]memberJSON, 0, len(rows))
 	for _, row := range rows {
-		if row.HasPicture {
-			return nil, errLeaveToRails
-		}
 		member, err := s.newMemberJSON(row)
 		if err != nil {
 			return nil, err
@@ -155,7 +137,7 @@ func (s *Server) pendingInvitations(r *http.Request, current *Current, familyID 
 	if err != nil {
 		return nil, fmt.Errorf("load invitations: %w", err)
 	}
-	showLinks := s.config.SelfHosted && isAdmin(current.User.Role)
+	showLinks := isAdmin(current.User.Role)
 	invitations := make([]invitationJSON, 0, len(rows))
 	for _, row := range rows {
 		invitation, err := s.newInvitationJSON(r, row, current.Location, showLinks)
@@ -179,9 +161,6 @@ func (s *Server) newInvitationJSON(r *http.Request, row store.ListPendingInvitat
 		return invitation, nil
 	}
 	url, err := acceptInvitationURL(r, deref(row.Token))
-	if errors.Is(err, errForwardedHeader) {
-		return invitationJSON{}, errLeaveToRails
-	}
 	if err != nil {
 		return invitationJSON{}, err
 	}

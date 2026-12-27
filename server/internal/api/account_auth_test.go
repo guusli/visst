@@ -87,39 +87,6 @@ func TestGoDigestsCheckInRuby(t *testing.T) {
 	}
 }
 
-func TestRailsRemoteIP(t *testing.T) {
-	tests := []struct {
-		remote, forwarded, want string
-		ok                      bool
-	}{
-		{"127.0.0.1:5000", "", "127.0.0.1", true},
-		{"[::1]:5000", "", "::1", true},
-		{"203.0.113.1:5000", "198.51.100.7", "198.51.100.7", true},
-		{"127.0.0.1:5000", "198.51.100.7", "198.51.100.7", true},
-		{"10.0.0.1:5000", "198.51.100.1, 203.0.113.9,10.1.2.3 192.168.1.1", "203.0.113.9", true},
-		{"10.0.0.1:5000", "10.9.8.7, 192.168.0.2", "10.9.8.7", true},
-		{"10.0.0.1:5000", "unknown", "", false},
-		{"10.0.0.1:5000", "2001:db8::1", "", false},
-	}
-	for _, tt := range tests {
-		r, _ := http.NewRequest(http.MethodPut, "/api/v1/me/password", nil)
-		r.RemoteAddr = tt.remote
-		if tt.forwarded != "" {
-			r.Header.Set("X-Forwarded-For", tt.forwarded)
-		}
-		got, ok := railsRemoteIP(r)
-		if got != tt.want || ok != tt.ok {
-			t.Errorf("railsRemoteIP(%s, %q) = %q, %v; want %q, %v", tt.remote, tt.forwarded, got, ok, tt.want, tt.ok)
-		}
-	}
-	r, _ := http.NewRequest(http.MethodPut, "/api/v1/me/password", nil)
-	r.RemoteAddr = "127.0.0.1:1"
-	r.Header.Set("Client-Ip", "1.2.3.4")
-	if _, ok := railsRemoteIP(r); ok {
-		t.Error("a Client-IP header should go to Rails")
-	}
-}
-
 func TestRailsUserAgentCutsBytes(t *testing.T) {
 	r, _ := http.NewRequest(http.MethodPut, "/", nil)
 	if railsUserAgent(r) != nil {
@@ -129,5 +96,25 @@ func TestRailsUserAgentCutsBytes(t *testing.T) {
 	got := railsUserAgent(r)
 	if got == nil || len(*got) != 500 || !strings.HasSuffix(*got, "...") {
 		t.Errorf("user agent cut to %d bytes", len(deref(got)))
+	}
+}
+
+func TestClientIP(t *testing.T) {
+	for _, tt := range []struct{ remote, forwarded, want string }{
+		{"127.0.0.1:5000", "", "127.0.0.1"},
+		{"[::1]:5000", "", "::1"},
+		{"127.0.0.1:5000", "198.51.100.7", "198.51.100.7"},
+		{"10.0.0.1:5000", "198.51.100.1, 203.0.113.9,10.1.2.3 192.168.1.1", "203.0.113.9"},
+		{"10.0.0.1:5000", "unknown", "10.0.0.1"},
+		{"10.0.0.1:5000", "2001:db8::1", "2001:db8::1"},
+	} {
+		r, _ := http.NewRequest(http.MethodPut, "/api/v1/me/password", nil)
+		r.RemoteAddr = tt.remote
+		if tt.forwarded != "" {
+			r.Header.Set("X-Forwarded-For", tt.forwarded)
+		}
+		if got := clientIP(r); got != tt.want {
+			t.Errorf("clientIP(%s, %q) = %q, want %q", tt.remote, tt.forwarded, got, tt.want)
+		}
 	}
 }

@@ -5,8 +5,6 @@ import (
 	"regexp"
 )
 
-const msgCategoriesLocked = "Category creation is locked. Imports and bank syncs can still add categories."
-
 var (
 	hexColorPattern = regexp.MustCompile(`^#[0-9A-Fa-f]{6}$`)
 	// Category::COLORS, Tag::COLORS and FamilyMerchant::COLORS are the same list.

@@ -30,11 +30,7 @@ WHERE id = @id;
 
 -- Current.family.users.find(id): inactive members included.
 -- name: FindFamilyUser :one
-SELECT u.id, u.email, u.role, u.active,
-  EXISTS (
-    SELECT 1 FROM active_storage_attachments asa
-    WHERE asa.record_type = 'User' AND asa.record_id = u.id AND asa.name = 'profile_image'
-  )::boolean AS has_picture
+SELECT u.id, u.email, u.role, u.active
 FROM users u
 WHERE u.family_id = @family_id AND u.id = @id;
 
@@ -42,9 +38,6 @@ WHERE u.family_id = @family_id AND u.id = @id;
 SELECT EXISTS (
   SELECT 1 FROM accounts WHERE owner_id = @user_id AND family_id <> @family_id
 )::boolean;
-
--- name: CountFamilyUsers :one
-SELECT count(*) FROM users WHERE family_id = $1;
 
 -- name: OwnedAccountIDs :many
 SELECT id FROM accounts WHERE owner_id = $1;
@@ -140,28 +133,4 @@ SELECT EXISTS (
   WHERE syncable_type = 'Family' AND syncable_id = @family_id
     AND status IN ('pending', 'syncing') AND created_at > @visible_after AND cancel_requested_at IS NULL
 )::boolean;
-
--- name: VisibleFamilySyncs :many
-SELECT id, status, parent_id, full_resync_requested
-FROM syncs
-WHERE syncable_type = 'Family' AND syncable_id = @family_id
-  AND status IN ('pending', 'syncing') AND created_at > @visible_after AND cancel_requested_at IS NULL
-FOR UPDATE;
-
--- Every sync below the given one, with its depth.
--- name: SyncDescendants :many
-WITH RECURSIVE tree AS (
-  SELECT s.id, s.parent_id, s.status, s.full_resync_requested, s.syncable_type, s.syncable_id
-  FROM syncs s WHERE s.parent_id = @id
-  UNION ALL
-  SELECT s.id, s.parent_id, s.status, s.full_resync_requested, s.syncable_type, s.syncable_id
-  FROM syncs s JOIN tree t ON s.parent_id = t.id
-)
-SELECT id, parent_id, status, full_resync_requested, syncable_type, syncable_id FROM tree;
-
--- name: RequestSyncCancel :exec
-UPDATE syncs SET cancel_requested_at = @now, updated_at = @now WHERE id = @id;
-
--- name: MarkSyncStale :exec
-UPDATE syncs SET status = 'stale', updated_at = @now WHERE id = @id;
 

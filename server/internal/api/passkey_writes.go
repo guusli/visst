@@ -157,23 +157,7 @@ func (s *Server) passkeyCreate(w http.ResponseWriter, r *http.Request, req *writ
 			outcome = webauthn.Unsure
 		}
 	}
-	guards, err := s.preparePasskeyGuards(r.Context(), req, "password-confirm")
-	if err != nil {
-		s.writeFailed(w, r, err)
-		return
-	}
-	if outcome == webauthn.Unsure {
-		passes, err := guards.wouldPass(r.Context(), s)
-		if err != nil {
-			internalError(w, r, err)
-			return
-		}
-		if passes {
-			s.handWriteToRails(w, r)
-			return
-		}
-	}
-	if !s.runPasskeyGuards(w, r, guards) {
+	if !s.passkeyGuardsPass(w, r, req, "password-confirm") {
 		return
 	}
 	delete(req.session, webauthnChallengeKey)
@@ -181,7 +165,7 @@ func (s *Server) passkeyCreate(w http.ResponseWriter, r *http.Request, req *writ
 		internalError(w, r, err)
 		return
 	}
-	if outcome == webauthn.Failed || !record.valid() {
+	if outcome != webauthn.Verified || !record.valid() {
 		writeError(w, http.StatusUnprocessableEntity, msgPasskeyFailure)
 		return
 	}
@@ -193,54 +177,18 @@ func (s *Server) passkeyCreate(w http.ResponseWriter, r *http.Request, req *writ
 	s.renderPasskeys(w, r, http.StatusCreated)
 }
 
-// passkeyGuards are the before_actions of options and create after
-// authentication: the action's rate limit (password-check for options,
-// password-confirm for create), then confirm_password.
-type passkeyGuards struct {
-	rateLimitKey string
-	password     passwordCheck
-}
-
-// preparePasskeyGuards reads what the guards need. A password Go cannot
-// check as Rails does is errLeaveToRails, before the counter moves.
-func (s *Server) preparePasskeyGuards(ctx context.Context, req *writeRequest, rateLimitName string) (passkeyGuards, error) {
-	password, err := s.preparePassword(ctx, req.current.User.ID, req.params["password"])
-	if err != nil {
-		return passkeyGuards{}, err
-	}
-	key := railsRateLimitKey("api/v1/passkeys", rateLimitName, req.current.User.ID)
-	return passkeyGuards{rateLimitKey: key, password: password}, nil
-}
-
-// wouldPass is whether the guards let the request through, without
-// counting it.
-func (g passkeyGuards) wouldPass(ctx context.Context, s *Server) (bool, error) {
-	count, err := s.jobs.PeekCounter(ctx, g.rateLimitKey)
-	if err != nil {
-		return false, err
-	}
-	if count+1 > passkeyRateLimit {
-		return false, nil
-	}
-	return g.password.matches()
-}
-
-func (s *Server) passkeyGuardsPass(w http.ResponseWriter, r *http.Request, req *writeRequest, rateLimitName string) bool {
-	guards, err := s.preparePasskeyGuards(r.Context(), req, rateLimitName)
+// passkeyGuardsPass counts the attempt, then checks the password.
+func (s *Server) passkeyGuardsPass(w http.ResponseWriter, r *http.Request, req *writeRequest, name string) bool {
+	password, err := s.preparePassword(r.Context(), req.current.User.ID, req.params["password"])
 	if err != nil {
 		s.writeFailed(w, r, err)
 		return false
 	}
-	return s.runPasskeyGuards(w, r, guards)
-}
-
-// runPasskeyGuards counts the attempt, then checks the password.
-func (s *Server) runPasskeyGuards(w http.ResponseWriter, r *http.Request, guards passkeyGuards) bool {
-	if s.rateLimited(r.Context(), guards.rateLimitKey, passkeyRateLimit, passkeyRateWindow) {
+	if !s.userAttemptAllowed(name, req.current.User.ID, passkeyRateLimit, passkeyRateWindow) {
 		writeError(w, http.StatusTooManyRequests, msgPasskeyRateLimited)
 		return false
 	}
-	valid, err := guards.password.matches()
+	valid, err := password.matches()
 	if err != nil {
 		internalError(w, r, err)
 		return false
@@ -275,11 +223,7 @@ func newPasskeyRecord(r *http.Request, req *writeRequest, registration webauthn.
 	if !ok {
 		return passkeyRecord{}, false
 	}
-	remoteIP, ok := railsRemoteIP(r)
-	if !ok {
-		return passkeyRecord{}, false
-	}
-	userAgent := railsUserAgent(r)
+	remoteIP, userAgent := clientIP(r), railsUserAgent(r)
 	nickname := rubyStrip(name)
 	if rubyBlank(nickname) {
 		nickname = defaultPasskeyName
@@ -391,12 +335,7 @@ func (s *Server) logPasskeyEvent(ctx context.Context, q *store.Queries, current 
 // passkeyDestroy is Api::V1::PasskeysController#destroy. The audit entry is
 // written after the passkey is gone; if it fails the passkey stays deleted.
 func (s *Server) passkeyDestroy(w http.ResponseWriter, r *http.Request, req *writeRequest) {
-	remoteIP, ok := railsRemoteIP(r)
-	if !ok {
-		s.handWriteToRails(w, r)
-		return
-	}
-	userAgent := railsUserAgent(r)
+	remoteIP, userAgent := clientIP(r), railsUserAgent(r)
 	id, ok := railsUUID(r.PathValue("id"))
 	if !ok {
 		writeError(w, http.StatusNotFound, msgNotFound)
@@ -453,19 +392,18 @@ type passwordCheck struct {
 }
 
 // preparePassword reads the password param and the user's digest. A param
-// Go cannot spell as Ruby would, or a digest the bcrypt gem might read
-// differently, is errLeaveToRails.
+// that is not a text or number is errUnreadable.
 func (s *Server) preparePassword(ctx context.Context, userID string, param any) (passwordCheck, error) {
 	password, ok := rubyParamToS(param)
 	if !ok {
-		return passwordCheck{}, errLeaveToRails
+		return passwordCheck{}, errUnreadable
 	}
 	digest, err := s.queries.GetUserPasswordDigest(ctx, userID)
 	if err != nil {
 		return passwordCheck{}, fmt.Errorf("load password digest: %w", err)
 	}
 	if digest != nil && !rubyBlank(*digest) && !railsBcryptDigest.MatchString(*digest) {
-		return passwordCheck{}, errLeaveToRails
+		return passwordCheck{}, errors.New("the password digest is not bcrypt")
 	}
 	return passwordCheck{password: password, digest: digest}, nil
 }

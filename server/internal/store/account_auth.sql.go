@@ -11,21 +11,6 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const deactivateUser = `-- name: DeactivateUser :exec
-UPDATE users SET active = FALSE, email = $1, updated_at = $2 WHERE id = $3
-`
-
-type DeactivateUserParams struct {
-	Email     *string
-	UpdatedAt pgtype.Timestamp
-	ID        string
-}
-
-func (q *Queries) DeactivateUser(ctx context.Context, arg DeactivateUserParams) error {
-	_, err := q.db.Exec(ctx, deactivateUser, arg.Email, arg.UpdatedAt, arg.ID)
-	return err
-}
-
 const decrementSessionsCount = `-- name: DecrementSessionsCount :exec
 UPDATE users SET sessions_count = COALESCE(sessions_count, 0) - $1::int WHERE id = $2
 `
@@ -92,11 +77,7 @@ func (q *Queries) EmailTakenByOther(ctx context.Context, arg EmailTakenByOtherPa
 }
 
 const getUserForAuthWrite = `-- name: GetUserForAuthWrite :one
-SELECT u.id, u.email, u.password_digest, u.default_period, u.default_account_order, u.role,
-  EXISTS (
-    SELECT 1 FROM active_storage_attachments asa
-    WHERE asa.record_type = 'User' AND asa.record_id = u.id AND asa.name = 'profile_image'
-  )::boolean AS has_picture
+SELECT u.id, u.email, u.password_digest, u.default_period, u.default_account_order, u.role
 FROM users u
 WHERE u.id = $1
 `
@@ -108,7 +89,6 @@ type GetUserForAuthWriteRow struct {
 	DefaultPeriod       string
 	DefaultAccountOrder *string
 	Role                string
-	HasPicture          bool
 }
 
 // The columns User validates on every save, and its password digest.
@@ -122,7 +102,6 @@ func (q *Queries) GetUserForAuthWrite(ctx context.Context, id string) (GetUserFo
 		&i.DefaultPeriod,
 		&i.DefaultAccountOrder,
 		&i.Role,
-		&i.HasPicture,
 	)
 	return i, err
 }

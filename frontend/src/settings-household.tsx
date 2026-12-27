@@ -1,7 +1,6 @@
 import type { FormEvent } from "react";
 import { type Role, useClearCache, useFamily, useInvite, useMe, useRemoveFromFamily, useSaveFamily } from "./api";
 import { formatDate } from "./format";
-import { Picture } from "./settings";
 import { Card, ErrorMessage, Field, Message, SavedInput, Toggle } from "./ui";
 
 const ROLES: Record<Role, string> = { guest: "Guest", member: "Member", admin: "Admin", super_admin: "Admin of the server" };
@@ -86,9 +85,8 @@ export function HouseholdSettings() {
 
       <Card title="Members">
         <ul className="space-y-3">
-          {family.members.map(({ id, name, email, role, picture_url }) => (
+          {family.members.map(({ id, name, email, role }) => (
             <li key={id} className="flex items-center gap-3 text-sm">
-              <Picture url={picture_url} name={name} className="size-9" />
               <span className="mr-auto min-w-0">
                 <span className="block truncate">{name}</span>
                 <span className="block truncate text-secondary text-xs">
@@ -133,7 +131,7 @@ export function HouseholdSettings() {
                 )}
               </div>
               {url && (
-                <Field label={family.invitations_emailed ? "The link in the email" : "Send this link yourself, since this server sends no email"}>
+                <Field label="Send them this link">
                   <input className="control w-full" readOnly value={url} onFocus={({ target }) => target.select()} />
                 </Field>
               )}

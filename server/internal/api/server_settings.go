@@ -22,26 +22,23 @@ var lockingEnvironment = []struct{ field, env string }{
 }
 
 var openaiJSONModes = []string{"strict", "json_object", "none"}
-var onboardingStates = []string{"open", "closed", "invite_only"}
 
 type serverSettingsJSON struct {
-	Locked                   []string `json:"locked"`
-	AutoSyncTime             any      `json:"auto_sync_time"`
-	MarketDataSyncTime       any      `json:"market_data_sync_time"`
-	AutoSyncTimezone         any      `json:"auto_sync_timezone"`
-	MarketDataSyncTimezone   any      `json:"market_data_sync_timezone"`
-	AutoSyncEnabled          bool     `json:"auto_sync_enabled"`
-	MarketDataSyncEnabled    bool     `json:"market_data_sync_enabled"`
-	OpenaiAccessTokenSet     bool     `json:"openai_access_token_set"`
-	OpenaiURIBase            any      `json:"openai_uri_base"`
-	OpenaiModel              any      `json:"openai_model"`
-	OpenaiJSONMode           *string  `json:"openai_json_mode"`
-	LLMMaxItemsPerCall       any      `json:"llm_max_items_per_call"`
-	OpenaiRequestTimeout     any      `json:"openai_request_timeout"`
-	BrandFetchClientID       any      `json:"brand_fetch_client_id"`
-	BrandFetchHighResLogos   bool     `json:"brand_fetch_high_res_logos"`
-	OnboardingState          any      `json:"onboarding_state"`
-	RequireEmailConfirmation bool     `json:"require_email_confirmation"`
+	Locked                 []string `json:"locked"`
+	AutoSyncTime           any      `json:"auto_sync_time"`
+	MarketDataSyncTime     any      `json:"market_data_sync_time"`
+	AutoSyncTimezone       any      `json:"auto_sync_timezone"`
+	MarketDataSyncTimezone any      `json:"market_data_sync_timezone"`
+	AutoSyncEnabled        bool     `json:"auto_sync_enabled"`
+	MarketDataSyncEnabled  bool     `json:"market_data_sync_enabled"`
+	OpenaiAccessTokenSet   bool     `json:"openai_access_token_set"`
+	OpenaiURIBase          any      `json:"openai_uri_base"`
+	OpenaiModel            any      `json:"openai_model"`
+	OpenaiJSONMode         *string  `json:"openai_json_mode"`
+	LLMMaxItemsPerCall     any      `json:"llm_max_items_per_call"`
+	OpenaiRequestTimeout   any      `json:"openai_request_timeout"`
+	BrandFetchClientID     any      `json:"brand_fetch_client_id"`
+	BrandFetchHighResLogos bool     `json:"brand_fetch_high_res_logos"`
 }
 
 func (s *Server) getServerSettings(w http.ResponseWriter, r *http.Request) {
@@ -51,7 +48,7 @@ func (s *Server) getServerSettings(w http.ResponseWriter, r *http.Request) {
 		internalError(w, r, err)
 		return
 	}
-	if !s.config.SelfHosted || !managesServer {
+	if !managesServer {
 		writeError(w, http.StatusForbidden, msgNotServerManager)
 		return
 	}
@@ -66,23 +63,21 @@ func (s *Server) getServerSettings(w http.ResponseWriter, r *http.Request) {
 func newServerSettingsJSON(settings railsSettings) serverSettingsJSON {
 	current := settingsInEffect(settings)
 	return serverSettingsJSON{
-		Locked:                   lockedSettings(),
-		AutoSyncTime:             settings.str("auto_sync_time", envFetch("AUTO_SYNC_TIME", "02:22")),
-		MarketDataSyncTime:       settings.str("market_data_sync_time", envFetch("MARKET_DATA_SYNC_TIME", "22:00")),
-		AutoSyncTimezone:         settings.str("auto_sync_timezone", envFetch("AUTO_SYNC_TIMEZONE", "UTC")),
-		MarketDataSyncTimezone:   settings.str("market_data_sync_timezone", envFetch("MARKET_DATA_SYNC_TIMEZONE", "UTC")),
-		AutoSyncEnabled:          settings.boolean("auto_sync_enabled", envFetch("AUTO_SYNC_ENABLED", "1") == "1"),
-		MarketDataSyncEnabled:    settings.boolean("market_data_sync_enabled", envFetch("MARKET_DATA_SYNC_ENABLED", "1") == "1"),
-		OpenaiAccessTokenSet:     rubyPresent(current("openai_access_token")),
-		OpenaiURIBase:            current("openai_uri_base"),
-		OpenaiModel:              current("openai_model"),
-		OpenaiJSONMode:           openaiJSONMode(settings),
-		LLMMaxItemsPerCall:       rubyValueToI(current("llm_max_items_per_call")),
-		OpenaiRequestTimeout:     rubyValueToI(current("openai_request_timeout")),
-		BrandFetchClientID:       current("brand_fetch_client_id"),
-		BrandFetchHighResLogos:   isTrueSetting(current("brand_fetch_high_res_logos")),
-		OnboardingState:          onboardingState(settings),
-		RequireEmailConfirmation: settings.boolean("require_email_confirmation", envFetch("REQUIRE_EMAIL_CONFIRMATION", "true") == "true"),
+		Locked:                 lockedSettings(),
+		AutoSyncTime:           settings.str("auto_sync_time", envFetch("AUTO_SYNC_TIME", "02:22")),
+		MarketDataSyncTime:     settings.str("market_data_sync_time", envFetch("MARKET_DATA_SYNC_TIME", "22:00")),
+		AutoSyncTimezone:       settings.str("auto_sync_timezone", envFetch("AUTO_SYNC_TIMEZONE", "UTC")),
+		MarketDataSyncTimezone: settings.str("market_data_sync_timezone", envFetch("MARKET_DATA_SYNC_TIMEZONE", "UTC")),
+		AutoSyncEnabled:        settings.boolean("auto_sync_enabled", envFetch("AUTO_SYNC_ENABLED", "1") == "1"),
+		MarketDataSyncEnabled:  settings.boolean("market_data_sync_enabled", envFetch("MARKET_DATA_SYNC_ENABLED", "1") == "1"),
+		OpenaiAccessTokenSet:   rubyPresent(current("openai_access_token")),
+		OpenaiURIBase:          current("openai_uri_base"),
+		OpenaiModel:            current("openai_model"),
+		OpenaiJSONMode:         openaiJSONMode(settings),
+		LLMMaxItemsPerCall:     rubyValueToI(current("llm_max_items_per_call")),
+		OpenaiRequestTimeout:   rubyValueToI(current("openai_request_timeout")),
+		BrandFetchClientID:     current("brand_fetch_client_id"),
+		BrandFetchHighResLogos: isTrueSetting(current("brand_fetch_high_res_logos")),
 	}
 }
 
@@ -145,24 +140,4 @@ func openaiJSONMode(settings railsSettings) *string {
 		}
 	}
 	return nil
-}
-
-// Setting.onboarding_state
-func onboardingState(settings railsSettings) any {
-	fallback := defaultOnboardingState()
-	value := settings.str("onboarding_state", fallback)
-	if !rubyPresent(value) && settings.boolean("require_invite_for_signup", false) {
-		return "invite_only"
-	}
-	if rubyPresent(value) {
-		return value
-	}
-	return fallback
-}
-
-func defaultOnboardingState() string {
-	if value := os.Getenv("ONBOARDING_STATE"); slices.Contains(onboardingStates, value) {
-		return value
-	}
-	return "open"
 }

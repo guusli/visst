@@ -201,46 +201,6 @@ func (q *Queries) SplitParts(ctx context.Context, parentEntryID *string) ([]Spli
 	return items, nil
 }
 
-const transactionAttachments = `-- name: TransactionAttachments :many
-SELECT asa.id, b.filename, b.content_type, b.byte_size
-FROM active_storage_attachments asa
-JOIN active_storage_blobs b ON b.id = asa.blob_id
-WHERE asa.record_type = 'Transaction' AND asa.record_id = $1 AND asa.name = 'attachments'
-ORDER BY asa.created_at, asa.id
-`
-
-type TransactionAttachmentsRow struct {
-	ID          string
-	Filename    string
-	ContentType *string
-	ByteSize    int64
-}
-
-func (q *Queries) TransactionAttachments(ctx context.Context, transactionID string) ([]TransactionAttachmentsRow, error) {
-	rows, err := q.db.Query(ctx, transactionAttachments, transactionID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []TransactionAttachmentsRow
-	for rows.Next() {
-		var i TransactionAttachmentsRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.Filename,
-			&i.ContentType,
-			&i.ByteSize,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const transactionEntry = `-- name: TransactionEntry :one
 SELECT
   e.id, e.entryable_id AS transaction_id, e.account_id, a.family_id, e.name, e.amount::numeric(19, 4)::text AS amount,
@@ -352,11 +312,7 @@ SELECT
   tout.id AS outflow_transfer_id, tout.status AS outflow_transfer_status,
   COALESCE(tout_inflow_account.accountable_type = 'Loan', false)::boolean AS outflow_transfer_categorizable,
   m.id AS merchant_id, m.name AS merchant_name, m.logo_url AS merchant_logo_url, m.type AS merchant_type,
-  m.color AS merchant_color, m.website_url AS merchant_website_url,
-  EXISTS (
-    SELECT 1 FROM active_storage_attachments asa
-    WHERE asa.record_type = 'Merchant' AND asa.record_id = m.id AND asa.name = 'logo'
-  )::boolean AS merchant_uploaded_logo
+  m.color AS merchant_color, m.website_url AS merchant_website_url
 FROM transactions t
 JOIN entries e ON e.entryable_id = t.id AND e.entryable_type = 'Transaction'
 JOIN accounts a ON a.id = e.account_id
@@ -415,7 +371,6 @@ type TransactionRowsByIDRow struct {
 	MerchantType                 *string
 	MerchantColor                *string
 	MerchantWebsiteUrl           *string
-	MerchantUploadedLogo         bool
 }
 
 // Api::V1::TransactionJson#transaction_json for any transactions, in no
@@ -468,7 +423,6 @@ func (q *Queries) TransactionRowsByID(ctx context.Context, arg TransactionRowsBy
 			&i.MerchantType,
 			&i.MerchantColor,
 			&i.MerchantWebsiteUrl,
-			&i.MerchantUploadedLogo,
 		); err != nil {
 			return nil, err
 		}

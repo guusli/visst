@@ -19,13 +19,7 @@ type syncJSON struct {
 }
 
 // getSync serves the family's sync, and starts the first one of the day.
-// Rails answers for one account or bank connection.
 func (s *Server) getSync(w http.ResponseWriter, r *http.Request) {
-	query := r.URL.Query()
-	if query.Has("account_id") || query.Has("bank_connection_id") {
-		s.answerByRails(w, r)
-		return
-	}
 	current := currentFrom(r.Context())
 	ctx := r.Context()
 	state, err := s.queries.FamilySyncState(ctx, store.FamilySyncStateParams{

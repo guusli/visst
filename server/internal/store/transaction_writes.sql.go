@@ -248,21 +248,16 @@ func (q *Queries) DeleteTransfer(ctx context.Context, id string) error {
 const destroyEntryFacts = `-- name: DestroyEntryFacts :one
 SELECT
   e.id, e.entryable_type, e.entryable_id,
-  ARRAY(SELECT ce.id FROM entries ce WHERE ce.parent_entry_id = e.id ORDER BY ce.id)::uuid[] AS child_ids,
-  EXISTS (
-    SELECT 1 FROM active_storage_attachments asa
-    WHERE asa.record_type = 'Transaction' AND asa.record_id = e.entryable_id
-  )::boolean AS has_attachments
+  ARRAY(SELECT ce.id FROM entries ce WHERE ce.parent_entry_id = e.id ORDER BY ce.id)::uuid[] AS child_ids
 FROM entries e
 WHERE e.id = $1
 `
 
 type DestroyEntryFactsRow struct {
-	ID             string
-	EntryableType  *string
-	EntryableID    *string
-	ChildIds       []string
-	HasAttachments bool
+	ID            string
+	EntryableType *string
+	EntryableID   *string
+	ChildIds      []string
 }
 
 // What destroying an entry takes with it.
@@ -274,7 +269,6 @@ func (q *Queries) DestroyEntryFacts(ctx context.Context, id string) (DestroyEntr
 		&i.EntryableType,
 		&i.EntryableID,
 		&i.ChildIds,
-		&i.HasAttachments,
 	)
 	return i, err
 }

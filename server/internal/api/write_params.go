@@ -193,14 +193,14 @@ func (p writeParams) date(name string) (*Date, error) {
 		return nil, invalidParam(name)
 	}
 	if !plainISODate.MatchString(text) {
-		return nil, errLeaveToRails
+		return nil, invalidParam(name)
 	}
 	parsed, err := time.Parse(time.DateOnly, text)
 	if err != nil {
 		return nil, invalidParam(name)
 	}
 	if parsed.Year() < 1583 {
-		return nil, errLeaveToRails
+		return nil, invalidParam(name)
 	}
 	return &Date{parsed}, nil
 }

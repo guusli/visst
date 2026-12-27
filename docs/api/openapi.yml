@@ -31,7 +31,6 @@ paths:
     patch:
       operationId: updateMe
       summary: Change your profile and preferences
-      description: A new email may have to be confirmed first; until then it is unconfirmed_email. Send it again for a new confirmation.
       parameters:
         - { $ref: "#/components/parameters/CsrfToken" }
       requestBody:
@@ -54,18 +53,6 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Me" }
-        "401": { $ref: "#/components/responses/Error" }
-        "403": { $ref: "#/components/responses/Error" }
-        "422": { $ref: "#/components/responses/Error" }
-    delete:
-      operationId: deleteMe
-      summary: Delete your user and sign out
-      description: The last user of a family takes all its accounts and transactions along. Otherwise your accounts go to an admin.
-      parameters:
-        - { $ref: "#/components/parameters/CsrfToken" }
-      responses:
-        "204":
-          description: Done
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
@@ -93,44 +80,6 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
         "429": { $ref: "#/components/responses/Error" }
-  /me/picture:
-    put:
-      operationId: setPicture
-      summary: Upload your picture
-      description: A JPEG or PNG up to 10 MB.
-      parameters:
-        - { $ref: "#/components/parameters/CsrfToken" }
-      requestBody:
-        required: true
-        content:
-          multipart/form-data:
-            schema:
-              type: object
-              required: [picture]
-              properties:
-                picture: { type: string, format: binary }
-      responses:
-        "200":
-          description: The signed-in user
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Me" }
-        "401": { $ref: "#/components/responses/Error" }
-        "403": { $ref: "#/components/responses/Error" }
-        "422": { $ref: "#/components/responses/Error" }
-    delete:
-      operationId: deletePicture
-      summary: Remove your picture
-      parameters:
-        - { $ref: "#/components/parameters/CsrfToken" }
-      responses:
-        "200":
-          description: The signed-in user
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Me" }
-        "401": { $ref: "#/components/responses/Error" }
-        "403": { $ref: "#/components/responses/Error" }
   /me/passkeys:
     get:
       operationId: listPasskeys
@@ -460,7 +409,7 @@ paths:
     patch:
       operationId: updateServerSettings
       summary: Change settings of the whole server
-      description: Only a super admin may change onboarding_state and require_email_confirmation. Those in locked are refused.
+      description: Those in locked are refused.
       parameters:
         - { $ref: "#/components/parameters/CsrfToken" }
       requestBody:
@@ -482,8 +431,6 @@ paths:
                 openai_request_timeout: { type: [integer, "null"], minimum: 1 }
                 brand_fetch_client_id: { type: [string, "null"] }
                 brand_fetch_high_res_logos: { type: boolean }
-                onboarding_state: { type: string, enum: [open, closed, invite_only] }
-                require_email_confirmation: { type: boolean }
                 openai_access_token: { type: [string, "null"] }
       responses:
         "200":
@@ -860,18 +807,6 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/AccountDetails" }
-        "401": { $ref: "#/components/responses/Error" }
-        "403": { $ref: "#/components/responses/Error" }
-        "404": { $ref: "#/components/responses/Error" }
-        "422": { $ref: "#/components/responses/Error" }
-    delete:
-      operationId: deleteAccount
-      summary: Delete an account and everything in it
-      description: Only by its owner, and only when it isn't linked to a bank.
-      parameters:
-        - { $ref: "#/components/parameters/CsrfToken" }
-      responses:
-        "204": { description: Hidden now and deleted shortly }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
@@ -1391,52 +1326,6 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
-  /merchants/{id}/logo:
-    parameters:
-      - name: id
-        in: path
-        required: true
-        schema: { type: string, format: uuid }
-    put:
-      operationId: setMerchantLogo
-      summary: Upload a logo for your own merchant
-      description: A JPEG, PNG or WebP up to 5 MB.
-      parameters:
-        - { $ref: "#/components/parameters/CsrfToken" }
-      requestBody:
-        required: true
-        content:
-          multipart/form-data:
-            schema:
-              type: object
-              required: [logo]
-              properties:
-                logo: { type: string, format: binary }
-      responses:
-        "200":
-          description: The merchant
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Merchant" }
-        "401": { $ref: "#/components/responses/Error" }
-        "403": { $ref: "#/components/responses/Error" }
-        "404": { $ref: "#/components/responses/Error" }
-        "422": { $ref: "#/components/responses/Error" }
-    delete:
-      operationId: deleteMerchantLogo
-      summary: Remove the uploaded logo
-      parameters:
-        - { $ref: "#/components/parameters/CsrfToken" }
-      responses:
-        "200":
-          description: The merchant
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Merchant" }
-        "401": { $ref: "#/components/responses/Error" }
-        "403": { $ref: "#/components/responses/Error" }
-        "404": { $ref: "#/components/responses/Error" }
-        "422": { $ref: "#/components/responses/Error" }
   /tags:
     get:
       operationId: listTags
@@ -1693,8 +1582,8 @@ paths:
       summary: Split a transaction into parts, or change its parts
       description: >-
         The parts replace the original in lists and totals, and must add up to
-        its amount. A part sent with its id keeps its notes, tags and
-        attachments; a part left out is removed. New parts get the original's
+        its amount. A part sent with its id keeps its notes and
+        tags; a part left out is removed. New parts get the original's
         merchant and tags.
       parameters:
         - { $ref: "#/components/parameters/CsrfToken" }
@@ -1875,7 +1764,7 @@ paths:
       summary: Merge a pending transaction into its booked copy
       description: >-
         The pending one is deleted. The booked one keeps its name and merchant
-        and gets the pending one's date, category, notes, tags and attachments,
+        and gets the pending one's date, category, notes and tags,
         except where the user already changed it.
       parameters:
         - { $ref: "#/components/parameters/CsrfToken" }
@@ -1941,78 +1830,6 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
-  /transactions/{id}/attachments:
-    parameters:
-      - name: id
-        in: path
-        required: true
-        schema: { type: string, format: uuid }
-    post:
-      operationId: addAttachments
-      summary: Attach receipts or other files
-      description: >-
-        Images (JPEG, PNG, GIF, WebP) and PDFs up to 10 MB each, at most 10 on a
-        transaction. A file that is already attached isn't added again.
-      parameters:
-        - { $ref: "#/components/parameters/CsrfToken" }
-      requestBody:
-        required: true
-        content:
-          multipart/form-data:
-            schema:
-              type: object
-              required: ["attachments[]"]
-              properties:
-                "attachments[]":
-                  type: array
-                  minItems: 1
-                  items: { type: string, format: binary }
-      responses:
-        "200":
-          description: The transaction with its details
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/TransactionDetails" }
-        "401": { $ref: "#/components/responses/Error" }
-        "403": { $ref: "#/components/responses/Error" }
-        "404": { $ref: "#/components/responses/Error" }
-        "422": { $ref: "#/components/responses/Error" }
-  /transactions/{id}/attachments/{attachment_id}:
-    parameters:
-      - name: id
-        in: path
-        required: true
-        schema: { type: string, format: uuid }
-      - name: attachment_id
-        in: path
-        required: true
-        schema: { type: string, format: uuid }
-    get:
-      operationId: getAttachment
-      summary: Open or download an attached file
-      parameters:
-        - name: download
-          in: query
-          schema: { type: boolean, default: false }
-      responses:
-        "302":
-          description: Redirects to the file
-        "401": { $ref: "#/components/responses/Error" }
-        "404": { $ref: "#/components/responses/Error" }
-    delete:
-      operationId: deleteAttachment
-      summary: Delete an attached file
-      parameters:
-        - { $ref: "#/components/parameters/CsrfToken" }
-      responses:
-        "200":
-          description: The transaction with its details
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/TransactionDetails" }
-        "401": { $ref: "#/components/responses/Error" }
-        "403": { $ref: "#/components/responses/Error" }
-        "404": { $ref: "#/components/responses/Error" }
   /transactions/uncategorized:
     get:
       operationId: getUncategorized
@@ -2309,13 +2126,12 @@ components:
     Member:
       type: object
       additionalProperties: false
-      required: [id, name, email, role, picture_url]
+      required: [id, name, email, role]
       properties:
         id: { type: string, format: uuid }
         name: { type: string }
         email: { type: string }
         role: { $ref: "#/components/schemas/Role" }
-        picture_url: { type: [string, "null"] }
     Invitation:
       type: object
       additionalProperties: false
@@ -2329,7 +2145,7 @@ components:
     Family:
       type: object
       additionalProperties: false
-      required: [id, name, currency, country, timezone, month_start_day, default_account_sharing, auto_generate_transaction_names, timezones, countries, members, invitations, invitations_emailed]
+      required: [id, name, currency, country, timezone, month_start_day, default_account_sharing, auto_generate_transaction_names, timezones, countries, members, invitations]
       properties:
         id: { type: string, format: uuid }
         name: { type: [string, "null"] }
@@ -2343,11 +2159,10 @@ components:
         countries: { type: array, items: { $ref: "#/components/schemas/Option" } }
         members: { type: array, items: { $ref: "#/components/schemas/Member" } }
         invitations: { type: array, items: { $ref: "#/components/schemas/Invitation" } }
-        invitations_emailed: { type: boolean, description: Otherwise the link has to be passed on by hand }
     ServerSettings:
       type: object
       additionalProperties: false
-      required: [auto_sync_enabled, auto_sync_time, market_data_sync_enabled, market_data_sync_time, openai_uri_base, openai_model, openai_json_mode, llm_max_items_per_call, openai_request_timeout, brand_fetch_client_id, brand_fetch_high_res_logos, onboarding_state, require_email_confirmation, auto_sync_timezone, market_data_sync_timezone, openai_access_token_set, locked]
+      required: [auto_sync_enabled, auto_sync_time, market_data_sync_enabled, market_data_sync_time, openai_uri_base, openai_model, openai_json_mode, llm_max_items_per_call, openai_request_timeout, brand_fetch_client_id, brand_fetch_high_res_logos, auto_sync_timezone, market_data_sync_timezone, openai_access_token_set, locked]
       properties:
         auto_sync_enabled: { type: boolean }
         auto_sync_time: { type: string, pattern: "^([01]?[0-9]|2[0-3]):[0-5][0-9]$" }
@@ -2360,8 +2175,6 @@ components:
         openai_request_timeout: { type: [integer, "null"], minimum: 1 }
         brand_fetch_client_id: { type: [string, "null"] }
         brand_fetch_high_res_logos: { type: boolean }
-        onboarding_state: { type: string, enum: [open, closed, invite_only] }
-        require_email_confirmation: { type: boolean }
         auto_sync_timezone: { type: string }
         market_data_sync_timezone: { type: string }
         openai_access_token_set: { type: boolean }
@@ -2372,15 +2185,13 @@ components:
     Me:
       type: object
       additionalProperties: false
-      required: [id, name, first_name, last_name, email, unconfirmed_email, picture_url, role, default_period, theme, ai_enabled, manages_server, family, csrf_token]
+      required: [id, name, first_name, last_name, email, role, default_period, theme, ai_enabled, manages_server, family, csrf_token]
       properties:
         id: { type: string, format: uuid }
         name: { type: string }
         first_name: { type: [string, "null"] }
         last_name: { type: [string, "null"] }
         email: { type: string }
-        unconfirmed_email: { type: [string, "null"], description: The new email until it's confirmed }
-        picture_url: { type: [string, "null"] }
         ai_enabled: { type: boolean }
         manages_server: { type: boolean, description: May change the settings of the whole server }
         role: { $ref: "#/components/schemas/Role" }
@@ -2421,9 +2232,8 @@ components:
     CategoryList:
       type: object
       additionalProperties: false
-      required: [locked, categories]
+      required: [categories]
       properties:
-        locked: { type: boolean, description: An admin stopped new ones from being added }
         categories:
           type: array
           items: { $ref: "#/components/schemas/Category" }
@@ -2440,7 +2250,7 @@ components:
     Merchant:
       type: object
       additionalProperties: false
-      required: [id, name, logo_url, own, color, website_url, uploaded_logo]
+      required: [id, name, logo_url, own, color, website_url]
       properties:
         id: { type: string, format: uuid }
         name: { type: string }
@@ -2448,7 +2258,6 @@ components:
         own: { type: boolean, description: "The family's own, not one from bank sync or AI" }
         color: { type: [string, "null"] }
         website_url: { type: [string, "null"] }
-        uploaded_logo: { type: boolean, description: "The logo is an uploaded file, not one found through the website" }
     Tag:
       type: object
       additionalProperties: false
@@ -2471,7 +2280,7 @@ components:
         details:
           type: object
           additionalProperties: false
-          required: [notes, one_time, tags, editable_fields, can_delete, can_unlock, can_split, split, can_link_transfer, transfer_hint, transfer, attachments, can_attach, can_delete_attachments, can_merge, possible_duplicate]
+          required: [notes, one_time, tags, editable_fields, can_delete, can_unlock, can_split, split, can_link_transfer, transfer_hint, transfer, can_merge, possible_duplicate]
           properties:
             notes: { type: string }
             one_time: { type: boolean, description: Left out of income and spending }
@@ -2500,26 +2309,12 @@ components:
               oneOf:
                 - $ref: "#/components/schemas/Transfer"
                 - type: "null"
-            attachments:
-              type: array
-              items: { $ref: "#/components/schemas/Attachment" }
-            can_attach: { type: boolean }
-            can_delete_attachments: { type: boolean }
             can_merge: { type: boolean, description: Pending and may be merged into its booked copy }
             possible_duplicate:
               description: The booked transaction this pending one may be a copy of
               oneOf:
                 - $ref: "#/components/schemas/Transaction"
                 - type: "null"
-    Attachment:
-      type: object
-      additionalProperties: false
-      required: [id, filename, content_type, byte_size]
-      properties:
-        id: { type: string, format: uuid }
-        filename: { type: string }
-        content_type: { type: string }
-        byte_size: { type: integer }
     UncategorizedGroup:
       type: object
       additionalProperties: false

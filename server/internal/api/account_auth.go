@@ -2,21 +2,16 @@ package api
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"regexp"
-	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"golang.org/x/crypto/bcrypt"
 
-	"github.com/guusli/visst/server/internal/railsjobs"
 	"github.com/guusli/visst/server/internal/store"
 )
 
@@ -38,8 +33,6 @@ const (
 )
 
 var (
-	userRoles         = []string{"guest", "member", "admin", "super_admin"}
-	accountOrderKeys  = []string{"name_asc", "name_desc", "balance_asc", "balance_desc", "manual"}
 	bcryptDigest      = regexp.MustCompile(`^\$2[aby]\$\d{2}\$[./A-Za-z0-9]{53}$`)
 	passwordUppercase = regexp.MustCompile(`[A-Z]`)
 	passwordLowercase = regexp.MustCompile(`[a-z]`)
@@ -47,23 +40,21 @@ var (
 	passwordSpecial   = regexp.MustCompile(`[!@#$%^&*(),.?":{}|<>]`)
 )
 
-// updatePassword is MeController#update_password behind its rate_limit:
-// has_secure_password with the password_challenge, a SecurityAuditLog row
-// and the end of every other session, in one transaction.
+// updatePassword changes the password when the current one is given, logs it
+// and ends every other session.
 func (s *Server) updatePassword(w http.ResponseWriter, r *http.Request, req *writeRequest) {
 	ctx := r.Context()
 	current := req.current
-	user, ok, err := s.userSavableByGo(ctx, current)
+	user, err := s.queries.GetUserForAuthWrite(ctx, current.User.ID)
 	if err != nil {
-		internalError(w, r, err)
+		internalError(w, r, fmt.Errorf("load user: %w", err))
 		return
 	}
-	remoteIP, ipOK := railsRemoteIP(r)
-	if !ok || !ipOK || !goChecksDigest(user.PasswordDigest) {
-		s.handWriteToRails(w, r)
+	if !goChecksDigest(user.PasswordDigest) {
+		internalError(w, r, errors.New("the password digest is not bcrypt"))
 		return
 	}
-	if s.passwordRateLimited(ctx, current.User.ID) {
+	if !s.userAttemptAllowed("password", current.User.ID, passwordRateLimit, passwordRateWindow) {
 		writeError(w, http.StatusTooManyRequests, msgRateLimited)
 		return
 	}
@@ -76,29 +67,12 @@ func (s *Server) updatePassword(w http.ResponseWriter, r *http.Request, req *wri
 		writeError(w, http.StatusUnprocessableEntity, toSentence(messages))
 		return
 	}
-	audit := passwordAudit{email: deref(current.User.Email), ip: remoteIP, userAgent: railsUserAgent(r)}
+	audit := passwordAudit{email: deref(current.User.Email), ip: clientIP(r), userAgent: railsUserAgent(r)}
 	if err := s.changePassword(ctx, current, password, audit); err != nil {
 		internalError(w, r, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
-}
-
-// userSavableByGo loads what User validates on every save. ok is false when
-// Rails would find the user as saved invalid, or has a profile picture to
-// validate: Go leaves such a user's saves to Rails.
-func (s *Server) userSavableByGo(ctx context.Context, current *Current) (store.GetUserForAuthWriteRow, bool, error) {
-	user, err := s.queries.GetUserForAuthWrite(ctx, current.User.ID)
-	if err != nil {
-		return user, false, fmt.Errorf("load user: %w", err)
-	}
-	email := deref(current.User.Email)
-	ok := !user.HasPicture &&
-		isASCII(email) && emailPattern.MatchString(email) &&
-		slices.Contains(periodKeys, user.DefaultPeriod) &&
-		user.DefaultAccountOrder != nil && slices.Contains(accountOrderKeys, *user.DefaultAccountOrder) &&
-		slices.Contains(userRoles, user.Role)
-	return user, ok, nil
 }
 
 // goChecksDigest is whether Go checks a password against the digest as
@@ -113,19 +87,6 @@ func goChecksDigest(digest *string) bool {
 	}
 	cost, err := bcrypt.Cost([]byte(*digest))
 	return err == nil && cost >= bcrypt.MinCost && cost <= bcrypt.MaxCost
-}
-
-// passwordRateLimited is the controller's rate_limit: 10 a minute per user,
-// counted in Rails.cache under Rails' key, so Go and Rails count together.
-// Like Rails' failsafe, a Redis error lets the request through.
-func (s *Server) passwordRateLimited(ctx context.Context, userID string) bool {
-	key := "rate-limit:api/v1/me:" + userID
-	count, err := s.jobs.IncrementCache(ctx, key, passwordRateWindow)
-	if err != nil {
-		slog.Error("password rate limit", "err", err)
-		return false
-	}
-	return count > passwordRateLimit
 }
 
 func passwordParams(params writeParams) (string, string, error) {
@@ -287,108 +248,4 @@ func (s *Server) signOut(ctx context.Context, current *Current) error {
 		}
 		return decrementSessionsCount(ctx, q, current.User.ID, deleted)
 	})
-}
-
-// destroyMe is MeController#destroy: User#deactivate, whose commit enqueues
-// UserPurgeJob, then sign_out.
-func (s *Server) destroyMe(w http.ResponseWriter, r *http.Request, req *writeRequest) {
-	ctx := r.Context()
-	current := req.current
-	_, ok, err := s.userSavableByGo(ctx, current)
-	if err != nil {
-		internalError(w, r, err)
-		return
-	}
-	email, err := s.deactivatedEmail(deref(current.User.Email))
-	if errors.Is(err, errLeaveToRails) || !ok {
-		s.handWriteToRails(w, r)
-		return
-	}
-	if err != nil {
-		internalError(w, r, err)
-		return
-	}
-	err = s.deactivate(ctx, current, email)
-	if s.writeFailed(w, r, err) {
-		return
-	}
-	job := railsjobs.Job{
-		Class: "UserPurgeJob", Queue: "low_priority",
-		Args: []any{railsjobs.Record("User", current.User.ID)}, Timezone: jobTimezone(current),
-	}
-	if _, err := s.enqueueJobAnywhere(ctx, job); err != nil {
-		internalError(w, r, fmt.Errorf("enqueue UserPurgeJob: %w", err))
-		return
-	}
-	s.destroySession(w, r, req)
-}
-
-// deactivatedEmail is User#deactivated_email as the email column stores it:
-// normalized, then encrypted deterministically.
-func (s *Server) deactivatedEmail(email string) (string, error) {
-	id, err := newRandomUUID()
-	if err != nil {
-		return "", err
-	}
-	deactivated := strings.ToLower(rubyStrip(strings.ReplaceAll(email, "@", "-deactivated-"+id+"@")))
-	encrypted, err := s.decryptor.Encrypt(deactivated, true)
-	if err != nil {
-		return "", fmt.Errorf("encrypt email: %w", err)
-	}
-	return encrypted, nil
-}
-
-// deactivate is update(active: false, email:) with the validations that
-// deactivating runs: can_deactivate, then the last super admin invariant
-// under its lock.
-func (s *Server) deactivate(ctx context.Context, current *Current, email string) error {
-	return s.inTx(ctx, func(q *store.Queries) error {
-		messages, err := deactivationErrors(ctx, q, current)
-		if err != nil {
-			return err
-		}
-		if len(messages) > 0 {
-			return recordInvalid(messages)
-		}
-		params := store.DeactivateUserParams{ID: current.User.ID, Email: &email, UpdatedAt: pgTimestamp(railsNow())}
-		if err := q.DeactivateUser(ctx, params); err != nil {
-			return fmt.Errorf("deactivate user: %w", err)
-		}
-		return nil
-	})
-}
-
-func deactivationErrors(ctx context.Context, q *store.Queries, current *Current) ([]string, error) {
-	messages := []string{}
-	role := current.User.Role
-	if role == "admin" || role == "super_admin" {
-		count, err := q.CountFamilyUsers(ctx, current.User.FamilyID)
-		if err != nil {
-			return nil, fmt.Errorf("count family users: %w", err)
-		}
-		if count > 1 {
-			messages = append(messages, msgCannotDeactivateAdmin)
-		}
-	}
-	if role == "super_admin" {
-		ids, err := q.LockActiveSuperAdminIDs(ctx)
-		if err != nil {
-			return nil, fmt.Errorf("lock super admins: %w", err)
-		}
-		if len(ids) <= 1 && slices.Contains(ids, current.User.ID) {
-			messages = append(messages, msgLastSuperAdmin)
-		}
-	}
-	return messages, nil
-}
-
-func newRandomUUID() (string, error) {
-	var b [16]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		return "", fmt.Errorf("random uuid: %w", err)
-	}
-	b[6] = b[6]&0x0f | 0x40
-	b[8] = b[8]&0x3f | 0x80
-	h := hex.EncodeToString(b[:])
-	return h[0:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:], nil
 }

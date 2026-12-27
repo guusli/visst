@@ -86,9 +86,6 @@ func (s *Server) listBanks(w http.ResponseWriter, r *http.Request) {
 	if !requireAdmin(w, r) {
 		return
 	}
-	if (r.Header.Get("Forwarded") != "" || strings.Contains(r.URL.Path, ".")) && s.passToRails(w, r) {
-		return
-	}
 	ctx := r.Context()
 	connection, err := s.bankConnectionByID(ctx, s.queries, current, r.PathValue("id"))
 	if errors.Is(err, errRecordNotFound) {
@@ -100,11 +97,10 @@ func (s *Server) listBanks(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	provider, err := s.bankProvider(connection)
-	if (errors.Is(err, errLeaveToRails) || (err == nil && provider == nil)) && s.passToRails(w, r) {
-		return
+	if err == nil && provider == nil {
+		err = unprocessableError(msgInvalidBankKey)
 	}
-	if err != nil || provider == nil {
-		internalError(w, r, fmt.Errorf("bank provider: %w", err))
+	if s.writeFailed(w, r, err) {
 		return
 	}
 	query := r.URL.Query()["country"]
@@ -208,7 +204,7 @@ func jsonToS(value any) (string, error) {
 	case json.Number:
 		text := rubyNumberToS(v.String())
 		if strings.HasPrefix(text, "\x00") {
-			return "", fmt.Errorf("number %s: %w", v, errLeaveToRails)
+			return "", fmt.Errorf("number %s: %w", v, errUnreadable)
 		}
 		return text, nil
 	}
@@ -275,29 +271,21 @@ type oauthState struct {
 	item  any
 }
 
-// newBankAuthorization reads everything the flow needs before it writes,
-// and leaves to Rails what Go would not do as it does.
+// newBankAuthorization reads everything the flow needs before it writes.
 func (s *Server) newBankAuthorization(r *http.Request, req *writeRequest, connection bankConnection) (*bankAuthorization, error) {
-	if s.config.EnableBanking == nil {
-		return nil, errLeaveToRails
-	}
 	flow := &bankAuthorization{s: s, req: req, connection: connection}
 	provider, plainKey, err := s.bankCredentials(connection)
 	if err != nil {
 		return nil, err
 	}
 	if provider == nil {
-		return nil, fmt.Errorf("bank connection without credentials: %w", errLeaveToRails)
+		return nil, unprocessableError(msgInvalidBankKey)
 	}
 	flow.provider, flow.plainKey = provider, plainKey
-	ip, ok := railsRemoteIP(r)
-	if !ok {
-		return nil, errLeaveToRails
-	}
-	flow.remoteIP = ip
+	flow.remoteIP = clientIP(r)
 	base, err := railsBaseURL(r)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", errLeaveToRails, err)
+		return nil, fmt.Errorf("%w: %w", errUnreadable, err)
 	}
 	flow.callbackURL = base + enableBankingCallbackURL
 	if req.params.has("bank") && connection.hasSession() {

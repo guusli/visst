@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -62,13 +61,6 @@ func subtypesOf(accountableType string) []subtypeJSON {
 	return subtypes
 }
 
-// accountID is the :id of a Rails route. One with a dot would be split into
-// an id and a format by Rails, so ok is false and the request goes there.
-func accountID(r *http.Request, name string) (id string, ok bool) {
-	id = r.PathValue(name)
-	return id, !strings.Contains(id, ".")
-}
-
 // visibleAccount is AccountsController#account: one the user may see that
 // is not being deleted. found is false where Rails raises RecordNotFound.
 func (s *Server) visibleAccount(ctx context.Context, current *Current, id string) (store.GetAccessibleAccountRow, bool, error) {
@@ -87,19 +79,8 @@ func (s *Server) visibleAccount(ctx context.Context, current *Current, id string
 	return row, true, nil
 }
 
-func (s *Server) passToRails(w http.ResponseWriter, r *http.Request) bool {
-	if s.rails == nil {
-		return false
-	}
-	s.rails.ServeHTTP(w, r)
-	return true
-}
-
 func (s *Server) getAccount(w http.ResponseWriter, r *http.Request) {
-	id, ok := accountID(r, "id")
-	if !ok && s.passToRails(w, r) {
-		return
-	}
+	id := r.PathValue("id")
 	current := currentFrom(r.Context())
 	row, found, err := s.visibleAccount(r.Context(), current, id)
 	if err != nil {
@@ -248,10 +229,7 @@ type balancePoint struct {
 // getAccountBalances is AccountsController#balances, which reads the period
 // before it looks for the account.
 func (s *Server) getAccountBalances(w http.ResponseWriter, r *http.Request) {
-	id, ok := accountID(r, "id")
-	if !ok && s.passToRails(w, r) {
-		return
-	}
+	id := r.PathValue("id")
 	current := currentFrom(r.Context())
 	period, err := s.requestedPeriod(r, current)
 	var invalid paramError

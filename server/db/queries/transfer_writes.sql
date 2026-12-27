@@ -82,15 +82,7 @@ LIMIT 1;
 
 -- What merge_with_duplicate! reads from the pending entry.
 -- name: PendingMergeFacts :one
-SELECT e.id, e.external_id, e.source, t.category_id,
-  EXISTS (
-    SELECT 1 FROM active_storage_attachments asa
-    WHERE asa.record_type = 'Transaction' AND asa.record_id = t.id
-  )::boolean AS has_attachments,
-  (
-    SELECT count(*) FROM active_storage_attachments asa
-    WHERE asa.record_type = 'Transaction' AND asa.record_id = @posted_transaction_id::uuid AND asa.name = 'attachments'
-  )::integer AS posted_attachments
+SELECT e.id, e.external_id, e.source, t.category_id
 FROM entries e
 JOIN transactions t ON t.id = e.entryable_id AND e.entryable_type = 'Transaction'
 WHERE e.id = @id;

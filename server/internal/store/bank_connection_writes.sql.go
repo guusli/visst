@@ -67,6 +67,24 @@ func (q *Queries) DeleteAccountLinks(ctx context.Context, accountID string) erro
 	return err
 }
 
+const deleteBankConnection = `-- name: DeleteBankConnection :exec
+DELETE FROM enable_banking_items WHERE id = $1::uuid
+`
+
+func (q *Queries) DeleteBankConnection(ctx context.Context, itemID string) error {
+	_, err := q.db.Exec(ctx, deleteBankConnection, itemID)
+	return err
+}
+
+const deleteBankConnectionAccounts = `-- name: DeleteBankConnectionAccounts :exec
+DELETE FROM enable_banking_accounts WHERE enable_banking_item_id = $1::uuid
+`
+
+func (q *Queries) DeleteBankConnectionAccounts(ctx context.Context, itemID string) error {
+	_, err := q.db.Exec(ctx, deleteBankConnectionAccounts, itemID)
+	return err
+}
+
 const deleteBankConnectionLinks = `-- name: DeleteBankConnectionLinks :exec
 DELETE FROM account_providers ap
 USING enable_banking_accounts eba
@@ -77,6 +95,30 @@ WHERE ap.provider_type = 'EnableBankingAccount' AND ap.provider_id = eba.id
 // EnableBankingItem::Unlinking#unlink_all!
 func (q *Queries) DeleteBankConnectionLinks(ctx context.Context, itemID string) error {
 	_, err := q.db.Exec(ctx, deleteBankConnectionLinks, itemID)
+	return err
+}
+
+const deleteBankConnectionSchedule = `-- name: DeleteBankConnectionSchedule :exec
+DELETE FROM sync_schedules WHERE syncable_type = 'EnableBankingItem' AND syncable_id = $1::uuid
+`
+
+func (q *Queries) DeleteBankConnectionSchedule(ctx context.Context, itemID string) error {
+	_, err := q.db.Exec(ctx, deleteBankConnectionSchedule, itemID)
+	return err
+}
+
+const deleteBankConnectionSyncs = `-- name: DeleteBankConnectionSyncs :exec
+WITH RECURSIVE own AS (
+  SELECT id FROM syncs WHERE syncable_type = 'EnableBankingItem' AND syncable_id = $1::uuid
+  UNION
+  SELECT child.id FROM syncs child JOIN own ON child.parent_id = own.id
+)
+DELETE FROM syncs WHERE id IN (SELECT id FROM own)
+`
+
+// The syncs it started of its accounts go with it.
+func (q *Queries) DeleteBankConnectionSyncs(ctx context.Context, itemID string) error {
+	_, err := q.db.Exec(ctx, deleteBankConnectionSyncs, itemID)
 	return err
 }
 
@@ -453,19 +495,6 @@ func (q *Queries) LockBankAccount(ctx context.Context, arg LockBankAccountParams
 	return i, err
 }
 
-const lockBankConnectionForDeletion = `-- name: LockBankConnectionForDeletion :one
-SELECT scheduled_for_deletion FROM enable_banking_items WHERE id = $1 FOR UPDATE
-`
-
-// DestroyableLater#claim_scheduled_for_deletion: update_column, no
-// timestamp.
-func (q *Queries) LockBankConnectionForDeletion(ctx context.Context, id string) (*bool, error) {
-	row := q.db.QueryRow(ctx, lockBankConnectionForDeletion, id)
-	var scheduled_for_deletion *bool
-	err := row.Scan(&scheduled_for_deletion)
-	return scheduled_for_deletion, err
-}
-
 const lockUserFamily = `-- name: LockUserFamily :one
 SELECT family_id FROM users WHERE id = $1 FOR UPDATE
 `
@@ -576,20 +605,6 @@ func (q *Queries) SaveBankConnection(ctx context.Context, arg SaveBankConnection
 	return err
 }
 
-const setBankConnectionScheduledForDeletion = `-- name: SetBankConnectionScheduledForDeletion :exec
-UPDATE enable_banking_items SET scheduled_for_deletion = $1 WHERE id = $2
-`
-
-type SetBankConnectionScheduledForDeletionParams struct {
-	Scheduled *bool
-	ID        string
-}
-
-func (q *Queries) SetBankConnectionScheduledForDeletion(ctx context.Context, arg SetBankConnectionScheduledForDeletionParams) error {
-	_, err := q.db.Exec(ctx, setBankConnectionScheduledForDeletion, arg.Scheduled, arg.ID)
-	return err
-}
-
 const stopIgnoringBankAccount = `-- name: StopIgnoringBankAccount :exec
 UPDATE enable_banking_accounts SET ignored = false, updated_at = $1 WHERE id = $2
 `
@@ -627,46 +642,33 @@ func (q *Queries) UpdateSyncSchedule(ctx context.Context, arg UpdateSyncSchedule
 	return err
 }
 
-const visibleSyncsOf = `-- name: VisibleSyncsOf :many
-SELECT id, status, parent_id, full_resync_requested
+const visibleSyncIDsOf = `-- name: VisibleSyncIDsOf :many
+SELECT id
 FROM syncs
 WHERE syncable_type = $1 AND syncable_id = $2
   AND status IN ('pending', 'syncing') AND created_at > $3 AND cancel_requested_at IS NULL
-FOR UPDATE
 `
 
-type VisibleSyncsOfParams struct {
+type VisibleSyncIDsOfParams struct {
 	SyncableType string
 	SyncableID   string
 	VisibleAfter pgtype.Timestamp
 }
 
-type VisibleSyncsOfRow struct {
-	ID                  string
-	Status              *string
-	ParentID            *string
-	FullResyncRequested bool
-}
-
 // The visible syncs of one syncable, which SyncsController#destroy cancels.
-func (q *Queries) VisibleSyncsOf(ctx context.Context, arg VisibleSyncsOfParams) ([]VisibleSyncsOfRow, error) {
-	rows, err := q.db.Query(ctx, visibleSyncsOf, arg.SyncableType, arg.SyncableID, arg.VisibleAfter)
+func (q *Queries) VisibleSyncIDsOf(ctx context.Context, arg VisibleSyncIDsOfParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, visibleSyncIDsOf, arg.SyncableType, arg.SyncableID, arg.VisibleAfter)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []VisibleSyncsOfRow
+	var items []string
 	for rows.Next() {
-		var i VisibleSyncsOfRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.Status,
-			&i.ParentID,
-			&i.FullResyncRequested,
-		); err != nil {
+		var id string
+		if err := rows.Scan(&id); err != nil {
 			return nil, err
 		}
-		items = append(items, i)
+		items = append(items, id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

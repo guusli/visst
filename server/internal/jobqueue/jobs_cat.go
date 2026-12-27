@@ -2,61 +2,36 @@ package jobqueue
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"math/rand/v2"
 	"time"
 
 	"github.com/guusli/visst/server/internal/categorize"
-	"github.com/guusli/visst/server/internal/railsjobs"
+	"github.com/guusli/visst/server/internal/jobs"
 	"github.com/guusli/visst/server/internal/syncs"
 )
 
-// The categorization jobs: CategorizeTransactionsJob (after every family
-// sync) and AutoCategorizeJob (its AI batches, and the uncategorized
-// page's button).
 const (
-	CategorizeTransactionsJobClass = "CategorizeTransactionsJob"
-	AutoCategorizeJobClass         = "AutoCategorizeJob"
-	// AutoCategorizeJob: retry_on Provider::Openai::RetryableError,
-	// wait: :polynomially_longer, attempts: 5.
 	openaiRetryKey      = "[Provider::Openai::RetryableError]"
 	openaiRetryAttempts = 5
 )
 
-// CategorizeTransactionsJobArgs are CategorizeTransactionsJob's arguments.
-type CategorizeTransactionsJobArgs struct {
-	FamilyID string `json:"family_id"`
-}
-
-// AutoCategorizeJobArgs are AutoCategorizeJob's arguments.
-type AutoCategorizeJobArgs struct {
-	FamilyID       string   `json:"family_id"`
-	TransactionIDs []string `json:"transaction_ids"`
-}
-
 func init() {
-	Register(JobType{
-		Class: CategorizeTransactionsJobClass, Perform: performCategorizeTransactions,
-		RailsArgs: categorizeTransactionsRailsArgs, FromRails: categorizeTransactionsFromRails,
-	})
-	Register(JobType{
-		Class: AutoCategorizeJobClass, Perform: performAutoCategorize,
-		RailsArgs: autoCategorizeRailsArgs, FromRails: autoCategorizeFromRails, RetryOn: retryOnOpenAI,
-	})
+	Register(JobType{Class: jobs.CategorizeNew, Perform: performCategorizeTransactions})
+	Register(JobType{Class: jobs.AutoCategorize, Perform: performAutoCategorize, RetryOn: retryOnOpenAI})
 }
 
 func categorizeJob(run *Run, familyID string) (categorize.Env, categorize.Job) {
 	zone := syncs.Zone{Location: time.UTC, Name: "UTC"}
-	if run.Router != nil && run.Router.zones != nil {
-		zone = run.Router.zones(&run.Job.Timezone)
+	if run.Queue != nil && run.Queue.zones != nil {
+		zone = run.Queue.zones(&run.Job.Timezone)
 	}
 	return categorize.Env{Getenv: run.Env, CheckRequest: run.CheckRequest}, categorize.Job{FamilyID: familyID, Location: zone.Location}
 }
 
 func performCategorizeTransactions(ctx context.Context, run *Run) error {
-	args, err := decodeArgs[CategorizeTransactionsJobArgs](run.Job)
+	args, err := decodeArgs[jobs.FamilyArgs](run.Job)
 	if err != nil {
 		return err
 	}
@@ -72,7 +47,7 @@ func performCategorizeTransactions(ctx context.Context, run *Run) error {
 }
 
 func performAutoCategorize(ctx context.Context, run *Run) error {
-	args, err := decodeArgs[AutoCategorizeJobArgs](run.Job)
+	args, err := decodeArgs[jobs.AutoCategorizeArgs](run.Job)
 	if err != nil {
 		return err
 	}
@@ -91,11 +66,9 @@ func performAutoCategorize(ctx context.Context, run *Run) error {
 	return enqueueAutoCategorize(ctx, run, args.FamilyID, result.Rest)
 }
 
-// openaiFailure is AutoCategorizeJob's discard_on Provider::Openai::Error
-// and retry_on RetryableError, each logging the failure (log_failure) when
-// the job ends: a retryable error is left to retryOnOpenAI until its last
-// attempt.
-func openaiFailure(ctx context.Context, run *Run, env categorize.Env, args AutoCategorizeJobArgs, failure *categorize.ProviderError) error {
+// openaiFailure logs the failure when the job ends: a retryable error is
+// left to retryOnOpenAI until its last attempt.
+func openaiFailure(ctx context.Context, run *Run, env categorize.Env, args jobs.AutoCategorizeArgs, failure *categorize.ProviderError) error {
 	if failure.Retryable() && run.Job.ExceptionExecutions[openaiRetryKey]+1 < openaiRetryAttempts {
 		return failure
 	}
@@ -127,76 +100,15 @@ func polynomiallyLonger(executions int) time.Duration {
 }
 
 func categorizeOutcome(err error) error {
-	var handOff categorize.HandOff
-	switch {
-	case errors.Is(err, categorize.ErrFamilyNotFound):
+	if errors.Is(err, categorize.ErrFamilyNotFound) {
 		return fmt.Errorf("%w: %w", ErrDiscard, err)
-	case errors.As(err, &handOff):
-		return &syncs.HandOff{Reason: handOff.Reason}
 	}
 	return err
 }
 
-// enqueueAutoCategorize is AutoCategorizeJob.perform_later(family, ids) in
-// the job's zone.
 func enqueueAutoCategorize(ctx context.Context, run *Run, familyID string, ids []string) error {
-	_, err := run.Router.Enqueue(ctx, railsjobs.Job{
-		Class: AutoCategorizeJobClass, Queue: "low_priority", Timezone: run.Job.Timezone,
-		Args: []any{railsjobs.Record("Family", familyID), ids},
+	return run.Queue.Enqueue(ctx, jobs.Job{
+		Class: jobs.AutoCategorize, Timezone: run.Job.Timezone,
+		Args: jobs.AutoCategorizeArgs{FamilyID: familyID, TransactionIDs: ids},
 	})
-	return err
-}
-
-func categorizeTransactionsRailsArgs(raw json.RawMessage) ([]any, error) {
-	args, err := decodeRawArgs[CategorizeTransactionsJobArgs](CategorizeTransactionsJobClass, raw)
-	if err != nil {
-		return nil, err
-	}
-	return []any{railsjobs.Record("Family", args.FamilyID)}, nil
-}
-
-func categorizeTransactionsFromRails(args []any) (any, error) {
-	familyID, err := RecordID(args, 0, "Family")
-	if err != nil {
-		return nil, err
-	}
-	return CategorizeTransactionsJobArgs{FamilyID: familyID}, nil
-}
-
-func autoCategorizeRailsArgs(raw json.RawMessage) ([]any, error) {
-	args, err := decodeRawArgs[AutoCategorizeJobArgs](AutoCategorizeJobClass, raw)
-	if err != nil {
-		return nil, err
-	}
-	ids := make([]any, len(args.TransactionIDs))
-	for i, id := range args.TransactionIDs {
-		ids[i] = id
-	}
-	return []any{railsjobs.Record("Family", args.FamilyID), ids}, nil
-}
-
-func autoCategorizeFromRails(args []any) (any, error) {
-	familyID, err := RecordID(args, 0, "Family")
-	if err != nil {
-		return nil, err
-	}
-	if len(args) != 2 {
-		return nil, fmt.Errorf("AutoCategorizeJob takes a family and transaction ids, not %d arguments", len(args))
-	}
-	var ids []string
-	switch list := args[1].(type) {
-	case []string:
-		ids = list
-	case []any:
-		for _, item := range list {
-			id, ok := item.(string)
-			if !ok {
-				return nil, fmt.Errorf("AutoCategorizeJob transaction id %v is not a string", item)
-			}
-			ids = append(ids, id)
-		}
-	default:
-		return nil, fmt.Errorf("AutoCategorizeJob transaction ids are %T", args[1])
-	}
-	return AutoCategorizeJobArgs{FamilyID: familyID, TransactionIDs: ids}, nil
 }

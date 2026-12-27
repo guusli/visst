@@ -33,9 +33,7 @@ type unprocessableError string
 func (e unprocessableError) Error() string { return string(e) }
 
 // writeFailed answers a failed write the way Api::V1::BaseController's
-// rescue_from handlers do, or hands it to Rails; false when err is nil.
-// Only a write that has not committed anything may fail with
-// errLeaveToRails.
+// rescue_from handlers do; false when err is nil.
 func (s *Server) writeFailed(w http.ResponseWriter, r *http.Request, err error) bool {
 	var param paramError
 	var invalid validationError
@@ -43,8 +41,8 @@ func (s *Server) writeFailed(w http.ResponseWriter, r *http.Request, err error) 
 	switch {
 	case err == nil:
 		return false
-	case errors.Is(err, errLeaveToRails):
-		s.handWriteToRails(w, r)
+	case errors.Is(err, errUnreadable):
+		s.refuseUnreadable(w)
 	case errors.Is(err, errRecordNotFound):
 		writeError(w, http.StatusNotFound, msgNotFound)
 	case errors.As(err, &param):

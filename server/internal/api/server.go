@@ -2,6 +2,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"io/fs"
 	"log/slog"
@@ -10,8 +11,8 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/guusli/visst/server/internal/enablebanking"
+	"github.com/guusli/visst/server/internal/jobs"
 	"github.com/guusli/visst/server/internal/railscompat"
-	"github.com/guusli/visst/server/internal/railsjobs"
 	"github.com/guusli/visst/server/internal/store"
 	"github.com/guusli/visst/server/internal/webauthn"
 )
@@ -26,16 +27,20 @@ type Config struct {
 	AssumeSSL bool
 	// WebAuthn is the relying party passkeys are registered for.
 	WebAuthn webauthn.RelyingParty
-	// EnableBanking calls the Enable Banking API (ENABLE_BANKING_BASE_URL);
-	// without it the writes that call it go to Rails.
+	// EnableBanking calls the Enable Banking API.
 	EnableBanking *enablebanking.Client
 	// BankAuthorizer stores the session of a bank that was just connected.
 	BankAuthorizer BankAuthorizer
 	// EnableBankingConsentDays is config.x.enable_banking.consent_days.
 	EnableBankingConsentDays int64
-	// SyncJobs, when set (GO_JOBS=1), takes the jobs the writes enqueue:
-	// Go's queue runs the classes it registered, Sidekiq the others.
-	SyncJobs SyncJobs
+	// Jobs runs the jobs the writes ask for.
+	Jobs Jobs
+}
+
+// Jobs is the job queue, which also stops the syncs it runs.
+type Jobs interface {
+	jobs.Enqueuer
+	CancelSync(ctx context.Context, syncID string) error
 }
 
 type Server struct {
@@ -44,27 +49,18 @@ type Server struct {
 	cookies   *railscompat.Cookies
 	decryptor *railscompat.Decryptor
 	config    Config
-	rails     http.Handler
-	// jobs enqueues Sidekiq jobs for the Rails worker. It is nil without
-	// REDIS_URL: a write that has to enqueue then goes to Rails.
-	jobs     *railsjobs.Client
-	attempts *rateLimiter
+	attempts  *rateLimiter
 }
 
-func NewServer(pool *pgxpool.Pool, cookies *railscompat.Cookies, decryptor *railscompat.Decryptor, jobs *railsjobs.Client, config Config) *Server {
-	return &Server{pool: pool, queries: store.New(pool), cookies: cookies, decryptor: decryptor, jobs: jobs, config: config, attempts: newRateLimiter()}
+func NewServer(pool *pgxpool.Pool, cookies *railscompat.Cookies, decryptor *railscompat.Decryptor, config Config) *Server {
+	return &Server{pool: pool, queries: store.New(pool), cookies: cookies, decryptor: decryptor, config: config, attempts: newRateLimiter()}
 }
 
-// Handler serves the endpoints ported to Go. Every other request, including
-// writes to the same paths, goes to rails when it is set.
-func (s *Server) Handler(rails http.Handler) http.Handler {
-	s.rails = rails
+// Handler serves the API and, for every other path, the frontend.
+func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
-	switch {
-	case s.config.Frontend != nil:
+	if s.config.Frontend != nil {
 		mux.Handle("/", frontendHandler(s.config.Frontend))
-	case rails != nil:
-		mux.Handle("/", rails)
 	}
 	mux.HandleFunc("GET /up", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
 	mux.HandleFunc("GET "+enableBankingCallbackURL, s.returnFromBank)
@@ -82,9 +78,9 @@ func (s *Server) Handler(rails http.Handler) http.Handler {
 	mux.Handle("GET /api/v1/me/passkeys", s.authenticated(s.listPasskeys))
 	// transaction reads
 	mux.Handle("GET /api/v1/transactions/uncategorized", s.authenticated(s.getUncategorizedGroup))
-	mux.Handle("GET /api/v1/transactions/{id}", s.entryRoute(s.getTransaction))
-	mux.Handle("GET /api/v1/transactions/{id}/duplicate_candidates", s.entryRoute(s.listDuplicateCandidates))
-	mux.Handle("GET /api/v1/transactions/{id}/transfer_candidates", s.entryRoute(s.listTransferCandidates))
+	mux.Handle("GET /api/v1/transactions/{id}", s.authenticated(s.getTransaction))
+	mux.Handle("GET /api/v1/transactions/{id}/duplicate_candidates", s.authenticated(s.listDuplicateCandidates))
+	mux.Handle("GET /api/v1/transactions/{id}/transfer_candidates", s.authenticated(s.listTransferCandidates))
 	// account reads
 	mux.Handle("GET /api/v1/accounts/{id}", s.authenticated(s.getAccount))
 	mux.Handle("GET /api/v1/accounts/{id}/balances", s.authenticated(s.getAccountBalances))
@@ -92,21 +88,21 @@ func (s *Server) Handler(rails http.Handler) http.Handler {
 	mux.Handle("GET /api/v1/accounts/{account_id}/sharing", s.authenticated(s.getAccountSharing))
 	mux.Handle("GET /api/v1/bank_connections", s.authenticated(s.listBankConnections))
 	// transaction writes
-	mux.Handle("PATCH /api/v1/transactions/{id}", s.jobsWriteRoute(s.updateTransaction))
-	mux.Handle("PUT /api/v1/transactions/{id}", s.jobsWriteRoute(s.updateTransaction))
-	mux.Handle("DELETE /api/v1/transactions/{id}", s.jobsWriteRoute(s.destroyTransaction))
-	mux.Handle("POST /api/v1/transactions/bulk_update", s.jobsWriteRoute(s.bulkUpdateTransactions))
-	mux.Handle("POST /api/v1/transactions/bulk_delete", s.jobsWriteRoute(s.bulkDestroyTransactions))
-	mux.Handle("POST /api/v1/transactions/{id}/unlock", s.jobsWriteRoute(s.unlockTransaction))
+	mux.Handle("PATCH /api/v1/transactions/{id}", s.writeRoute(s.updateTransaction))
+	mux.Handle("PUT /api/v1/transactions/{id}", s.writeRoute(s.updateTransaction))
+	mux.Handle("DELETE /api/v1/transactions/{id}", s.writeRoute(s.destroyTransaction))
+	mux.Handle("POST /api/v1/transactions/bulk_update", s.writeRoute(s.bulkUpdateTransactions))
+	mux.Handle("POST /api/v1/transactions/bulk_delete", s.writeRoute(s.bulkDestroyTransactions))
+	mux.Handle("POST /api/v1/transactions/{id}/unlock", s.writeRoute(s.unlockTransaction))
 	// split writes
-	mux.Handle("PUT /api/v1/transactions/{id}/split", s.jobsWriteRoute(s.splitTransaction))
-	mux.Handle("DELETE /api/v1/transactions/{id}/split", s.jobsWriteRoute(s.unsplitTransaction))
-	mux.Handle("POST /api/v1/transactions/auto_categorize", s.jobsWriteRoute(s.autoCategorize))
+	mux.Handle("PUT /api/v1/transactions/{id}/split", s.writeRoute(s.splitTransaction))
+	mux.Handle("DELETE /api/v1/transactions/{id}/split", s.writeRoute(s.unsplitTransaction))
+	mux.Handle("POST /api/v1/transactions/auto_categorize", s.writeRoute(s.autoCategorize))
 
 	// transfer and duplicate writes
-	mux.Handle("PUT /api/v1/transactions/{id}/transfer", s.jobsWriteRoute(s.linkTransfer))
-	mux.Handle("DELETE /api/v1/transactions/{id}/transfer", s.jobsWriteRoute(s.unlinkTransfer))
-	mux.Handle("POST /api/v1/transactions/{id}/merge", s.jobsWriteRoute(s.mergeDuplicate))
+	mux.Handle("PUT /api/v1/transactions/{id}/transfer", s.writeRoute(s.linkTransfer))
+	mux.Handle("DELETE /api/v1/transactions/{id}/transfer", s.writeRoute(s.unlinkTransfer))
+	mux.Handle("POST /api/v1/transactions/{id}/merge", s.writeRoute(s.mergeDuplicate))
 	mux.Handle("POST /api/v1/transactions/{id}/dismiss_duplicate", s.writeRoute(s.dismissDuplicate))
 	// catalog writes
 	mux.Handle("POST /api/v1/categories", s.writeRoute(s.createCategory))
@@ -123,7 +119,6 @@ func (s *Server) Handler(rails http.Handler) http.Handler {
 	mux.Handle("POST /api/v1/merchants/merge", s.writeRoute(s.mergeMerchants))
 	// account writes
 	mux.Handle("PATCH /api/v1/accounts/{id}", s.writeRoute(s.updateAccount))
-	mux.Handle("DELETE /api/v1/accounts/{id}", s.writeRoute(s.destroyAccount))
 	mux.Handle("POST /api/v1/accounts/{account_id}/sync", s.writeRoute(s.syncAccount))
 	mux.Handle("PATCH /api/v1/accounts/{account_id}/sharing", s.writeRoute(s.updateAccountSharing))
 	mux.Handle("POST /api/v1/accounts/{account_id}/balance_updates", s.writeRoute(s.createBalanceUpdate))
@@ -140,8 +135,7 @@ func (s *Server) Handler(rails http.Handler) http.Handler {
 	mux.Handle("POST /api/v1/sync", s.writeRoute(s.createSync))
 	mux.Handle("DELETE /api/v1/sync", s.writeRoute(s.destroySync))
 	// account auth writes
-	mux.Handle("PUT /api/v1/me/password", s.jobsWriteRoute(s.updatePassword))
-	mux.Handle("DELETE /api/v1/me", s.jobsWriteRoute(s.destroyMe))
+	mux.Handle("PUT /api/v1/me/password", s.writeRoute(s.updatePassword))
 	mux.Handle("DELETE /api/v1/session", s.writeRoute(s.destroySession))
 	// signing in
 	mux.Handle("POST /api/v1/session", s.publicRoute(s.signIn))
@@ -150,18 +144,18 @@ func (s *Server) Handler(rails http.Handler) http.Handler {
 	mux.Handle("POST /api/v1/invitations/lookup", s.publicRoute(s.showInvitation))
 	mux.Handle("POST /api/v1/invitations/accept", s.publicRoute(s.acceptInvitation))
 	// passkey writes
-	mux.Handle("POST /api/v1/me/passkeys/options", s.jobsWriteRoute(s.passkeyOptionsCreate))
-	mux.Handle("POST /api/v1/me/passkeys", s.jobsWriteRoute(s.passkeyCreate))
+	mux.Handle("POST /api/v1/me/passkeys/options", s.writeRoute(s.passkeyOptionsCreate))
+	mux.Handle("POST /api/v1/me/passkeys", s.writeRoute(s.passkeyCreate))
 	mux.Handle("DELETE /api/v1/me/passkeys/{id}", s.writeRoute(s.passkeyDestroy))
 	// bank connection writes
 	mux.Handle("GET /api/v1/bank_connections/{id}/banks", s.authenticated(s.listBanks))
 	mux.Handle("POST /api/v1/bank_connections", s.writeRoute(s.createBankConnection))
 	mux.Handle("PATCH /api/v1/bank_connections/{id}", s.writeRoute(s.updateBankConnection))
 	mux.Handle("PUT /api/v1/bank_connections/{id}", s.writeRoute(s.updateBankConnection))
-	mux.Handle("DELETE /api/v1/bank_connections/{id}", s.jobsWriteRoute(s.destroyBankConnection))
+	mux.Handle("DELETE /api/v1/bank_connections/{id}", s.writeRoute(s.destroyBankConnection))
 	mux.Handle("POST /api/v1/bank_connections/{id}/authorize", s.writeRoute(s.authorizeBankConnection))
-	mux.Handle("POST /api/v1/bank_connections/{id}/accounts", s.jobsWriteRoute(s.setUpBankAccounts))
-	mux.Handle("POST /api/v1/bank_connections/{bank_connection_id}/sync", s.jobsWriteRoute(s.createBankConnectionSync))
+	mux.Handle("POST /api/v1/bank_connections/{id}/accounts", s.writeRoute(s.setUpBankAccounts))
+	mux.Handle("POST /api/v1/bank_connections/{bank_connection_id}/sync", s.writeRoute(s.createBankConnectionSync))
 	mux.Handle("DELETE /api/v1/bank_connections/{bank_connection_id}/sync", s.writeRoute(s.destroyBankConnectionSync))
 	mux.Handle("DELETE /api/v1/accounts/{id}/bank_link", s.writeRoute(s.unlinkAccount))
 	return secured(mux)

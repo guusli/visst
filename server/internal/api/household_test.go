@@ -6,40 +6,27 @@ import (
 	"testing"
 )
 
-// The strings Go writes as plain YAML scalars, with Ruby's to_yaml for each
-// (checked with Psych 5 in the Rails image).
-func TestSettingYAMLMatchesPsych(t *testing.T) {
-	plain := map[string]string{
-		"gpt-4o-mini":               "--- gpt-4o-mini\n",
-		"https://api.openai.com/v1": "--- https://api.openai.com/v1\n",
-		"http://localhost:11434/v1": "--- http://localhost:11434/v1\n",
-		"invite_only":               "--- invite_only\n",
-		"abc:def":                   "--- abc:def\n",
-		"NaN":                       "--- NaN\n",
-		"e5":                        "--- e5\n",
-	}
-	for text, want := range plain {
-		if !isPlainYAMLString(text) {
-			t.Errorf("%q should be plain", text)
+func TestSettingPayloadReadsBackAsSaved(t *testing.T) {
+	for _, value := range []any{nil, true, false, 20, "gpt-4o-mini", "yes", "null", "123", "12:30", "a b", "-a", "#x", "é\"\\", "05:00", "<&>"} {
+		payload, err := settingPayload(settingChange{"openai_model", value})
+		if err != nil {
+			t.Fatal(err)
 		}
-		if got := settingYAML(text); got != want {
-			t.Errorf("settingYAML(%q) = %q, want %q", text, got, want)
-		}
-	}
-	// Psych quotes these; Go leaves them to Rails.
-	for _, text := range []string{"y", "N", "yes", "Off", "null", "123", "1.5", "12:30", "x:", "a b", "-a", "#x", "é", "2026-01-01"} {
-		if isPlainYAMLString(text) {
-			t.Errorf("%q should not be plain", text)
-		}
-	}
-	for value, want := range map[any]string{nil: "---\n", true: "--- true\n", false: "--- false\n", int64(20): "--- 20\n"} {
-		if got := settingYAML(value); got != want {
-			t.Errorf("settingYAML(%v) = %q, want %q", value, got, want)
+		if got, err := decodeSettingValue(&payload); err != nil || got != value {
+			t.Errorf("%v saved as %q reads back as %v, %v", value, payload, got, err)
 		}
 	}
 }
 
-func TestParseWriteParamsLeavesOddRequestsToRails(t *testing.T) {
+func TestSettingPayloadEncryptsTheAccessToken(t *testing.T) {
+	t.Setenv("SECRET_KEY_BASE", "not-a-secret")
+	payload, err := settingPayload(settingChange{"openai_access_token", "sk-test"})
+	if err != nil || strings.Contains(payload, "sk-test") {
+		t.Errorf("payload %q, %v", payload, err)
+	}
+}
+
+func TestParseWriteParamsRefusesOddRequests(t *testing.T) {
 	for _, c := range []struct {
 		name, target, contentType, body string
 		ok                              bool

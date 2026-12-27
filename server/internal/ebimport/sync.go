@@ -21,8 +21,8 @@ import (
 
 	"github.com/guusli/visst/server/internal/api"
 	"github.com/guusli/visst/server/internal/enablebanking"
+	"github.com/guusli/visst/server/internal/jobs"
 	"github.com/guusli/visst/server/internal/railscompat"
-	"github.com/guusli/visst/server/internal/railsjobs"
 )
 
 // Options are what the sync needs from the process running it.
@@ -31,8 +31,8 @@ type Options struct {
 	Client *enablebanking.Client
 	// Decryptor reads and writes the columns declared `encrypts`.
 	Decryptor *railscompat.Decryptor
-	// Jobs enqueues the jobs Rails enqueues (SyncJob, CategorizeTransactionsJob).
-	Jobs *railsjobs.Client
+	// Jobs enqueues the syncs and categorizations this sync asks for.
+	Jobs jobs.Enqueuer
 	// Location is Time.zone during the sync: Sync#perform runs in
 	// Family#resolved_time_zone. Nil looks it up.
 	Location *time.Location
@@ -46,15 +46,6 @@ type Options struct {
 	ReuseExplainedAnchor *bool
 	// Logger gets what Rails.logger would; nil is slog.Default().
 	Logger *slog.Logger
-	// SyncJobs enqueues SyncJob for a Sync this sync creates (the account
-	// sync set_current_balance schedules): Go's queue or Sidekiq. Nil
-	// enqueues it on Sidekiq through Jobs.
-	SyncJobs SyncJobEnqueuer
-}
-
-// SyncJobEnqueuer is SyncJob.perform_later (syncs.Enqueuer).
-type SyncJobEnqueuer interface {
-	EnqueueSyncJob(ctx context.Context, syncID, timezone string) error
 }
 
 // syncRecord is the Sync row perform_sync gets.
@@ -90,7 +81,6 @@ type run struct {
 	// re-authorization).
 	reachedScheduling bool
 	importer          *importer
-	jobs              []railsjobs.Job
 }
 
 // PerformSync is EnableBankingItem::Syncer#perform_sync for the sync with
@@ -211,42 +201,6 @@ func (r *run) now() time.Time { return railsTime(r.opts.Now()) }
 
 // today is Date.current in the sync's zone.
 func (r *run) today() Date { return newDate(r.opts.Now().In(r.loc)) }
-
-// jobEnqueuer is perform_later: Sidekiq's client, or Go's job router,
-// which puts the classes Go runs on its own queue.
-type jobEnqueuer interface {
-	Enqueue(ctx context.Context, job railsjobs.Job) (railsjobs.Enqueued, error)
-}
-
-// enqueue pushes a job as perform_later does once the transaction it was
-// called in has committed (callers enqueue after their commit).
-func (r *run) enqueue(ctx context.Context, job railsjobs.Job) error {
-	if r.opts.Jobs == nil {
-		return fmt.Errorf("ebimport: no jobs client to enqueue %s", job.Class)
-	}
-	if job.Queue == "" {
-		queue, ok := railsjobs.QueueFor(job.Class)
-		if !ok {
-			return fmt.Errorf("ebimport: no queue known for %s", job.Class)
-		}
-		job.Queue = queue
-	}
-	if job.Locale == "" {
-		job.Locale = "en"
-	}
-	if job.Timezone == "" {
-		job.Timezone = r.tzName
-	}
-	enqueuer := jobEnqueuer(r.opts.Jobs)
-	if router, ok := r.opts.SyncJobs.(jobEnqueuer); ok {
-		// With GO_JOBS on: CategorizeTransactionsJob runs in Go.
-		enqueuer = router
-	}
-	if _, err := enqueuer.Enqueue(ctx, job); err != nil {
-		return fmt.Errorf("enqueue %s: %w", job.Class, err)
-	}
-	return nil
-}
 
 // performSync is EnableBankingItem::Syncer#perform_sync.
 func (r *run) performSync(ctx context.Context) error {
@@ -494,10 +448,6 @@ func syncsIncludePending(ctx context.Context, db conn) (bool, error) {
 	return false, nil
 }
 
-// enqueueSyncJob is SyncJob.perform_later(sync).
 func (r *run) enqueueSyncJob(ctx context.Context, syncID string) error {
-	if r.opts.SyncJobs != nil {
-		return r.opts.SyncJobs.EnqueueSyncJob(ctx, syncID, r.tzName)
-	}
-	return r.enqueue(ctx, railsjobs.Job{Class: "SyncJob", Args: []any{railsjobs.Record("Sync", syncID)}})
+	return r.opts.Jobs.Enqueue(ctx, jobs.Job{Class: jobs.Sync, Args: jobs.SyncArgs{SyncID: syncID}, Timezone: r.tzName})
 }

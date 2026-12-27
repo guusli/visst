@@ -1,11 +1,10 @@
 import type { FormEvent } from "react";
-import { type ServerSettings, useMe, useSaveServerSettings, useServerSettings } from "./api";
+import { type ServerSettings, useSaveServerSettings, useServerSettings } from "./api";
 import { Card, ErrorMessage, Field, Message, SavedInput, Toggle } from "./ui";
 
 export function ServerSettingsPage() {
   const { data: settings, error, refetch } = useServerSettings();
   const save = useSaveServerSettings();
-  const isSuperAdmin = useMe().data?.role === "super_admin";
 
   if (error) return <ErrorMessage error={error} onRetry={refetch} />;
   if (!settings) return <Message>Loading…</Message>;
@@ -78,32 +77,6 @@ export function ServerSettingsPage() {
           </Toggle>
         </div>
       </Card>
-
-      {isSuperAdmin && (
-        <Card title="Signing up">
-          <div className="space-y-4">
-            <Field label="Who can make a new user, besides those you invite to your household">
-              <select
-                className="control w-full"
-                value={settings.onboarding_state}
-                onChange={({ target }) => save.mutate({ onboarding_state: target.value as ServerSettings["onboarding_state"] })}
-              >
-                <option value="open">Anyone who can open the sign-up page</option>
-                <option value="closed">Nobody</option>
-                <option value="invite_only">Those with a code, made in the full app</option>
-              </select>
-            </Field>
-            <Toggle
-              label="Confirm a new email"
-              checked={settings.require_email_confirmation}
-              disabled={save.isPending}
-              onChange={(require_email_confirmation) => save.mutate({ require_email_confirmation })}
-            >
-              Someone who changes their email has to open a link sent to it. Needs a server that can send email.
-            </Toggle>
-          </div>
-        </Card>
-      )}
     </>
   );
 }

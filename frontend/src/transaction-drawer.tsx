@@ -9,7 +9,6 @@ import {
   useTransaction,
   useUnlockTransaction,
 } from "./api";
-import { Attachments } from "./attachments";
 import { Duplicate, MergeForm } from "./duplicate";
 import { amountInput, formatDate, formatMoney } from "./format";
 import { SplitForm, SplitParts } from "./split";
@@ -208,7 +207,6 @@ function Details({
         <SavedNotes value={details.notes} disabled={locked("notes")} onSave={(notes) => onSave({ notes })} />
       </Field>
 
-      <Attachments transactionId={id} details={details} />
 
       <Toggle
         label="Exclude"
@@ -238,21 +236,16 @@ function Details({
         </section>
       )}
 
-      <div className="flex items-center justify-between gap-4 border-secondary border-t pt-4 text-sm">
-        <a href={`/transactions/${id}`} className="text-secondary underline">
-          Open in the full app
-        </a>
-        {details.can_delete && (
-          <button
-            type="button"
-            className="control shrink-0 text-destructive disabled:opacity-50"
-            disabled={remove.isPending}
-            onClick={() => window.confirm(`Delete "${name}"${details.split ? " and all its parts" : ""}? This can't be undone.`) && remove.mutate(id, { onSuccess: onClose })}
-          >
-            Delete
-          </button>
-        )}
-      </div>
+      {details.can_delete && (
+        <button
+          type="button"
+          className="control text-destructive text-sm disabled:opacity-50"
+          disabled={remove.isPending}
+          onClick={() => window.confirm(`Delete "${name}"${details.split ? " and all its parts" : ""}? This can't be undone.`) && remove.mutate(id, { onSuccess: onClose })}
+        >
+          Delete
+        </button>
+      )}
     </div>
   );
 }

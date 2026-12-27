@@ -51,10 +51,6 @@ func (s *Server) syncAccount(w http.ResponseWriter, r *http.Request, req *writeR
 		return
 	}
 	targets, err := s.accountSyncables(ctx, row)
-	if errors.Is(err, errLeaveToRails) || (err == nil && s.jobs == nil) {
-		s.handWriteToRails(w, r)
-		return
-	}
 	if err != nil {
 		internalError(w, r, err)
 		return
@@ -74,21 +70,21 @@ func (s *Server) syncAccount(w http.ResponseWriter, r *http.Request, req *writeR
 }
 
 // accountSyncables: a linked account syncs with everything else on its
-// connection. Links to anything but an Enable Banking account go to Rails.
+// connection.
 func (s *Server) accountSyncables(ctx context.Context, row store.GetAccessibleAccountForWriteRow) ([]syncable, error) {
 	links, err := s.queries.ListAccountBankConnections(ctx, row.ID)
 	if err != nil {
 		return nil, fmt.Errorf("list account links: %w", err)
 	}
-	if len(links) == 0 {
-		return []syncable{{Type: "Account", ID: row.ID, FamilyID: row.FamilyID}}, nil
-	}
 	targets := make([]syncable, 0, len(links))
 	for _, link := range links {
 		if link.ProviderType != "EnableBankingAccount" || link.EnableBankingItemID == nil || link.FamilyID == nil {
-			return nil, errLeaveToRails
+			continue
 		}
 		targets = append(targets, syncable{Type: "EnableBankingItem", ID: *link.EnableBankingItemID, FamilyID: *link.FamilyID})
+	}
+	if len(targets) == 0 {
+		return []syncable{{Type: "Account", ID: row.ID, FamilyID: row.FamilyID}}, nil
 	}
 	return targets, nil
 }
@@ -159,10 +155,6 @@ func (s *Server) updateAccountSharing(w http.ResponseWriter, r *http.Request, re
 		return
 	}
 	memberID, err := s.shareableMember(ctx, req, row)
-	if errors.Is(err, errLeaveToRails) {
-		s.handWriteToRails(w, r)
-		return
-	}
 	if err != nil {
 		internalError(w, r, err)
 		return

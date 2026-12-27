@@ -114,6 +114,12 @@ func (l *rateLimiter) allow(key string, limit int, within time.Duration) bool {
 	return window.count <= limit
 }
 
+// userAttemptAllowed is whether the user may make another attempt at what is
+// guarded by a password.
+func (s *Server) userAttemptAllowed(name, userID string, limit int, within time.Duration) bool {
+	return s.attempts.allow(name+":"+userID, limit, within)
+}
+
 // publicAttemptAllowed counts an attempt against every key, and answers 429
 // when one of them is used up.
 func (s *Server) publicAttemptAllowed(w http.ResponseWriter, limit int, keys ...string) bool {

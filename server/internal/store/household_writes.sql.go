@@ -11,17 +11,6 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const countFamilyUsers = `-- name: CountFamilyUsers :one
-SELECT count(*) FROM users WHERE family_id = $1
-`
-
-func (q *Queries) CountFamilyUsers(ctx context.Context, familyID string) (int64, error) {
-	row := q.db.QueryRow(ctx, countFamilyUsers, familyID)
-	var count int64
-	err := row.Scan(&count)
-	return count, err
-}
-
 const deleteAccountSharesOf = `-- name: DeleteAccountSharesOf :exec
 DELETE FROM account_shares WHERE account_id = ANY($1::uuid[]) AND user_id = $2
 `
@@ -169,11 +158,7 @@ func (q *Queries) FindFamilyInvitationByEmail(ctx context.Context, arg FindFamil
 }
 
 const findFamilyUser = `-- name: FindFamilyUser :one
-SELECT u.id, u.email, u.role, u.active,
-  EXISTS (
-    SELECT 1 FROM active_storage_attachments asa
-    WHERE asa.record_type = 'User' AND asa.record_id = u.id AND asa.name = 'profile_image'
-  )::boolean AS has_picture
+SELECT u.id, u.email, u.role, u.active
 FROM users u
 WHERE u.family_id = $1 AND u.id = $2
 `
@@ -184,11 +169,10 @@ type FindFamilyUserParams struct {
 }
 
 type FindFamilyUserRow struct {
-	ID         string
-	Email      *string
-	Role       string
-	Active     bool
-	HasPicture bool
+	ID     string
+	Email  *string
+	Role   string
+	Active bool
 }
 
 // Current.family.users.find(id): inactive members included.
@@ -200,7 +184,6 @@ func (q *Queries) FindFamilyUser(ctx context.Context, arg FindFamilyUserParams) 
 		&i.Email,
 		&i.Role,
 		&i.Active,
-		&i.HasPicture,
 	)
 	return i, err
 }
@@ -360,20 +343,6 @@ func (q *Queries) LockActiveSuperAdminIDs(ctx context.Context) ([]string, error)
 	return items, nil
 }
 
-const markSyncStale = `-- name: MarkSyncStale :exec
-UPDATE syncs SET status = 'stale', updated_at = $1 WHERE id = $2
-`
-
-type MarkSyncStaleParams struct {
-	Now pgtype.Timestamp
-	ID  string
-}
-
-func (q *Queries) MarkSyncStale(ctx context.Context, arg MarkSyncStaleParams) error {
-	_, err := q.db.Exec(ctx, markSyncStale, arg.Now, arg.ID)
-	return err
-}
-
 const oldestFamilyUserOtherThan = `-- name: OldestFamilyUserOtherThan :one
 SELECT id FROM users
 WHERE family_id = $1 AND id <> $2
@@ -489,68 +458,6 @@ func (q *Queries) ReassignAccounts(ctx context.Context, arg ReassignAccountsPara
 	return err
 }
 
-const requestSyncCancel = `-- name: RequestSyncCancel :exec
-UPDATE syncs SET cancel_requested_at = $1, updated_at = $1 WHERE id = $2
-`
-
-type RequestSyncCancelParams struct {
-	Now pgtype.Timestamp
-	ID  string
-}
-
-func (q *Queries) RequestSyncCancel(ctx context.Context, arg RequestSyncCancelParams) error {
-	_, err := q.db.Exec(ctx, requestSyncCancel, arg.Now, arg.ID)
-	return err
-}
-
-const syncDescendants = `-- name: SyncDescendants :many
-WITH RECURSIVE tree AS (
-  SELECT s.id, s.parent_id, s.status, s.full_resync_requested, s.syncable_type, s.syncable_id
-  FROM syncs s WHERE s.parent_id = $1
-  UNION ALL
-  SELECT s.id, s.parent_id, s.status, s.full_resync_requested, s.syncable_type, s.syncable_id
-  FROM syncs s JOIN tree t ON s.parent_id = t.id
-)
-SELECT id, parent_id, status, full_resync_requested, syncable_type, syncable_id FROM tree
-`
-
-type SyncDescendantsRow struct {
-	ID                  string
-	ParentID            *string
-	Status              *string
-	FullResyncRequested bool
-	SyncableType        string
-	SyncableID          string
-}
-
-// Every sync below the given one, with its depth.
-func (q *Queries) SyncDescendants(ctx context.Context, id *string) ([]SyncDescendantsRow, error) {
-	rows, err := q.db.Query(ctx, syncDescendants, id)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []SyncDescendantsRow
-	for rows.Next() {
-		var i SyncDescendantsRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.ParentID,
-			&i.Status,
-			&i.FullResyncRequested,
-			&i.SyncableType,
-			&i.SyncableID,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const updateFamilySettings = `-- name: UpdateFamilySettings :exec
 UPDATE families SET
   name = CASE WHEN $1::bool THEN $2 ELSE name END,
@@ -658,49 +565,4 @@ type UpdateSettingParams struct {
 func (q *Queries) UpdateSetting(ctx context.Context, arg UpdateSettingParams) error {
 	_, err := q.db.Exec(ctx, updateSetting, arg.Value, arg.Now, arg.ID)
 	return err
-}
-
-const visibleFamilySyncs = `-- name: VisibleFamilySyncs :many
-SELECT id, status, parent_id, full_resync_requested
-FROM syncs
-WHERE syncable_type = 'Family' AND syncable_id = $1
-  AND status IN ('pending', 'syncing') AND created_at > $2 AND cancel_requested_at IS NULL
-FOR UPDATE
-`
-
-type VisibleFamilySyncsParams struct {
-	FamilyID     string
-	VisibleAfter pgtype.Timestamp
-}
-
-type VisibleFamilySyncsRow struct {
-	ID                  string
-	Status              *string
-	ParentID            *string
-	FullResyncRequested bool
-}
-
-func (q *Queries) VisibleFamilySyncs(ctx context.Context, arg VisibleFamilySyncsParams) ([]VisibleFamilySyncsRow, error) {
-	rows, err := q.db.Query(ctx, visibleFamilySyncs, arg.FamilyID, arg.VisibleAfter)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []VisibleFamilySyncsRow
-	for rows.Next() {
-		var i VisibleFamilySyncsRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.Status,
-			&i.ParentID,
-			&i.FullResyncRequested,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
 }

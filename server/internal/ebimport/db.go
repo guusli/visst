@@ -71,10 +71,6 @@ func maxDate(a, b Date) Date {
 }
 
 func datePtr(d Date) *Date { return &d }
-func parseISODate(s string) (Date, error) {
-	t, err := time.Parse(time.DateOnly, s)
-	return Date{t}, err
-}
 
 // railsTime is how ActiveRecord writes a timestamp: microseconds, UTC.
 func railsTime(t time.Time) time.Time { return t.UTC().Truncate(time.Microsecond) }

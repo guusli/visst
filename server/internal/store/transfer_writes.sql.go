@@ -257,45 +257,28 @@ func (q *Queries) MergeCandidateEntry(ctx context.Context, arg MergeCandidateEnt
 }
 
 const pendingMergeFacts = `-- name: PendingMergeFacts :one
-SELECT e.id, e.external_id, e.source, t.category_id,
-  EXISTS (
-    SELECT 1 FROM active_storage_attachments asa
-    WHERE asa.record_type = 'Transaction' AND asa.record_id = t.id
-  )::boolean AS has_attachments,
-  (
-    SELECT count(*) FROM active_storage_attachments asa
-    WHERE asa.record_type = 'Transaction' AND asa.record_id = $1::uuid AND asa.name = 'attachments'
-  )::integer AS posted_attachments
+SELECT e.id, e.external_id, e.source, t.category_id
 FROM entries e
 JOIN transactions t ON t.id = e.entryable_id AND e.entryable_type = 'Transaction'
-WHERE e.id = $2
+WHERE e.id = $1
 `
 
-type PendingMergeFactsParams struct {
-	PostedTransactionID string
-	ID                  string
-}
-
 type PendingMergeFactsRow struct {
-	ID                string
-	ExternalID        *string
-	Source            *string
-	CategoryID        *string
-	HasAttachments    bool
-	PostedAttachments int32
+	ID         string
+	ExternalID *string
+	Source     *string
+	CategoryID *string
 }
 
 // What merge_with_duplicate! reads from the pending entry.
-func (q *Queries) PendingMergeFacts(ctx context.Context, arg PendingMergeFactsParams) (PendingMergeFactsRow, error) {
-	row := q.db.QueryRow(ctx, pendingMergeFacts, arg.PostedTransactionID, arg.ID)
+func (q *Queries) PendingMergeFacts(ctx context.Context, id string) (PendingMergeFactsRow, error) {
+	row := q.db.QueryRow(ctx, pendingMergeFacts, id)
 	var i PendingMergeFactsRow
 	err := row.Scan(
 		&i.ID,
 		&i.ExternalID,
 		&i.Source,
 		&i.CategoryID,
-		&i.HasAttachments,
-		&i.PostedAttachments,
 	)
 	return i, err
 }

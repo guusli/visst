@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"slices"
 	"sort"
-	"strings"
 
 	"github.com/jackc/pgx/v5"
 
@@ -20,22 +19,19 @@ type transactionDetailsJSON struct {
 }
 
 type detailsJSON struct {
-	Notes                string               `json:"notes"`
-	OneTime              bool                 `json:"one_time"`
-	Tags                 []transactionTagJSON `json:"tags"`
-	EditableFields       []string             `json:"editable_fields"`
-	CanDelete            bool                 `json:"can_delete"`
-	CanUnlock            bool                 `json:"can_unlock"`
-	CanSplit             bool                 `json:"can_split"`
-	Split                *splitJSON           `json:"split"`
-	CanLinkTransfer      bool                 `json:"can_link_transfer"`
-	TransferHint         bool                 `json:"transfer_hint"`
-	Transfer             *transferDetailsJSON `json:"transfer"`
-	Attachments          []attachmentJSON     `json:"attachments"`
-	CanAttach            bool                 `json:"can_attach"`
-	CanDeleteAttachments bool                 `json:"can_delete_attachments"`
-	CanMerge             bool                 `json:"can_merge"`
-	PossibleDuplicate    *transactionJSON     `json:"possible_duplicate"`
+	Notes             string               `json:"notes"`
+	OneTime           bool                 `json:"one_time"`
+	Tags              []transactionTagJSON `json:"tags"`
+	EditableFields    []string             `json:"editable_fields"`
+	CanDelete         bool                 `json:"can_delete"`
+	CanUnlock         bool                 `json:"can_unlock"`
+	CanSplit          bool                 `json:"can_split"`
+	Split             *splitJSON           `json:"split"`
+	CanLinkTransfer   bool                 `json:"can_link_transfer"`
+	TransferHint      bool                 `json:"transfer_hint"`
+	Transfer          *transferDetailsJSON `json:"transfer"`
+	CanMerge          bool                 `json:"can_merge"`
+	PossibleDuplicate *transactionJSON     `json:"possible_duplicate"`
 }
 
 type transactionTagJSON struct {
@@ -70,13 +66,6 @@ type transferDetailsJSON struct {
 	CanUnlink  bool             `json:"can_unlink"`
 }
 
-type attachmentJSON struct {
-	ID          string  `json:"id"`
-	Filename    string  `json:"filename"`
-	ContentType *string `json:"content_type"`
-	ByteSize    int64   `json:"byte_size"`
-}
-
 const tagUncategorizedColor = "#737373"
 
 // getTransaction is TransactionsController#show.
@@ -86,10 +75,6 @@ func (s *Server) getTransaction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	details, err := s.transactionDetails(r.Context(), currentFrom(r.Context()), entry)
-	if errors.Is(err, errLeaveToRails) && s.rails != nil {
-		s.rails.ServeHTTP(w, r)
-		return
-	}
 	if err != nil {
 		internalError(w, r, err)
 		return
@@ -129,12 +114,10 @@ func (s *Server) transactionDetails(ctx context.Context, current *Current, entry
 			splitParent:      entry.SplitParent,
 			linked:           presence(entry.ExternalID) != nil,
 		}),
-		CanDelete:            access.update() && !splitChild,
-		CanUnlock:            access.update() && presence(entry.ExternalID) != nil && (entry.UserModified || entry.ImportLocked) && !entry.Excluded,
-		CanLinkTransfer:      transferLinkable(entry, transfer != nil),
-		CanAttach:            access.annotate(),
-		CanDeleteAttachments: access.update(),
-		CanMerge:             mergeable(entry),
+		CanDelete:       access.update() && !splitChild,
+		CanUnlock:       access.update() && presence(entry.ExternalID) != nil && (entry.UserModified || entry.ImportLocked) && !entry.Excluded,
+		CanLinkTransfer: transferLinkable(entry, transfer != nil),
+		CanMerge:        mergeable(entry),
 	}
 	steps := []func() error{
 		func() (err error) { details.Tags, err = s.transactionTags(ctx, transactionID); return },
@@ -147,7 +130,6 @@ func (s *Server) transactionDetails(ctx context.Context, current *Current, entry
 			details.Transfer, err = s.transferDetails(ctx, current, loader, entry, transfer)
 			return
 		},
-		func() (err error) { details.Attachments, err = s.transactionAttachments(ctx, transactionID); return },
 		func() (err error) { details.PossibleDuplicate, err = s.possibleDuplicate(ctx, loader, entry); return },
 	}
 	for _, step := range steps {
@@ -318,18 +300,6 @@ func (s *Server) transferDetails(ctx context.Context, current *Current, loader *
 	}, nil
 }
 
-func (s *Server) transactionAttachments(ctx context.Context, transactionID string) ([]attachmentJSON, error) {
-	rows, err := s.queries.TransactionAttachments(ctx, transactionID)
-	if err != nil {
-		return nil, fmt.Errorf("attachments of %s: %w", transactionID, err)
-	}
-	attachments := make([]attachmentJSON, 0, len(rows))
-	for _, row := range rows {
-		attachments = append(attachments, attachmentJSON{ID: row.ID, Filename: sanitizedFilename(row.Filename), ContentType: row.ContentType, ByteSize: row.ByteSize})
-	}
-	return attachments, nil
-}
-
 // possibleDuplicate is the details' possible_duplicate: the entry
 // Transaction#potential_duplicate_entry names, wherever it is. One that is
 // not a transaction fails in Rails, which is left to answer it.
@@ -349,18 +319,7 @@ func (s *Server) possibleDuplicate(ctx context.Context, loader *transactionLoade
 		return nil, fmt.Errorf("possible duplicate %s: %w", id, err)
 	}
 	if deref(duplicate.EntryableType) != "Transaction" || duplicate.EntryableID == nil {
-		return nil, errLeaveToRails
+		return nil, nil
 	}
 	return loader.one(ctx, *duplicate.EntryableID)
-}
-
-// ActiveStorage::Filename#sanitized. Postgres text is valid UTF-8 already.
-func sanitizedFilename(name string) string {
-	trimmed := strings.Trim(name, "\x00\t\n\v\f\r ")
-	return strings.Map(func(r rune) rune {
-		if strings.ContainsRune("\u202E\x00%$|:;/<>?*\"\t\r\n\\", r) {
-			return '-'
-		}
-		return r
-	}, trimmed)
 }

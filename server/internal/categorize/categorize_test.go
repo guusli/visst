@@ -54,9 +54,15 @@ func TestDecryptSetting(t *testing.T) {
 	if got, _ := decryptSetting("sk-plain", "spike-only-not-secret"); got != "sk-plain" {
 		t.Errorf("plaintext reads as stored, got %q", got)
 	}
-	var handOff HandOff
-	if _, err := decryptSetting(cipher, ""); !errors.As(err, &handOff) {
-		t.Errorf("no SECRET_KEY_BASE: %v, want a hand-off", err)
+	if _, err := decryptSetting(cipher, ""); err == nil {
+		t.Error("no SECRET_KEY_BASE should fail")
+	}
+	encrypted, err := EncryptSetting("sk-new: \"key\"", "spike-only-not-secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := decryptSetting(encrypted, "spike-only-not-secret"); err != nil || got != "sk-new: \"key\"" {
+		t.Errorf("round trip = %q, %v", got, err)
 	}
 }
 

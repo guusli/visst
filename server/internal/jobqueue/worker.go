@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -28,7 +27,7 @@ type WorkerConfig struct {
 	// another worker may take it.
 	Lease time.Duration
 	// ShutdownTimeout is how long Run waits for running jobs once its
-	// context ends, as Sidekiq's shutdown timeout.
+	// context ends.
 	ShutdownTimeout time.Duration
 	// Maintenance runs the clean-up jobs; nil reads its settings from the
 	// environment.
@@ -36,7 +35,7 @@ type WorkerConfig struct {
 	// Env is the environment jobs read (os.Getenv when nil).
 	Env func(string) string
 	// CheckRequest, when set, may refuse a job's request to an outside
-	// service (the comparison tools allow only their fakes).
+	// service.
 	CheckRequest func(*http.Request) error
 }
 
@@ -70,15 +69,15 @@ func (c WorkerConfig) withDefaults() WorkerConfig {
 type Worker struct {
 	pool   *pgxpool.Pool
 	runner *syncs.Runner
-	router *Router
+	queue  *Queue
 	config WorkerConfig
 	id     string
 	wake   chan struct{}
 }
 
-func NewWorker(pool *pgxpool.Pool, runner *syncs.Runner, router *Router, config WorkerConfig) *Worker {
-	w := &Worker{pool: pool, runner: runner, router: router, config: config.withDefaults(), id: workerID(), wake: make(chan struct{}, 1)}
-	router.wake = w.Wake
+func NewWorker(pool *pgxpool.Pool, runner *syncs.Runner, queue *Queue, config WorkerConfig) *Worker {
+	w := &Worker{pool: pool, runner: runner, queue: queue, config: config.withDefaults(), id: workerID(), wake: make(chan struct{}, 1)}
+	queue.wake = w.Wake
 	return w
 }
 
@@ -169,60 +168,6 @@ func (w *Worker) drain(running *sync.WaitGroup) error {
 	}
 }
 
-// RunReady runs every due job, one at a time, until none is left (jobs a
-// run schedules for later stay). For tests and the comparison tools.
-func (w *Worker) RunReady(ctx context.Context) (int, error) {
-	ran := 0
-	for {
-		job, err := claim(ctx, w.pool, w.id, w.config.Lease)
-		if err != nil {
-			return ran, err
-		}
-		if job == nil {
-			return ran, nil
-		}
-		w.execute(ctx, job)
-		ran++
-	}
-}
-
-// PerformNow is perform_now of a job that is not on the queue: a retry is
-// enqueued as Active Job's retry_job does, and an error that would go to
-// Sidekiq's retries is returned (perform_now raises it).
-func (w *Worker) PerformNow(ctx context.Context, job NewJob) error {
-	args, err := json.Marshal(job.Args)
-	if err != nil {
-		return err
-	}
-	transient := &Job{Class: job.Class, Queue: job.Queue, Args: args, Timezone: job.Timezone, Locale: "en", ExceptionExecutions: map[string]int{}}
-	if transient.Timezone == "" {
-		transient.Timezone = "UTC"
-	}
-	performErr := w.perform(ctx, transient)
-	if w.settlesInQueue(transient, performErr) {
-		return w.settle(ctx, transient, performErr)
-	}
-	return performErr
-}
-
-// settlesInQueue says whether Active Job handles the outcome of a
-// perform_now itself (done, discarded, handed off or retried by the
-// class's retry_on) rather than raising it.
-func (w *Worker) settlesInQueue(job *Job, err error) bool {
-	var handOff *syncs.HandOff
-	if err == nil || errors.Is(err, ErrDiscard) || errors.As(err, &handOff) {
-		return true
-	}
-	jobType, typeErr := jobTypeOf(job.Class)
-	if typeErr != nil || jobType.RetryOn == nil {
-		return false
-	}
-	probe := *job
-	probe.ExceptionExecutions = map[string]int{}
-	_, retried := jobType.RetryOn(&probe, err, time.Now())
-	return retried
-}
-
 // execute runs a claimed job and settles it: finished, retried or dead.
 func (w *Worker) execute(ctx context.Context, job *Job) {
 	stop := w.keepLease(ctx, job.ID)
@@ -263,29 +208,21 @@ func (w *Worker) perform(ctx context.Context, job *Job) error {
 	}
 	defer conn.Release()
 	return jobType.Perform(ctx, &Run{
-		Job: job, Conn: conn.Conn(), Pool: w.pool, Runner: w.runner, Router: w.router, Rails: w.router.rails,
+		Job: job, Conn: conn.Conn(), Pool: w.pool, Runner: w.runner, Queue: w.queue,
 		Maintenance: w.config.Maintenance,
 		Env:         w.config.env(), CheckRequest: w.config.CheckRequest,
 	})
 }
 
-// settle applies the outcome as Active Job and Sidekiq would: done or
-// discarded jobs go, a hand-off goes to Sidekiq as the same job, the
-// class's retry_on and ApplicationJob's Deadlocked retry reschedule it, any
-// other error retries as Sidekiq does and ends in the dead jobs.
+// settle applies the outcome: done or discarded jobs go, the class's own
+// rule or a deadlock reschedules it soon, and any other error retries with
+// growing waits until the job is dead.
 func (w *Worker) settle(ctx context.Context, job *Job, err error) error {
-	var handOff *syncs.HandOff
 	switch {
 	case err == nil:
 		return finish(ctx, w.pool, job.ID)
 	case errors.Is(err, ErrDiscard):
 		slog.Warn("job discarded", "job", job.ID, "class", job.Class, "err", err)
-		return finish(ctx, w.pool, job.ID)
-	case errors.As(err, &handOff):
-		slog.Info("job handed to Rails", "class", job.Class, "args", string(job.Args), "reason", handOff.Reason)
-		if enqueueErr := w.handToRails(ctx, job); enqueueErr != nil {
-			return w.fail(ctx, job, enqueueErr)
-		}
 		return finish(ctx, w.pool, job.ID)
 	}
 	if runAt, retried := w.classRetry(job, err); retried {
@@ -302,19 +239,6 @@ func (w *Worker) classRetry(job *Job, err error) (time.Time, bool) {
 	return jobType.RetryOn(job, err, time.Now())
 }
 
-// handToRails enqueues the job into Sidekiq as Rails would have, now.
-func (w *Worker) handToRails(ctx context.Context, job *Job) error {
-	railsJob, err := asRailsJob(job)
-	if err != nil {
-		return err
-	}
-	railsJob.RunAt = time.Time{}
-	if _, err := w.router.rails.Enqueue(ctx, railsJob); err != nil {
-		return fmt.Errorf("hand %s to Sidekiq: %w", job.Class, err)
-	}
-	return nil
-}
-
 func (w *Worker) fail(ctx context.Context, job *Job, err error) error {
 	slog.Error("job failed", "job", job.ID, "class", job.Class, "err", err)
 	if pgCode(err) == "40P01" {
@@ -322,7 +246,7 @@ func (w *Worker) fail(ctx context.Context, job *Job, err error) error {
 			return retry(ctx, w.pool, job, runAt, err)
 		}
 	}
-	runAt, ok := sidekiqRetry(job, time.Now())
+	runAt, ok := backOff(job, time.Now())
 	if !ok {
 		return kill(ctx, w.pool, job, err)
 	}

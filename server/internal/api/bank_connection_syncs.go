@@ -2,9 +2,7 @@ package api
 
 import (
 	"context"
-	"fmt"
 	"net/http"
-	"time"
 
 	"github.com/guusli/visst/server/internal/store"
 )
@@ -18,8 +16,7 @@ func syncParam(params writeParams, name string) (any, bool) {
 
 // syncTargets is SyncsController#syncables for a bank connection or an
 // account: the connection, or the connections the account is linked
-// through, or the account. ok is false when the request was answered or
-// handed to Rails.
+// through, or the account. ok is false when the request was answered.
 func (s *Server) syncTargets(w http.ResponseWriter, r *http.Request, req *writeRequest, bankConnectionID any, byConnection bool) ([]syncable, bool) {
 	ctx := r.Context()
 	if byConnection {
@@ -28,7 +25,7 @@ func (s *Server) syncTargets(w http.ResponseWriter, r *http.Request, req *writeR
 		}
 		id, ok := syncRecordID(bankConnectionID)
 		if !ok {
-			s.handWriteToRails(w, r)
+			s.refuseUnreadable(w)
 			return nil, false
 		}
 		connection, err := s.bankConnectionByID(ctx, s.queries, req.current, id)
@@ -39,7 +36,7 @@ func (s *Server) syncTargets(w http.ResponseWriter, r *http.Request, req *writeR
 	}
 	id, ok := syncRecordID(req.params["account_id"])
 	if !ok {
-		s.handWriteToRails(w, r)
+		s.refuseUnreadable(w)
 		return nil, false
 	}
 	uuid, isUUID := railsUUID(id)
@@ -62,7 +59,7 @@ func (s *Server) syncTargets(w http.ResponseWriter, r *http.Request, req *writeR
 }
 
 // syncRecordID is the id find takes from a param: its to_s, for the values
-// whose to_s Go spells; a list or hash (find of several) goes to Rails.
+// that have one; a list or hash is refused.
 func syncRecordID(value any) (string, bool) {
 	switch value.(type) {
 	case []any, map[string]any:
@@ -89,10 +86,6 @@ func (s *Server) destroyBankConnectionSync(w http.ResponseWriter, r *http.Reques
 func (s *Server) createTargetedSync(w http.ResponseWriter, r *http.Request, req *writeRequest, bankConnectionID any, byConnection bool) {
 	targets, ok := s.syncTargets(w, r, req, bankConnectionID, byConnection)
 	if !ok {
-		return
-	}
-	if s.jobs == nil {
-		s.handWriteToRails(w, r)
 		return
 	}
 	ctx := r.Context()
@@ -128,69 +121,15 @@ func (s *Server) syncTargetLater(ctx context.Context, current *Current, target s
 	return s.enqueueSyncJobs(ctx, current, []string{syncID})
 }
 
-// destroyTargetedSync is SyncsController#destroy for a bank connection or
-// an account: Sync#request_cancel! on each visible sync. Rails answers what
-// the family's cancel leaves to it (a sync with a parent, a requested full
-// resync).
+// destroyTargetedSync stops the syncs of a bank connection or an account.
 func (s *Server) destroyTargetedSync(w http.ResponseWriter, r *http.Request, req *writeRequest, bankConnectionID any, byConnection bool) {
 	targets, ok := s.syncTargets(w, r, req, bankConnectionID, byConnection)
 	if !ok {
 		return
 	}
-	ctx := r.Context()
-	now := railsNow()
-	err := s.inTx(ctx, func(q *store.Queries) error {
-		cancelled := false
-		for _, target := range targets {
-			trees, err := visibleSyncTreesOf(ctx, q, target, now)
-			if err != nil {
-				return err
-			}
-			for _, tree := range trees {
-				if err := cancelSync(ctx, q, tree, now); err != nil {
-					return err
-				}
-				cancelled = true
-			}
-		}
-		if !cancelled {
-			return nil
-		}
-		err := q.TouchFamilySyncActivity(ctx, store.TouchFamilySyncActivityParams{ID: req.current.Family.ID, Now: pgTimestamp(now)})
-		if err != nil {
-			return fmt.Errorf("touch family: %w", err)
-		}
-		return nil
-	})
-	if s.writeFailed(w, r, err) {
+	if err := s.cancelSyncs(r.Context(), targets); err != nil {
+		internalError(w, r, err)
 		return
 	}
 	s.renderTargetedSync(w, r, req.current, targets)
-}
-
-// visibleSyncTreesOf is syncable.syncs.visible with everything below each;
-// errLeaveToRails when cancelling one does more than Go reproduces.
-func visibleSyncTreesOf(ctx context.Context, q *store.Queries, target syncable, now time.Time) ([]*syncNode, error) {
-	rows, err := q.VisibleSyncsOf(ctx, store.VisibleSyncsOfParams{
-		SyncableType: target.Type, SyncableID: target.ID, VisibleAfter: pgTimestamp(now.Add(-syncVisibleFor)),
-	})
-	if err != nil {
-		return nil, fmt.Errorf("visible syncs: %w", err)
-	}
-	trees := make([]*syncNode, 0, len(rows))
-	for _, row := range rows {
-		if row.ParentID != nil || row.FullResyncRequested {
-			return nil, errLeaveToRails
-		}
-		descendants, err := q.SyncDescendants(ctx, &row.ID)
-		if err != nil {
-			return nil, fmt.Errorf("sync descendants: %w", err)
-		}
-		tree, ok := buildSyncTree(row.ID, deref(row.Status), descendants)
-		if !ok {
-			return nil, errLeaveToRails
-		}
-		trees = append(trees, tree)
-	}
-	return trees, nil
 }

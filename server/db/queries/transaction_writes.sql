@@ -133,11 +133,7 @@ WHERE accounts.family_id = @family_id
 -- name: DestroyEntryFacts :one
 SELECT
   e.id, e.entryable_type, e.entryable_id,
-  ARRAY(SELECT ce.id FROM entries ce WHERE ce.parent_entry_id = e.id ORDER BY ce.id)::uuid[] AS child_ids,
-  EXISTS (
-    SELECT 1 FROM active_storage_attachments asa
-    WHERE asa.record_type = 'Transaction' AND asa.record_id = e.entryable_id
-  )::boolean AS has_attachments
+  ARRAY(SELECT ce.id FROM entries ce WHERE ce.parent_entry_id = e.id ORDER BY ce.id)::uuid[] AS child_ids
 FROM entries e
 WHERE e.id = @id;
 

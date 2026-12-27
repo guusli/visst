@@ -9,7 +9,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/guusli/visst/server/internal/balance"
-	"github.com/guusli/visst/server/internal/railsjobs"
+	"github.com/guusli/visst/server/internal/jobs"
 	"github.com/guusli/visst/server/internal/store"
 )
 
@@ -107,22 +107,15 @@ func (l *lifecycle) familyPostSync(ctx context.Context, familyID string) error {
 		return err
 	}
 	l.backfillProviderMerchantLogos(ctx, familyID)
-	return l.enqueueRailsJob(ctx, "CategorizeTransactionsJob", time.Time{}, railsjobs.Record("Family", familyID))
+	return l.enqueueFamilyJob(ctx, jobs.CategorizeNew, time.Time{}, familyID)
 }
 
-// enqueueRailsJob is perform_later of a job Rails' worker runs, in the
-// zone the run is in, once the transaction commits.
-func (l *lifecycle) enqueueRailsJob(ctx context.Context, class string, runAt time.Time, args ...any) error {
-	queue, ok := railsjobs.QueueFor(class)
-	if !ok {
-		return fmt.Errorf("no queue known for %s", class)
-	}
-	job := railsjobs.Job{Class: class, Queue: queue, Args: args, Timezone: l.zone.Name, RunAt: runAt}
+// enqueueFamilyJob enqueues a job for the family, in the zone the run is in,
+// once the transaction commits.
+func (l *lifecycle) enqueueFamilyJob(ctx context.Context, class string, runAt time.Time, familyID string) error {
+	job := jobs.Job{Class: class, Args: jobs.FamilyArgs{FamilyID: familyID}, Timezone: l.zone.Name, RunAt: runAt}
 	return l.s.afterCommitOnce(ctx, "", func(ctx context.Context) error {
-		if _, err := l.config.RailsJobs.Enqueue(ctx, job); err != nil {
-			return fmt.Errorf("enqueue %s: %w", class, err)
-		}
-		return nil
+		return l.config.Jobs.Enqueue(ctx, job)
 	})
 }
 

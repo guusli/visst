@@ -30,20 +30,6 @@ func (p permission) shared() bool { return p != "" }
 
 var transferKinds = []string{"funds_movement", "cc_payment", "loan_payment"}
 
-// entryRoute serves a path with a transaction entry's id once signed in.
-// An id with a dot holds Rails' format suffix, so Rails routes it itself,
-// before it checks the session.
-func (s *Server) entryRoute(next http.HandlerFunc) http.Handler {
-	authenticated := s.authenticated(next)
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.Contains(r.PathValue("id"), ".") && s.rails != nil {
-			s.rails.ServeHTTP(w, r)
-			return
-		}
-		authenticated.ServeHTTP(w, r)
-	})
-}
-
 // requestedEntry is TransactionJson#entry: the transaction entry with the
 // path's id among Current.accessible_entries, or a 404.
 func (s *Server) requestedEntry(w http.ResponseWriter, r *http.Request) (store.TransactionEntryRow, bool) {

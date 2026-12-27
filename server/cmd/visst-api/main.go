@@ -23,7 +23,6 @@ import (
 	"github.com/guusli/visst/server/internal/exchangerates"
 	"github.com/guusli/visst/server/internal/jobqueue"
 	"github.com/guusli/visst/server/internal/railscompat"
-	"github.com/guusli/visst/server/internal/railsjobs"
 	"github.com/guusli/visst/server/internal/scheduler"
 	"github.com/guusli/visst/server/internal/syncs"
 	"github.com/guusli/visst/server/internal/webauthn"
@@ -72,14 +71,6 @@ func run() error {
 		return runCommand(ctx, args, pool, cookies, decryptor)
 	}
 
-	jobs, err := newJobs(os.Getenv("REDIS_URL"))
-	if err != nil {
-		return err
-	}
-	if jobs != nil {
-		defer jobs.Close()
-	}
-
 	bankingHTTP, err := enablebanking.HTTPClientFromEnv(os.Getenv)
 	if err != nil {
 		return err
@@ -88,23 +79,28 @@ func run() error {
 	itemImporter := &ebimport.ItemImporter{Options: ebimport.Options{
 		Client:      banking,
 		Decryptor:   decryptor,
-		Jobs:        jobs,
 		ConsentDays: int(consentDays(os.Getenv("ENABLE_BANKING_CONSENT_DAYS"))),
 	}}
 	var server *api.Server
-	goJobs, worker, err := newGoJobs(ctx, pool, jobs, func(ctx context.Context) (string, int, error) { return server.BrandFetch(ctx) }, itemImporter)
+	queue, worker, err := newJobs(ctx, pool, func(ctx context.Context) (string, int, error) { return server.BrandFetch(ctx) }, itemImporter)
 	if err != nil {
 		return err
 	}
-	cron, err := newScheduler(ctx, pool, jobs, goJobs, func(ctx context.Context) (scheduler.Settings, error) { return server.ScheduleSettings(ctx) })
-	if err != nil {
+	itemImporter.Options.Jobs = queue
+	if err := scheduler.EnsureSchema(ctx, pool); err != nil {
 		return err
 	}
+	cron := scheduler.New(scheduler.Config{
+		Pool:     pool,
+		Enqueuer: queue,
+		Settings: func(ctx context.Context) (scheduler.Settings, error) { return server.ScheduleSettings(ctx) },
+		ZoneName: api.ScheduleZoneName,
+	})
 	frontend, err := frontendFiles(os.Getenv("FRONTEND_DIR"))
 	if err != nil {
 		return err
 	}
-	server = api.NewServer(pool, cookies, decryptor, jobs, api.Config{
+	server = api.NewServer(pool, cookies, decryptor, api.Config{
 		Frontend:                 frontend,
 		SelfHosted:               os.Getenv("SELF_HOSTED") == "true" || os.Getenv("SELF_HOSTING_ENABLED") == "true",
 		SecureCookies:            os.Getenv("RAILS_ASSUME_SSL") != "false" && os.Getenv("RAILS_FORCE_SSL") != "false",
@@ -113,131 +109,42 @@ func run() error {
 		EnableBanking:            banking,
 		BankAuthorizer:           itemImporter,
 		EnableBankingConsentDays: consentDays(os.Getenv("ENABLE_BANKING_CONSENT_DAYS")),
-		SyncJobs:                 syncJobs(goJobs),
+		Jobs:                     queue,
 	})
-	rails, err := railsProxy(os.Getenv("RAILS_URL"))
-	if err != nil {
-		return err
-	}
-	if worker != nil {
-		return serveWithJobs(ctx, envOr("ADDR", ":3001"), server.Handler(rails), worker, cron)
-	}
-	return serve(ctx, envOr("ADDR", ":3001"), server.Handler(rails))
+	return serveWithJobs(ctx, envOr("ADDR", ":3001"), server.Handler(), worker, cron)
 }
 
-// newGoJobs sets up Go's job runner when GO_JOBS is on (1 or true): the
-// writes' sync jobs then go on Go's queue, in the app database, and run in
-// this process, Enable Banking item syncs included (itemImporter). Off by
-// default: they go to Rails' Sidekiq as before.
-func newGoJobs(ctx context.Context, pool *pgxpool.Pool, rails *railsjobs.Client, brandFetch syncs.BrandFetch, itemImporter *ebimport.ItemImporter) (*jobqueue.Router, *jobqueue.Worker, error) {
-	if !railsBoolEnv("GO_JOBS", false) {
-		handBackGoJobs(ctx, pool, rails)
-		return nil, nil, nil
-	}
-	if rails == nil {
-		return nil, nil, errors.New("GO_JOBS needs REDIS_URL: syncs Go cannot run are handed to Rails' Sidekiq")
-	}
+// newJobs sets up the job queue, in the app's database, and the worker that
+// runs its jobs in this process.
+func newJobs(ctx context.Context, pool *pgxpool.Pool, brandFetch syncs.BrandFetch, itemImporter *ebimport.ItemImporter) (*jobqueue.Queue, *jobqueue.Worker, error) {
 	if err := jobqueue.EnsureSchema(ctx, pool); err != nil {
 		return nil, nil, err
 	}
-	concurrency, err := strconv.Atoi(envOr("GO_JOBS_CONCURRENCY", "1"))
+	concurrency, err := strconv.Atoi(envOr("JOBS_CONCURRENCY", "1"))
 	if err != nil {
-		return nil, nil, fmt.Errorf("GO_JOBS_CONCURRENCY: %w", err)
+		return nil, nil, fmt.Errorf("JOBS_CONCURRENCY: %w", err)
 	}
-	router, worker := jobqueue.New(pool, rails, syncs.Config{
+	queue, worker := jobqueue.New(pool, syncs.Config{
 		Zones:                 api.FamilyZone,
 		ExchangeRateTolerance: syncs.ExchangeRateToleranceFromEnv(os.Getenv("TRANSFER_MATCH_EXCHANGE_RATE_TOLERANCE")),
 		BrandFetch:            brandFetch,
 		ItemImporter:          itemImporter,
 		ExchangeRates:         &exchangerates.Service{BaseURL: exchangerates.BaseURLFromEnv(os.Getenv)},
 	}, jobqueue.WorkerConfig{Concurrency: concurrency})
-	// A sync the import creates (set_current_balance's account sync) goes
-	// where the router sends it, as SyncJob.perform_later would.
-	itemImporter.Options.SyncJobs = router
-	slog.Info("GO_JOBS is on: sync jobs run in Go", "concurrency", concurrency)
-	return router, worker, nil
+	return queue, worker, nil
 }
 
-// syncJobs is the router as api.SyncJobs: nil (Sidekiq for everything)
-// without GO_JOBS.
-func syncJobs(router *jobqueue.Router) api.SyncJobs {
-	if router == nil {
-		return nil
-	}
-	return router
-}
-
-// newScheduler sets up Go's cron when GO_JOBS is on and GO_SCHEDULER is
-// not off: it takes the scheduled jobs over from sidekiq-cron (disabling
-// them there) and enqueues them on time. Otherwise it gives any jobs Go
-// took over back to sidekiq-cron, enabled as they were.
-func newScheduler(ctx context.Context, pool *pgxpool.Pool, rails *railsjobs.Client, router *jobqueue.Router, settings func(context.Context) (scheduler.Settings, error)) (*scheduler.Scheduler, error) {
-	if rails == nil {
-		return nil, nil
-	}
-	if router == nil || !railsBoolEnv("GO_SCHEDULER", true) {
-		releaseSchedule(ctx, rails)
-		return nil, nil
-	}
-	if err := scheduler.EnsureSchema(ctx, pool); err != nil {
-		return nil, err
-	}
-	slog.Info("GO_JOBS is on: Go runs the scheduled jobs", "jobs", scheduler.OwnedNames())
-	return scheduler.New(scheduler.Config{
-		Pool:        pool,
-		Redis:       rails.Redis(),
-		Enqueuer:    router,
-		Settings:    settings,
-		ZoneName:    api.ScheduleZoneName,
-		GracePeriod: scheduler.GracePeriodFromEnv(os.Getenv("SIDEKIQ_CRON_GRACE_PERIOD_SECONDS")),
-	}), nil
-}
-
-// releaseSchedule gives the scheduled jobs a GO_JOBS run took over back to
-// sidekiq-cron. A failure is logged: Sidekiq's cron jobs stay disabled
-// until the next start, or until enabled in Sidekiq's web UI.
-func releaseSchedule(ctx context.Context, rails *railsjobs.Client) {
-	enabled, err := scheduler.Release(ctx, rails.Redis())
-	if err != nil {
-		slog.Error("give the scheduled jobs back to sidekiq-cron", "err", err)
-		return
-	}
-	if enabled > 0 {
-		slog.Info("scheduled jobs given back to sidekiq-cron", "enabled", enabled)
-	}
-}
-
-// handBackGoJobs gives the jobs a GO_JOBS run left on Go's queue to
-// Sidekiq, so turning GO_JOBS off strands no sync. A failure is logged:
-// the jobs stay and the next start tries again.
-func handBackGoJobs(ctx context.Context, pool *pgxpool.Pool, rails *railsjobs.Client) {
-	if rails == nil {
-		return
-	}
-	moved, err := jobqueue.HandBack(ctx, pool, rails)
-	if err != nil {
-		slog.Error("hand Go's queued jobs to Sidekiq", "handed", moved, "error", err)
-		return
-	}
-	if moved > 0 {
-		slog.Info("GO_JOBS is off: Go's queued jobs handed to Sidekiq", "jobs", moved)
-	}
-}
-
-// serveWithJobs serves and runs the job worker and the scheduler (when
-// set) until ctx ends.
+// serveWithJobs serves the app, works the queue and keeps the schedule until
+// ctx ends.
 func serveWithJobs(ctx context.Context, addr string, handler http.Handler, worker *jobqueue.Worker, cron *scheduler.Scheduler) error {
+	ctx, stop := context.WithCancel(ctx)
+	defer stop()
 	workerErr := make(chan error, 1)
 	go func() { workerErr <- worker.Run(ctx) }()
 	cronErr := make(chan error, 1)
-	go func() {
-		if cron == nil {
-			cronErr <- nil
-			return
-		}
-		cronErr <- cron.Run(ctx)
-	}()
+	go func() { cronErr <- cron.Run(ctx) }()
 	serveErr := serve(ctx, addr, handler)
+	stop()
 	return errors.Join(serveErr, <-workerErr, <-cronErr)
 }
 
@@ -251,16 +158,6 @@ func newDecryptor(secretKeyBase string) (*railscompat.Decryptor, error) {
 		primary, deterministic, salt = railscompat.DerivedEncryptionKeys(secretKeyBase)
 	}
 	return railscompat.NewDecryptor(primary, deterministic, salt)
-}
-
-// newJobs connects to the Sidekiq Redis Rails uses. Without REDIS_URL Go
-// enqueues nothing, and writes that enqueue jobs are left to Rails.
-func newJobs(redisURL string) (*railsjobs.Client, error) {
-	if redisURL == "" {
-		slog.Info("REDIS_URL is not set: writes that enqueue jobs go to Rails")
-		return nil, nil
-	}
-	return railsjobs.New(redisURL)
 }
 
 func serve(ctx context.Context, addr string, handler http.Handler) error {

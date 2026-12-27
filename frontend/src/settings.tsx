@@ -3,13 +3,11 @@ import { type FormEvent, type ReactNode, useState } from "react";
 import {
   type PeriodKey,
   useAddPasskey,
-  useDeleteMe,
   useDeletePasskey,
   useMe,
   usePasskeys,
   useSaveMe,
   useSavePassword,
-  useSavePicture,
   useSignOut,
 } from "./api";
 import { LabelSettings } from "./labels";
@@ -80,38 +78,16 @@ export function SettingsPage({ section }: { section?: string }) {
 function ProfileSettings() {
   const me = useMe().data;
   const save = useSaveMe();
-  const picture = useSavePicture();
   const signOut = useSignOut();
   if (!me) return null;
 
-  const error = save.error ?? picture.error ?? signOut.error;
+  const error = save.error ?? signOut.error;
 
   return (
     <>
       {error && <ErrorMessage error={error} />}
       <Card title="Profile">
         <div className="space-y-4">
-          <div className="flex items-center gap-4">
-            <Picture url={me.picture_url} name={me.name} className="size-14" />
-            <Field label="Picture (JPEG or PNG, up to 10 MB)">
-              <input
-                type="file"
-                accept="image/jpeg,image/png"
-                className="block w-full text-primary text-sm"
-                disabled={picture.isPending}
-                onChange={({ target }) => {
-                  const file = target.files?.[0];
-                  if (file) picture.mutate(file);
-                  target.value = "";
-                }}
-              />
-            </Field>
-            {me.picture_url && (
-              <button type="button" className="control" disabled={picture.isPending} onClick={() => picture.mutate(null)}>
-                Remove
-              </button>
-            )}
-          </div>
           <div className="grid gap-4 sm:grid-cols-2">
             <Field label="First name">
               <SavedInput value={me.first_name ?? ""} autoComplete="given-name" onSave={(first_name) => save.mutate({ first_name })} />
@@ -123,19 +99,6 @@ function ProfileSettings() {
           <Field label="Email, which you sign in with">
             <SavedInput type="email" required value={me.email} autoComplete="email" onSave={(email) => save.mutate({ email })} />
           </Field>
-          {me.unconfirmed_email && (
-            <p className="text-secondary text-sm">
-              Open the link sent to {me.unconfirmed_email} to start using it.{" "}
-              <button
-                type="button"
-                className="font-medium text-primary underline"
-                disabled={save.isPending}
-                onClick={() => me.unconfirmed_email && save.mutate({ email: me.unconfirmed_email })}
-              >
-                Send it again
-              </button>
-            </p>
-          )}
         </div>
       </Card>
 
@@ -170,25 +133,10 @@ function ProfileSettings() {
       <PasswordForm />
       <Passkeys />
 
-      <Card title="Leave">
-        <div className="space-y-4">
-          <button type="button" className="control w-full" disabled={signOut.isPending} onClick={() => signOut.mutate()}>
-            Sign out
-          </button>
-          <DeleteMe email={me.email} />
-        </div>
-      </Card>
+      <button type="button" className="control w-full" disabled={signOut.isPending} onClick={() => signOut.mutate()}>
+        Sign out
+      </button>
     </>
-  );
-}
-
-export function Picture({ url, name, className }: { url: string | null; name: string; className: string }) {
-  return url ? (
-    <img src={url} alt="" className={`${className} shrink-0 rounded-full object-cover`} />
-  ) : (
-    <span aria-hidden className={`${className} flex shrink-0 items-center justify-center rounded-full bg-surface-inset text-secondary text-sm`}>
-      {name.charAt(0).toUpperCase()}
-    </span>
   );
 }
 
@@ -293,35 +241,5 @@ function Passkeys() {
         )}
       </div>
     </Card>
-  );
-}
-
-function DeleteMe({ email }: { email: string }) {
-  const remove = useDeleteMe();
-  const [typed, setTyped] = useState("");
-
-  return (
-    <details>
-      <summary className="cursor-pointer text-secondary text-sm">Delete my user</summary>
-      <form
-        className="mt-2 space-y-2"
-        onSubmit={(event) => {
-          event.preventDefault();
-          remove.mutate();
-        }}
-      >
-        {remove.error && <ErrorMessage error={remove.error} />}
-        <p className="text-sm">
-          If you're the only one in the household, every account and transaction is deleted too. Otherwise your accounts go to an admin. This can't be
-          undone.
-        </p>
-        <Field label={`Type ${email} to confirm`}>
-          <input className="control w-full" autoComplete="off" value={typed} onChange={({ target }) => setTyped(target.value)} />
-        </Field>
-        <button type="submit" className="control w-full text-destructive disabled:opacity-50" disabled={typed.trim() !== email || remove.isPending}>
-          Delete my user
-        </button>
-      </form>
-    </details>
   );
 }

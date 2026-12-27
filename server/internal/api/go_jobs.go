@@ -5,19 +5,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/guusli/visst/server/internal/railsjobs"
 	"github.com/guusli/visst/server/internal/syncs"
 )
-
-// SyncJobs is Go's own job queue (GO_JOBS=1): it runs the jobs the writes
-// enqueue whose class it runs, or hands each one to Rails' Sidekiq when Go
-// cannot run it.
-type SyncJobs interface {
-	// Enqueue is perform_later of any class: Go's queue or Sidekiq.
-	Enqueue(ctx context.Context, job railsjobs.Job) (railsjobs.Enqueued, error)
-	EnqueueSyncJob(ctx context.Context, syncID, timezone string) error
-	EnqueueEntryScheduledSyncJob(ctx context.Context, entryID, accountID string, runAt time.Time, timezone string) error
-}
 
 // FamilyZone is family.resolved_time_zone for the job runner: the zone,
 // the name jobs enqueued in it carry, and whether ActiveSupport knows it.

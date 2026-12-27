@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -15,7 +14,6 @@ import (
 
 var (
 	userEditRequestFields = []string{"name", "date", "amount", "notes", "excluded", "one_time", "category_id", "merchant_id"}
-	userEditEntryFields   = []string{"name", "date", "amount", "notes", "excluded"}
 	// Entry::DESCRIPTIVE_ATTRIBUTES and DESCRIPTIVE_TRANSACTION_ATTRIBUTES.
 	descriptiveEntryFields       = []string{"name", "notes"}
 	descriptiveTransactionFields = []string{"category_id", "merchant_id"}
@@ -39,10 +37,6 @@ func (s *Server) updateTransaction(w http.ResponseWriter, r *http.Request, req *
 		return
 	}
 	details, err := s.transactionDetails(ctx, current, entry)
-	if errors.Is(err, errLeaveToRails) {
-		s.handWriteToRails(w, r)
-		return
-	}
 	if err != nil {
 		internalError(w, r, err)
 		return
@@ -130,9 +124,6 @@ func (s *Server) saveUserEdit(ctx context.Context, queries *store.Queries, curre
 		return nil, err
 	}
 	mark := clearedMarkSave(edit, transaction, entryChanged, entry.userModified)
-	if mark == markRaises {
-		return nil, errLeaveToRails
-	}
 	if edit.changes.has("excluded") {
 		if err := queries.ClearAutoExcludedPendingMark(ctx, transaction.id); err != nil {
 			return nil, fmt.Errorf("clear auto-excluded mark: %w", err)
@@ -179,14 +170,12 @@ func (s *Server) saveUserEdit(ctx context.Context, queries *store.Queries, curre
 // clearedMarkSave is when the loaded transaction's extra, left changed by
 // Entry#clear_auto_excluded_pending_mark, gets saved. The entryable autosave
 // runs before that callback, so the entry's next save carries it: the lock
-// of its changed fields, else marking it user-modified. Before either,
-// merge_tag_changes! calls lock! on the changed transaction, which raises.
+// of its changed fields, else marking it user-modified.
 type clearedMarkState int
 
 const (
 	markUntouched clearedMarkState = iota
 	markSavedByEntryLock
-	markRaises
 	markSavedByUserModified
 )
 
@@ -196,8 +185,6 @@ func clearedMarkSave(edit userEdit, transaction *transactionEdit, entryChanged [
 		return markUntouched
 	case len(entryChanged) > 0:
 		return markSavedByEntryLock
-	case edit.tagsChanged():
-		return markRaises
 	case !userModified:
 		return markSavedByUserModified
 	default:
@@ -269,10 +256,6 @@ func (s *Server) unlockTransaction(w http.ResponseWriter, r *http.Request, req *
 		return
 	}
 	if _, err := s.transactionDetails(ctx, current, entry); err != nil {
-		if errors.Is(err, errLeaveToRails) {
-			s.handWriteToRails(w, r)
-			return
-		}
 		internalError(w, r, err)
 		return
 	}

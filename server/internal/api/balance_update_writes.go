@@ -35,8 +35,8 @@ func (s *Server) createBalanceUpdate(w http.ResponseWriter, r *http.Request, req
 	if s.writeFailed(w, r, err) {
 		return
 	}
-	if s.jobs == nil || row.Currency == nil || !knownAccountable(row.AccountableType) {
-		s.handWriteToRails(w, r)
+	if row.Currency == nil || !knownAccountable(row.AccountableType) {
+		s.refuseUnreadable(w)
 		return
 	}
 	account := valuationAccount{ID: row.ID, AccountableType: *row.AccountableType, Currency: *row.Currency}
@@ -129,8 +129,8 @@ func (s *Server) updateBalanceUpdate(w http.ResponseWriter, r *http.Request, req
 		return
 	}
 	reconciles := !change.date.Equal(entry.Date.Time) || !change.amount.Equal(entry.Amount)
-	if reconciles && (s.jobs == nil || row.AccountCurrency == nil || !knownAccountable(row.AccountableType)) {
-		s.handWriteToRails(w, r)
+	if reconciles && (row.AccountCurrency == nil || !knownAccountable(row.AccountableType)) {
+		s.refuseUnreadable(w)
 		return
 	}
 	var syncIDs []string
@@ -234,8 +234,8 @@ func (s *Server) destroyBalanceUpdate(w http.ResponseWriter, r *http.Request, re
 		writeError(w, http.StatusUnprocessableEntity, msgOpeningBalance)
 		return
 	}
-	if s.jobs == nil || row.HasChildren {
-		s.handWriteToRails(w, r)
+	if row.HasChildren {
+		s.refuseUnreadable(w)
 		return
 	}
 	err := s.inTx(ctx, func(q *store.Queries) error { return destroyValuationEntry(ctx, q, row) })

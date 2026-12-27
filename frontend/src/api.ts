@@ -104,7 +104,6 @@ export const useSharing = (account_id: string) =>
 
 const categoriesQuery = { queryKey: ["categories"], queryFn: () => unwrap(client.GET("/categories")) };
 export const useCategories = () => useQuery({ ...categoriesQuery, select: ({ categories }) => categories });
-export const useCategoriesLocked = () => useQuery({ ...categoriesQuery, select: ({ locked }) => locked }).data ?? false;
 
 export const useDashboard = (query: DashboardQuery) =>
   useQuery({
@@ -226,34 +225,6 @@ export function useTransfer(id: string) {
   });
 }
 
-export const attachmentUrl = (transactionId: string, attachmentId: string) =>
-  `/api/v1/transactions/${transactionId}/attachments/${attachmentId}`;
-
-export function useAttach(id: string) {
-  return useMutation({
-    mutationFn: async (files: File[]) => {
-      const form = new FormData();
-      for (const file of files) form.append("attachments[]", file);
-      return unwrap(
-        client.POST("/transactions/{id}/attachments", {
-          params: { path: { id }, header: await csrfHeader() },
-          body: { "attachments[]": [] },
-          bodySerializer: () => form,
-        }),
-      );
-    },
-    onSuccess: (saved) => queryClient.setQueryData(["transaction", id], saved),
-  });
-}
-
-export function useDeleteAttachment(id: string) {
-  return useMutation({
-    mutationFn: async (attachment_id: string) =>
-      unwrap(client.DELETE("/transactions/{id}/attachments/{attachment_id}", { params: { path: { id, attachment_id }, header: await csrfHeader() } })),
-    onSuccess: (saved) => queryClient.setQueryData(["transaction", id], saved),
-  });
-}
-
 export const useDuplicateCandidates = (id: string) =>
   useQuery({
     queryKey: ["transaction", id, "duplicate candidates"],
@@ -312,18 +283,6 @@ export function useUpdateAccount(id: string) {
   });
 }
 
-export function useDeleteAccount(id: string) {
-  return useMutation({
-    mutationFn: async () => {
-      const { error, response } = await client.DELETE("/accounts/{id}", { params: { path: { id }, header: await csrfHeader() } });
-      if (!response.ok) await unwrap(Promise.resolve({ error, response }));
-    },
-    onSuccess: () => {
-      for (const key of ["transactions", "dashboard", "accounts"]) queryClient.invalidateQueries({ queryKey: [key] });
-    },
-  });
-}
-
 export function useShareAccount(account_id: string) {
   return useMutation({
     scope: { id: "sharing" },
@@ -360,39 +319,17 @@ export type LabelFields = { name: string; color?: string; icon?: string; parent_
 // Categories, tags and merchants show up in nearly everything.
 const refreshAll = () => queryClient.invalidateQueries({ predicate: ({ queryKey }) => queryKey[0] !== "me" });
 
-// Without an id it adds a new one. `logo` is a new file, or null to remove the uploaded one.
+// Without an id it adds a new one.
 export function useSaveLabel(kind: Label) {
   return useMutation({
-    mutationFn: async ({ id, fields, logo }: { id?: string; fields: LabelFields; logo?: File | null }) => {
+    mutationFn: async ({ id, fields }: { id?: string; fields: LabelFields }) => {
       const header = await csrfHeader();
-      const saved = id
-        ? await unwrap(client.PATCH(`/${kind}/{id}`, { params: { path: { id }, header }, body: fields }))
-        : await unwrap(client.POST(`/${kind}`, { params: { header }, body: fields }));
-      if (logo === undefined) return;
-
-      const params = { path: { id: saved.id }, header };
-      const form = new FormData();
-      if (logo) form.append("logo", logo);
-      try {
-        await (logo
-          ? unwrap(client.PUT("/merchants/{id}/logo", { params, body: { logo: "" }, bodySerializer: () => form }))
-          : unwrap(client.DELETE("/merchants/{id}/logo", { params })));
-      } catch (error) {
-        throw new LogoError(error instanceof Error ? error.message : String(error), saved.id);
-      }
+      return id
+        ? unwrap(client.PATCH(`/${kind}/{id}`, { params: { path: { id }, header }, body: fields }))
+        : unwrap(client.POST(`/${kind}`, { params: { header }, body: fields }));
     },
     onSettled: refreshAll,
   });
-}
-
-// The rest was saved, under this id, so trying again must not add it twice.
-export class LogoError extends Error {
-  constructor(
-    message: string,
-    readonly id: string,
-  ) {
-    super(`Everything but the logo was saved. ${message}`);
-  }
 }
 
 export function useDeleteLabel(kind: Label) {
@@ -447,18 +384,6 @@ export const useSaveMe = () =>
     onSuccess: showMe,
   });
 
-export const useSavePicture = () =>
-  useMutation({
-    mutationFn: async (picture: File | null) => {
-      const params = { header: await csrfHeader() };
-      if (!picture) return unwrap(client.DELETE("/me/picture", { params }));
-      const form = new FormData();
-      form.append("picture", picture);
-      return unwrap(client.PUT("/me/picture", { params, body: { picture: "" }, bodySerializer: () => form }));
-    },
-    onSuccess: showMe,
-  });
-
 export const useSavePassword = () =>
   useMutation({
     mutationFn: async (body: { password: string; current_password: string }) =>
@@ -501,9 +426,6 @@ export const useAcceptInvitation = () =>
 
 export const useSignOut = () =>
   useMutation({ mutationFn: async () => unwrapEmpty(client.DELETE("/session", { params: { header: await csrfHeader() } })), onSuccess: toSignIn });
-
-export const useDeleteMe = () =>
-  useMutation({ mutationFn: async () => unwrapEmpty(client.DELETE("/me", { params: { header: await csrfHeader() } })), onSuccess: toSignIn });
 
 export const usePasskeys = () =>
   useQuery({ queryKey: ["passkeys"], queryFn: async () => (await unwrap(client.GET("/me/passkeys"))).passkeys });

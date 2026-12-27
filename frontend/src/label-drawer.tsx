@@ -1,5 +1,5 @@
 import { type FormEvent, useState } from "react";
-import { type Label, LogoError, useDeleteLabel, useMergeLabels, useSaveLabel } from "./api";
+import { type Label, useDeleteLabel, useMergeLabels, useSaveLabel } from "./api";
 import { CATEGORY_ICONS } from "./icons";
 import { type LabelItem, SINGULAR } from "./labels";
 import { COLORS, shownColor } from "./palette";
@@ -20,7 +20,6 @@ export function LabelDrawer({ kind, item, items, onClose }: { kind: Label; item?
   const [icon, setIcon] = useState(category?.icon ?? "");
   const [parentId, setParentId] = useState(category?.parent_id ?? "");
   const [website, setWebsite] = useState(merchant?.website_url ?? "");
-  const [logo, setLogo] = useState<File | null>();
 
   const singular = SINGULAR[kind];
   const fromBank = merchant && !merchant.own;
@@ -32,7 +31,7 @@ export function LabelDrawer({ kind, item, items, onClose }: { kind: Label; item?
     event.preventDefault();
     save.mutate(
       {
-        id: item?.id ?? (save.error instanceof LogoError ? save.error.id : undefined),
+        id: item?.id,
         fields: {
           name,
           // One from a bank has no color, and sending it would make it your own.
@@ -40,7 +39,6 @@ export function LabelDrawer({ kind, item, items, onClose }: { kind: Label; item?
           ...(kind === "categories" && { parent_id: parentId || null, ...(icon && icon !== category?.icon && { icon }) }),
           ...(kind === "merchants" && { website_url: website.trim() || null }),
         },
-        logo,
       },
       { onSuccess: onClose },
     );
@@ -74,25 +72,6 @@ export function LabelDrawer({ kind, item, items, onClose }: { kind: Label; item?
           <Field label="Website, used to find a logo">
             <input className="control w-full" placeholder="example.com" value={website} onChange={({ target }) => setWebsite(target.value)} />
           </Field>
-        )}
-
-        {kind === "merchants" && !fromBank && (
-          <div className="space-y-2">
-            <Field label="Logo (JPEG, PNG or WebP, up to 5 MB)">
-              <input
-                type="file"
-                accept="image/jpeg,image/png,image/webp"
-                className="block w-full text-primary text-sm"
-                onChange={({ target }) => setLogo(target.files?.[0])}
-              />
-            </Field>
-            {merchant?.uploaded_logo && (
-              <label className="flex items-center gap-2 text-sm">
-                <input type="checkbox" className="size-4" checked={logo === null} onChange={({ target }) => setLogo(target.checked ? null : undefined)} />
-                Remove the uploaded logo
-              </label>
-            )}
-          </div>
         )}
 
         {!fromBank &&

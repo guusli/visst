@@ -3,12 +3,10 @@ package api
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"slices"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -90,13 +88,7 @@ func (s *Server) listBankConnections(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, msgRequireAdmin)
 		return
 	}
-	if r.Header.Get("Forwarded") != "" && s.passToRails(w, r) {
-		return
-	}
 	connections, err := s.bankConnections(r, current)
-	if errors.Is(err, errLeaveToRails) && s.passToRails(w, r) {
-		return
-	}
 	if err != nil {
 		internalError(w, r, err)
 		return
@@ -177,10 +169,7 @@ func (s *Server) newBankConnectionJSON(item store.ListBankConnectionsRow, locati
 	if err != nil {
 		return bankConnectionJSON{}, fmt.Errorf("bank connection %s: %w", item.ID, err)
 	}
-	stats, err := parseSyncStats(item.LatestSyncStats)
-	if err != nil {
-		return bankConnectionJSON{}, err
-	}
+	stats := parseSyncStats(item.LatestSyncStats)
 	syncError := item.LatestSyncError
 	if syncError == nil {
 		syncError = item.ChildSyncError
@@ -224,25 +213,16 @@ func (b bankSession) connectionStatus(now time.Time) string {
 	}
 }
 
-// parseSyncStats reads Sync#sync_stats (serialized with JSON) as Rails
-// does, where the controller treats nil as {}. Anything but an object would
-// make Rails fail, and is left to it.
-func parseSyncStats(raw *string) (map[string]json.RawMessage, error) {
-	if raw == nil || *raw == "" {
-		return map[string]json.RawMessage{}, nil
+// parseSyncStats reads what a sync recorded; none when it is not an object.
+func parseSyncStats(raw *string) map[string]json.RawMessage {
+	stats := map[string]json.RawMessage{}
+	if raw == nil || rubyBlank(*raw) {
+		return stats
 	}
-	trimmed := bytes.TrimSpace([]byte(*raw))
-	if string(trimmed) == "null" {
-		return map[string]json.RawMessage{}, nil
+	if err := json.Unmarshal([]byte(*raw), &stats); err != nil || stats == nil {
+		return map[string]json.RawMessage{}
 	}
-	var stats map[string]json.RawMessage
-	if err := json.Unmarshal(trimmed, &stats); err != nil {
-		return nil, fmt.Errorf("sync stats: %w: %w", errLeaveToRails, err)
-	}
-	if stats == nil {
-		stats = map[string]json.RawMessage{}
-	}
-	return stats, nil
+	return stats
 }
 
 // syncProblems is the problems list of connection_json: the sync error and
@@ -276,9 +256,8 @@ func syncProblems(syncError *string, stats map[string]json.RawMessage) ([]json.R
 	return problems, nil
 }
 
-// syncMessages is BankConnectionsController#messages for the shapes Go
-// renders as Rails does: strings, integers, booleans, nulls and objects with
-// a string or null message, alone or in a list. Others are left to Rails.
+// syncMessages are the messages in a value of the stats: a text, an object
+// with a message, or a list of them.
 func syncMessages(raw json.RawMessage) ([]string, error) {
 	if raw == nil {
 		return nil, nil
@@ -289,31 +268,18 @@ func syncMessages(raw json.RawMessage) ([]string, error) {
 	}
 	details, isList := value.([]any)
 	if !isList {
-		if _, isObject := value.(map[string]any); isObject {
-			return nil, fmt.Errorf("sync stats hash: %w", errLeaveToRails)
-		}
-		if value == nil {
-			return nil, nil
-		}
 		details = []any{value}
 	}
 	messages := []string{}
 	for _, detail := range details {
 		if object, ok := detail.(map[string]any); ok {
-			switch message := object["message"].(type) {
-			case nil:
-			case string:
-				messages = append(messages, message)
-			default:
-				return nil, fmt.Errorf("sync stats message: %w", errLeaveToRails)
-			}
-			continue
+			detail = object["message"]
 		}
-		text, err := rubyToS(detail)
-		if err != nil {
-			return nil, err
+		switch message := detail.(type) {
+		case nil, map[string]any, []any:
+		default:
+			messages = append(messages, fmt.Sprint(message))
 		}
-		messages = append(messages, text)
 	}
 	return messages, nil
 }
@@ -326,23 +292,6 @@ func decodeJSON(raw json.RawMessage) (any, error) {
 		return nil, fmt.Errorf("sync stats: %w", err)
 	}
 	return value, nil
-}
-
-// rubyToS is Object#to_s for the JSON values whose Ruby form Go can spell.
-func rubyToS(value any) (string, error) {
-	switch v := value.(type) {
-	case nil:
-		return "", nil
-	case string:
-		return v, nil
-	case bool:
-		return strconv.FormatBool(v), nil
-	case json.Number:
-		if _, err := strconv.ParseInt(v.String(), 10, 64); err == nil {
-			return v.String(), nil
-		}
-	}
-	return "", fmt.Errorf("sync stats detail %T: %w", value, errLeaveToRails)
 }
 
 // rubyOr is Ruby's `a || b` on JSON values: b when a is missing, null or false.

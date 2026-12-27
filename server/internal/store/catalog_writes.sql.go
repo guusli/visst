@@ -179,11 +179,7 @@ func (q *Queries) FindFamilyCategoryByName(ctx context.Context, arg FindFamilyCa
 }
 
 const findFamilyMerchantByName = `-- name: FindFamilyMerchantByName :one
-SELECT m.id, m.name, m.type, m.family_id, m.color, m.website_url, m.logo_url,
-  EXISTS (
-    SELECT 1 FROM active_storage_attachments asa
-    WHERE asa.record_type = 'Merchant' AND asa.record_id = m.id AND asa.name = 'logo'
-  )::boolean AS uploaded_logo
+SELECT m.id, m.name, m.type, m.family_id, m.color, m.website_url, m.logo_url
 FROM merchants m
 WHERE m.type = 'FamilyMerchant' AND m.family_id = $1 AND m.name = $2
 LIMIT 1
@@ -195,14 +191,13 @@ type FindFamilyMerchantByNameParams struct {
 }
 
 type FindFamilyMerchantByNameRow struct {
-	ID           string
-	Name         string
-	Type         string
-	FamilyID     *string
-	Color        *string
-	WebsiteUrl   *string
-	LogoUrl      *string
-	UploadedLogo bool
+	ID         string
+	Name       string
+	Type       string
+	FamilyID   *string
+	Color      *string
+	WebsiteUrl *string
+	LogoUrl    *string
 }
 
 func (q *Queries) FindFamilyMerchantByName(ctx context.Context, arg FindFamilyMerchantByNameParams) (FindFamilyMerchantByNameRow, error) {
@@ -216,7 +211,6 @@ func (q *Queries) FindFamilyMerchantByName(ctx context.Context, arg FindFamilyMe
 		&i.Color,
 		&i.WebsiteUrl,
 		&i.LogoUrl,
-		&i.UploadedLogo,
 	)
 	return i, err
 }
@@ -295,24 +289,19 @@ func (q *Queries) GetFamilyTag(ctx context.Context, arg GetFamilyTagParams) (Get
 }
 
 const getMerchant = `-- name: GetMerchant :one
-SELECT m.id, m.name, m.type, m.family_id, m.color, m.website_url, m.logo_url,
-  EXISTS (
-    SELECT 1 FROM active_storage_attachments asa
-    WHERE asa.record_type = 'Merchant' AND asa.record_id = m.id AND asa.name = 'logo'
-  )::boolean AS uploaded_logo
+SELECT m.id, m.name, m.type, m.family_id, m.color, m.website_url, m.logo_url
 FROM merchants m
 WHERE m.id = $1
 `
 
 type GetMerchantRow struct {
-	ID           string
-	Name         string
-	Type         string
-	FamilyID     *string
-	Color        *string
-	WebsiteUrl   *string
-	LogoUrl      *string
-	UploadedLogo bool
+	ID         string
+	Name       string
+	Type       string
+	FamilyID   *string
+	Color      *string
+	WebsiteUrl *string
+	LogoUrl    *string
 }
 
 func (q *Queries) GetMerchant(ctx context.Context, id string) (GetMerchantRow, error) {
@@ -326,7 +315,6 @@ func (q *Queries) GetMerchant(ctx context.Context, id string) (GetMerchantRow, e
 		&i.Color,
 		&i.WebsiteUrl,
 		&i.LogoUrl,
-		&i.UploadedLogo,
 	)
 	return i, err
 }
@@ -457,15 +445,11 @@ const merchantDeleteBlocked = `-- name: MerchantDeleteBlocked :one
 SELECT (
   EXISTS (SELECT 1 FROM family_merchant_associations fma WHERE fma.merchant_id = $1::uuid)
   OR EXISTS (SELECT 1 FROM recurring_transactions rt WHERE rt.merchant_id = $1::uuid)
-  OR EXISTS (
-    SELECT 1 FROM active_storage_attachments asa
-    WHERE asa.record_type = 'Merchant' AND asa.record_id = $1::uuid AND asa.name = 'logo'
-  )
 )::boolean
 `
 
 // Rows that keep a merchant from being deleted (foreign keys without
-// ON DELETE), or an uploaded logo, which Rails purges in a job.
+// ON DELETE).
 func (q *Queries) MerchantDeleteBlocked(ctx context.Context, id string) (bool, error) {
 	row := q.db.QueryRow(ctx, merchantDeleteBlocked, id)
 	var column_1 bool

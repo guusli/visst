@@ -43,20 +43,30 @@ WHERE ebi.family_id = @family_id AND ebi.scheduled_for_deletion = false
 ORDER BY ebi.created_at DESC
 LIMIT 1;
 
--- DestroyableLater#claim_scheduled_for_deletion: update_column, no
--- timestamp.
--- name: LockBankConnectionForDeletion :one
-SELECT scheduled_for_deletion FROM enable_banking_items WHERE id = @id FOR UPDATE;
-
--- name: SetBankConnectionScheduledForDeletion :exec
-UPDATE enable_banking_items SET scheduled_for_deletion = @scheduled WHERE id = @id;
-
 -- EnableBankingItem::Unlinking#unlink_all!
 -- name: DeleteBankConnectionLinks :exec
 DELETE FROM account_providers ap
 USING enable_banking_accounts eba
 WHERE ap.provider_type = 'EnableBankingAccount' AND ap.provider_id = eba.id
   AND eba.enable_banking_item_id = @item_id;
+
+-- The syncs it started of its accounts go with it.
+-- name: DeleteBankConnectionSyncs :exec
+WITH RECURSIVE own AS (
+  SELECT id FROM syncs WHERE syncable_type = 'EnableBankingItem' AND syncable_id = @item_id::uuid
+  UNION
+  SELECT child.id FROM syncs child JOIN own ON child.parent_id = own.id
+)
+DELETE FROM syncs WHERE id IN (SELECT id FROM own);
+
+-- name: DeleteBankConnectionSchedule :exec
+DELETE FROM sync_schedules WHERE syncable_type = 'EnableBankingItem' AND syncable_id = @item_id::uuid;
+
+-- name: DeleteBankConnectionAccounts :exec
+DELETE FROM enable_banking_accounts WHERE enable_banking_item_id = @item_id::uuid;
+
+-- name: DeleteBankConnection :exec
+DELETE FROM enable_banking_items WHERE id = @item_id::uuid;
 
 -- name: GetSyncSchedule :one
 SELECT id, interval_minutes, next_run_at FROM sync_schedules
@@ -148,12 +158,11 @@ ON CONFLICT (account_id, user_id) DO NOTHING;
 SELECT default_account_sharing = 'shared' FROM families WHERE id = @id;
 
 -- The visible syncs of one syncable, which SyncsController#destroy cancels.
--- name: VisibleSyncsOf :many
-SELECT id, status, parent_id, full_resync_requested
+-- name: VisibleSyncIDsOf :many
+SELECT id
 FROM syncs
 WHERE syncable_type = @syncable_type AND syncable_id = @syncable_id
-  AND status IN ('pending', 'syncing') AND created_at > @visible_after AND cancel_requested_at IS NULL
-FOR UPDATE;
+  AND status IN ('pending', 'syncing') AND created_at > @visible_after AND cancel_requested_at IS NULL;
 
 -- name: InsertLoanAccountable :one
 INSERT INTO loans (subtype, created_at, updated_at) VALUES (@subtype, @now, @now)

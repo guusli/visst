@@ -42,7 +42,7 @@ func (s *Server) showInvitation(w http.ResponseWriter, r *http.Request, req *pub
 
 func (s *Server) pendingInvitation(ctx context.Context, params writeParams) (store.FindPendingInvitationRow, error) {
 	token, _ := params.stringValue("token")
-	if token == "" || !isASCII(token) || len(token) > 100 {
+	if token == "" || len(token) > 100 {
 		return store.FindPendingInvitationRow{}, unprocessableError(msgInvitationGone)
 	}
 	encrypted, err := s.decryptor.Encrypt(token, true)
@@ -177,11 +177,11 @@ func (s *Server) insertUser(ctx context.Context, q *store.Queries, user newUser)
 // availableEmail is the email encrypted for the users table, once no other
 // user has it.
 func (s *Server) availableEmail(ctx context.Context, q *store.Queries, email string) (string, error) {
-	emails, ok, err := s.invitationEmailValues(email)
+	emails, err := s.invitationEmailValues(email)
 	if err != nil {
 		return "", err
 	}
-	if !ok || !emailPattern.MatchString(email) {
+	if !emailPattern.MatchString(email) {
 		return "", recordInvalid([]string{"Email is invalid"})
 	}
 	taken, err := q.EmailTakenByOther(ctx, store.EmailTakenByOtherParams{Emails: emails, ID: noUserID})

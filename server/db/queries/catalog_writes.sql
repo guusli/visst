@@ -122,11 +122,7 @@ DELETE FROM taggings WHERE tag_id = $1;
 DELETE FROM tags WHERE id = $1;
 
 -- name: GetMerchant :one
-SELECT m.id, m.name, m.type, m.family_id, m.color, m.website_url, m.logo_url,
-  EXISTS (
-    SELECT 1 FROM active_storage_attachments asa
-    WHERE asa.record_type = 'Merchant' AND asa.record_id = m.id AND asa.name = 'logo'
-  )::boolean AS uploaded_logo
+SELECT m.id, m.name, m.type, m.family_id, m.color, m.website_url, m.logo_url
 FROM merchants m
 WHERE m.id = $1;
 
@@ -134,15 +130,11 @@ WHERE m.id = $1;
 SELECT count(*) FROM merchants WHERE id = ANY(@ids::uuid[]);
 
 -- Rows that keep a merchant from being deleted (foreign keys without
--- ON DELETE), or an uploaded logo, which Rails purges in a job.
+-- ON DELETE).
 -- name: MerchantDeleteBlocked :one
 SELECT (
   EXISTS (SELECT 1 FROM family_merchant_associations fma WHERE fma.merchant_id = sqlc.arg(id)::uuid)
   OR EXISTS (SELECT 1 FROM recurring_transactions rt WHERE rt.merchant_id = sqlc.arg(id)::uuid)
-  OR EXISTS (
-    SELECT 1 FROM active_storage_attachments asa
-    WHERE asa.record_type = 'Merchant' AND asa.record_id = sqlc.arg(id)::uuid AND asa.name = 'logo'
-  )
 )::boolean;
 
 -- name: FamilyMerchantNameTaken :one
@@ -153,11 +145,7 @@ SELECT EXISTS (
 )::boolean;
 
 -- name: FindFamilyMerchantByName :one
-SELECT m.id, m.name, m.type, m.family_id, m.color, m.website_url, m.logo_url,
-  EXISTS (
-    SELECT 1 FROM active_storage_attachments asa
-    WHERE asa.record_type = 'Merchant' AND asa.record_id = m.id AND asa.name = 'logo'
-  )::boolean AS uploaded_logo
+SELECT m.id, m.name, m.type, m.family_id, m.color, m.website_url, m.logo_url
 FROM merchants m
 WHERE m.type = 'FamilyMerchant' AND m.family_id = @family_id AND m.name = @name
 LIMIT 1;

@@ -190,10 +190,7 @@ func TestSeriesIntervalFollowsPeriodLength(t *testing.T) {
 }
 
 func TestSyncProblems(t *testing.T) {
-	stats, err := parseSyncStats(textPtr(`{"errors": [{"message": "Bank said no"}, "plain", {"message": null}, {"other": 1}, 7, true, null, "  ", "Bank said no"], "data_quality_details": "quality"}`))
-	if err != nil {
-		t.Fatal(err)
-	}
+	stats := parseSyncStats(textPtr(`{"errors": [{"message": "Bank said no"}, "plain", {"message": null}, {"other": 1}, 7, true, null, "  ", "Bank said no"], "data_quality_details": "quality"}`))
 	problems, err := syncProblems(textPtr("Sync failed"), stats)
 	if err != nil {
 		t.Fatal(err)
@@ -204,18 +201,6 @@ func TestSyncProblems(t *testing.T) {
 	}
 	if want := `["Sync failed","Bank said no","plain","7","true","quality"]`; string(got) != want {
 		t.Errorf("got %s, want %s", got, want)
-	}
-}
-
-func TestSyncProblemsLeavesUnusualShapesToRails(t *testing.T) {
-	for _, raw := range []string{`{"errors": {"a": "b"}}`, `{"errors": [1.5]}`, `{"errors": [{"message": 3}]}`, `[1]`, `NaN`} {
-		stats, err := parseSyncStats(&raw)
-		if err == nil {
-			_, err = syncProblems(nil, stats)
-		}
-		if !errors.Is(err, errLeaveToRails) {
-			t.Errorf("%s: got %v, want errLeaveToRails", raw, err)
-		}
 	}
 }
 

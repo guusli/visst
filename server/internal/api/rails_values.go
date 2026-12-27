@@ -2,7 +2,6 @@ package api
 
 import (
 	"errors"
-	"net/http"
 	"strings"
 	"time"
 	"unicode"
@@ -86,17 +85,5 @@ func rubyToI(s string) int64 {
 
 func isDigit(c byte) bool { return c >= '0' && c <= '9' }
 
-// errLeaveToRails marks a request Go does not answer exactly as Rails does,
-// so Rails answers it instead.
-var errLeaveToRails = errors.New("left to Rails")
-
-var errNoRails = errors.New("this case is left to Rails, but RAILS_URL is not set")
-
-// answerByRails hands a request Go does not answer exactly over to Rails.
-func (s *Server) answerByRails(w http.ResponseWriter, r *http.Request) {
-	if s.rails == nil {
-		internalError(w, r, errNoRails)
-		return
-	}
-	s.rails.ServeHTTP(w, r)
-}
+// errUnreadable marks a request with a value of a kind the API does not take.
+var errUnreadable = errors.New("unreadable request")

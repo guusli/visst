@@ -69,11 +69,7 @@ SELECT
   tout.id AS outflow_transfer_id, tout.status AS outflow_transfer_status,
   COALESCE(tout_inflow_account.accountable_type = 'Loan', false)::boolean AS outflow_transfer_categorizable,
   m.id AS merchant_id, m.name AS merchant_name, m.logo_url AS merchant_logo_url, m.type AS merchant_type,
-  m.color AS merchant_color, m.website_url AS merchant_website_url,
-  EXISTS (
-    SELECT 1 FROM active_storage_attachments asa
-    WHERE asa.record_type = 'Merchant' AND asa.record_id = m.id AND asa.name = 'logo'
-  )::boolean AS merchant_uploaded_logo
+  m.color AS merchant_color, m.website_url AS merchant_website_url
 FROM transactions t
 JOIN entries e ON e.entryable_id = t.id AND e.entryable_type = 'Transaction'
 JOIN accounts a ON a.id = e.account_id

@@ -59,7 +59,7 @@ export function SplitParts({
             className="control flex-1 disabled:opacity-50"
             disabled={unsplit.isPending}
             onClick={() =>
-              window.confirm("Remove the split? The parts are deleted with their notes, tags and attachments, and the original comes back.") &&
+              window.confirm("Remove the split? The parts are deleted with their notes and tags, and the original comes back.") &&
               unsplit.mutate(null, { onSuccess: () => onOpen(original.id) })
             }
           >

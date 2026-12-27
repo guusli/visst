@@ -14,7 +14,7 @@ ORDER BY COALESCE(parents_categories.name, c.name), parents_categories.name IS N
 
 -- name: GetFamilySettings :one
 SELECT id, name, currency, country, timezone, month_start_day, default_account_sharing,
-  auto_generate_transaction_names, categories_locked, auto_sync_on_login
+  auto_generate_transaction_names, auto_sync_on_login
 FROM families
 WHERE id = $1;
 
@@ -47,21 +47,13 @@ SELECT id FROM merchants WHERE type = 'FamilyMerchant' AND family_id = $1;
 -- Merchant.alphabetically, as Rails asks for it: ties on name keep the order
 -- Postgres gives the same query.
 -- name: ListMerchantsByID :many
-SELECT m.id, m.name, m.logo_url, m.type, m.color, m.website_url,
-  EXISTS (
-    SELECT 1 FROM active_storage_attachments asa
-    WHERE asa.record_type = 'Merchant' AND asa.record_id = m.id AND asa.name = 'logo'
-  )::boolean AS uploaded_logo
+SELECT m.id, m.name, m.logo_url, m.type, m.color, m.website_url
 FROM merchants m
 WHERE m.id = ANY(@ids::uuid[])
 ORDER BY m.name;
 
 -- name: ListActiveMembers :many
-SELECT u.id, u.first_name, u.last_name, u.email, u.role,
-  EXISTS (
-    SELECT 1 FROM active_storage_attachments asa
-    WHERE asa.record_type = 'User' AND asa.record_id = u.id AND asa.name = 'profile_image'
-  )::boolean AS has_picture
+SELECT u.id, u.first_name, u.last_name, u.email, u.role
 FROM users u
 WHERE u.family_id = $1 AND u.active = TRUE
 ORDER BY u.created_at;

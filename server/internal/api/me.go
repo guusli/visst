@@ -2,7 +2,6 @@ package api
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -11,20 +10,18 @@ import (
 )
 
 type meResponse struct {
-	ID               string     `json:"id"`
-	Name             string     `json:"name"`
-	FirstName        *string    `json:"first_name"`
-	LastName         *string    `json:"last_name"`
-	Email            *string    `json:"email"`
-	UnconfirmedEmail *string    `json:"unconfirmed_email"`
-	PictureURL       *string    `json:"picture_url"`
-	Role             string     `json:"role"`
-	DefaultPeriod    string     `json:"default_period"`
-	Theme            string     `json:"theme"`
-	AIEnabled        bool       `json:"ai_enabled"`
-	ManagesServer    bool       `json:"manages_server"`
-	Family           familyJSON `json:"family"`
-	CSRFToken        string     `json:"csrf_token"`
+	ID            string     `json:"id"`
+	Name          string     `json:"name"`
+	FirstName     *string    `json:"first_name"`
+	LastName      *string    `json:"last_name"`
+	Email         *string    `json:"email"`
+	Role          string     `json:"role"`
+	DefaultPeriod string     `json:"default_period"`
+	Theme         string     `json:"theme"`
+	AIEnabled     bool       `json:"ai_enabled"`
+	ManagesServer bool       `json:"manages_server"`
+	Family        familyJSON `json:"family"`
+	CSRFToken     string     `json:"csrf_token"`
 }
 
 type familyJSON struct {
@@ -33,25 +30,10 @@ type familyJSON struct {
 	Currency *string `json:"currency"`
 }
 
-var errPictureNotPorted = errors.New("picture_url needs Active Storage variant URLs, not ported in the spike")
-
 func (s *Server) getMe(w http.ResponseWriter, r *http.Request) {
 	current := currentFrom(r.Context())
 	user := current.User
 
-	hasPicture, err := s.queries.HasProfileImage(r.Context(), user.ID)
-	if err != nil {
-		internalError(w, r, err)
-		return
-	}
-	if hasPicture && s.rails != nil {
-		s.rails.ServeHTTP(w, r)
-		return
-	}
-	if hasPicture {
-		internalError(w, r, errPictureNotPorted)
-		return
-	}
 	managesServer, err := s.managesServer(r, user.Role)
 	if err != nil {
 		internalError(w, r, err)
@@ -68,19 +50,18 @@ func (s *Server) getMe(w http.ResponseWriter, r *http.Request) {
 		theme = *user.Theme
 	}
 	writeJSON(w, http.StatusOK, meResponse{
-		ID:               user.ID,
-		Name:             displayName(user.FirstName, user.LastName, user.Email),
-		FirstName:        user.FirstName,
-		LastName:         user.LastName,
-		Email:            user.Email,
-		UnconfirmedEmail: presence(user.UnconfirmedEmail),
-		Role:             user.Role,
-		DefaultPeriod:    user.DefaultPeriod,
-		Theme:            theme,
-		AIEnabled:        user.AiEnabled,
-		ManagesServer:    managesServer,
-		Family:           familyJSON{ID: current.Family.ID, Name: current.Family.Name, Currency: current.Family.Currency},
-		CSRFToken:        csrfToken,
+		ID:            user.ID,
+		Name:          displayName(user.FirstName, user.LastName, user.Email),
+		FirstName:     user.FirstName,
+		LastName:      user.LastName,
+		Email:         user.Email,
+		Role:          user.Role,
+		DefaultPeriod: user.DefaultPeriod,
+		Theme:         theme,
+		AIEnabled:     user.AiEnabled,
+		ManagesServer: managesServer,
+		Family:        familyJSON{ID: current.Family.ID, Name: current.Family.Name, Currency: current.Family.Currency},
+		CSRFToken:     csrfToken,
 	})
 }
 

@@ -16,28 +16,27 @@ import (
 
 const (
 	familyMerchantType   = "FamilyMerchant"
+	msgMerchantInUse     = "This merchant is still in use and cannot be deleted."
 	merchantReservedName = "__no_merchant__"
 )
 
-// What FamilyMerchant#extract_domain reads the same way as Ruby's URI.parse;
-// any other website goes to Rails when a Brandfetch logo is made from it.
+// A website whose logo can be looked up.
 var websiteHostPattern = regexp.MustCompile(`^https?://([A-Za-z0-9.-]+)(?::[0-9]*)?(?:[/?][A-Za-z0-9\-._~:/?@!$&'()*+,;=]*)?(?:#[A-Za-z0-9\-._~:/?@!$&'()*+,;=]*)?$`)
 
 type merchantRecord struct {
-	ID           string
-	Name         string
-	Type         string
-	FamilyID     *string
-	Color        *string
-	WebsiteURL   *string
-	LogoURL      *string
-	UploadedLogo bool
+	ID         string
+	Name       string
+	Type       string
+	FamilyID   *string
+	Color      *string
+	WebsiteURL *string
+	LogoURL    *string
 }
 
 func newMerchantRecord(row store.GetMerchantRow) merchantRecord {
 	return merchantRecord{
 		ID: row.ID, Name: row.Name, Type: row.Type, FamilyID: row.FamilyID, Color: row.Color,
-		WebsiteURL: row.WebsiteUrl, LogoURL: row.LogoUrl, UploadedLogo: row.UploadedLogo,
+		WebsiteURL: row.WebsiteUrl, LogoURL: row.LogoUrl,
 	}
 }
 
@@ -51,7 +50,7 @@ func (m merchantRecord) json(brandfetch brandfetchSettings) merchantJSON {
 	}
 	return merchantJSON{
 		ID: m.ID, Name: m.Name, LogoURL: brandfetch.transform(presence(m.LogoURL)), Own: m.own(),
-		Color: color, WebsiteURL: presence(m.WebsiteURL), UploadedLogo: m.UploadedLogo,
+		Color: color, WebsiteURL: presence(m.WebsiteURL),
 	}
 }
 
@@ -132,9 +131,6 @@ func (s *Server) updateMerchant(w http.ResponseWriter, r *http.Request, req *wri
 		if err != nil {
 			return err
 		}
-		if merchant.UploadedLogo {
-			return errLeaveToRails
-		}
 		result = merchant
 		if merchant.own() {
 			result.apply(changes)
@@ -207,9 +203,6 @@ func findOrCreateFamilyMerchant(ctx context.Context, q *store.Queries, brandfetc
 		return merchantRecord{}, fmt.Errorf("find family merchant: %w", err)
 	}
 	existing := newMerchantRecord(store.GetMerchantRow(row))
-	if existing.UploadedLogo {
-		return existing, errLeaveToRails
-	}
 	reuse := merchantChanges{websiteSet: changes.websiteSet, website: changes.website}
 	if rubyPresence(changes.color) != nil {
 		reuse.color = changes.color
@@ -232,9 +225,7 @@ func saveFamilyMerchant(ctx context.Context, q *store.Queries, brandfetch brandf
 	if err := validateFamilyMerchant(ctx, q, *m, existing); err != nil {
 		return err
 	}
-	if err := generateMerchantLogoURL(brandfetch, m, existing); err != nil {
-		return err
-	}
+	generateMerchantLogoURL(brandfetch, m, existing)
 	now := pgTimestamp(railsNow())
 	if existing == nil {
 		id, err := q.InsertFamilyMerchant(ctx, store.InsertFamilyMerchantParams{
@@ -288,39 +279,37 @@ func validateFamilyMerchant(ctx context.Context, q *store.Queries, m merchantRec
 }
 
 // FamilyMerchant#generate_logo_url_from_website, when should_generate_logo?.
-func generateMerchantLogoURL(brandfetch brandfetchSettings, m *merchantRecord, existing *merchantRecord) error {
+func generateMerchantLogoURL(brandfetch brandfetchSettings, m *merchantRecord, existing *merchantRecord) {
 	websiteChanged := m.WebsiteURL != nil
 	if existing != nil {
 		websiteChanged = !sameString(m.WebsiteURL, existing.WebsiteURL)
 	}
 	websitePresent := rubyPresence(m.WebsiteURL) != nil
 	if !websiteChanged && !(websitePresent && rubyPresence(m.LogoURL) == nil) {
-		return nil
+		return
 	}
 	switch {
-	case websitePresent && !rubyBlank(brandfetch.clientID):
-		domain, err := websiteDomain(*m.WebsiteURL)
-		if err != nil {
-			return err
-		}
-		m.LogoURL = brandfetch.iconURL(domain)
 	case !websitePresent:
 		m.LogoURL = nil
+	case !rubyBlank(brandfetch.clientID):
+		m.LogoURL = nil
+		if domain := websiteDomain(*m.WebsiteURL); domain != "" {
+			m.LogoURL = brandfetch.iconURL(domain)
+		}
 	}
-	return nil
 }
 
-// FamilyMerchant#extract_domain for the websites URI.parse takes.
-func websiteDomain(website string) (string, error) {
+// websiteDomain is the host of a website, without www; "" when it has none.
+func websiteDomain(website string) string {
 	normalized := website
 	if !strings.HasPrefix(website, "http://") && !strings.HasPrefix(website, "https://") {
 		normalized = "https://" + website
 	}
 	match := websiteHostPattern.FindStringSubmatch(normalized)
 	if match == nil {
-		return "", errLeaveToRails
+		return ""
 	}
-	return strings.TrimPrefix(match[1], "www."), nil
+	return strings.TrimPrefix(match[1], "www.")
 }
 
 // Setting.brand_fetch_icon_url(identifier)
@@ -355,15 +344,15 @@ func (s *Server) destroyMerchant(w http.ResponseWriter, r *http.Request, req *wr
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// Merchant#destroy!: its transactions lose it. A logo (purged in a job) and
-// rows whose foreign keys stop the delete are left to Rails.
+// Merchant#destroy!: its transactions lose it. One something else refers
+// to stays.
 func destroyFamilyMerchant(ctx context.Context, q *store.Queries, id string) error {
 	blocked, err := q.MerchantDeleteBlocked(ctx, id)
 	if err != nil {
 		return fmt.Errorf("merchant references: %w", err)
 	}
 	if blocked {
-		return errLeaveToRails
+		return unprocessableError(msgMerchantInUse)
 	}
 	if err := q.NullifyMerchantTransactions(ctx, &id); err != nil {
 		return fmt.Errorf("nullify merchant transactions: %w", err)

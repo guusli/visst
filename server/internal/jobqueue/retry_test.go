@@ -37,8 +37,8 @@ func TestRetryOnDeadlockStopsAfterFiveAttempts(t *testing.T) {
 func TestSidekiqRetryDelaysAndDeath(t *testing.T) {
 	now := time.Now()
 	job := &Job{}
-	for count := 0; count < sidekiqMaxRetries; count++ {
-		at, retried := sidekiqRetry(job, now)
+	for count := 0; count < maxRetries; count++ {
+		at, retried := backOff(job, now)
 		if !retried {
 			t.Fatalf("retry %d: job died early", count)
 		}
@@ -51,7 +51,7 @@ func TestSidekiqRetryDelaysAndDeath(t *testing.T) {
 			t.Fatalf("retry_count %d, want %d", *job.RetryCount, count)
 		}
 	}
-	if _, retried := sidekiqRetry(job, now); retried {
+	if _, retried := backOff(job, now); retried {
 		t.Error("job retried past Sidekiq's 25 retries")
 	}
 }

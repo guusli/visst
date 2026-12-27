@@ -13,7 +13,6 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/shopspring/decimal"
 
-	"github.com/guusli/visst/server/internal/railsjobs"
 	"github.com/guusli/visst/server/internal/store"
 )
 
@@ -159,7 +158,7 @@ func (s *Server) updateAccount(w http.ResponseWriter, r *http.Request, req *writ
 }
 
 // writableAccountRow finds the account of AccountsController#account; ok is
-// false when the request was answered or handed to Rails.
+// false when the request was answered.
 func (s *Server) writableAccountRow(w http.ResponseWriter, r *http.Request, req *writeRequest) (store.GetAccessibleAccountRow, bool) {
 	id, isID := pathRecordID(r, "id")
 	var row store.GetAccessibleAccountRow
@@ -177,7 +176,7 @@ func (s *Server) writableAccountRow(w http.ResponseWriter, r *http.Request, req 
 		return row, false
 	}
 	if !knownAccountable(row.AccountableType) {
-		s.handWriteToRails(w, r)
+		internalError(w, r, fmt.Errorf("account %s is of an unknown type %s", row.ID, deref(row.AccountableType)))
 		return row, false
 	}
 	return row, true
@@ -226,10 +225,6 @@ type accountUpdate struct {
 func (s *Server) saveAccountUpdate(w http.ResponseWriter, r *http.Request, req *writeRequest, row store.GetAccessibleAccountRow, share *store.GetAccountShareRow, changes accountChanges) {
 	ctx := r.Context()
 	update, status, message, err := s.prepareAccountUpdate(ctx, req, row, share, changes)
-	if errors.Is(err, errLeaveToRails) {
-		s.handWriteToRails(w, r)
-		return
-	}
 	if writeParamError(w, err) {
 		return
 	}
@@ -265,7 +260,7 @@ func (s *Server) saveAccountUpdate(w http.ResponseWriter, r *http.Request, req *
 }
 
 // prepareAccountUpdate checks what Rails checks inside its transaction
-// before anything is written, and finds the cases Go leaves to Rails.
+// before anything is written.
 // A non-empty message is the error Rails answers with.
 func (s *Server) prepareAccountUpdate(ctx context.Context, req *writeRequest, row store.GetAccessibleAccountRow, share *store.GetAccountShareRow, changes accountChanges) (accountUpdate, int, string, error) {
 	update := accountUpdate{row: row, share: share, changes: changes}
@@ -284,8 +279,8 @@ func (s *Server) prepareAccountUpdate(ctx context.Context, req *writeRequest, ro
 		return update, 0, "", fmt.Errorf("load account: %w", err)
 	}
 	update.state = state
-	if err := s.leftToRails(changes, state); err != nil {
-		return update, 0, "", err
+	if state.OwnerID == nil || state.Balance == "" || state.Currency == nil {
+		return update, 0, "", fmt.Errorf("account %s has no owner, balance or currency", row.ID)
 	}
 	if changes.availableCredit != nil {
 		rounded := changes.availableCredit.Round(2)
@@ -302,25 +297,6 @@ func (s *Server) prepareAccountUpdate(ctx context.Context, req *writeRequest, ro
 		return update, http.StatusUnprocessableEntity, msgOwnerFamily, nil
 	}
 	return update, 0, "", nil
-}
-
-// leftToRails finds what Go does not port of an account save: an account
-// without an owner (Rails assigns one), balance or currency; a new
-// institution domain, which fetches a logo through Rails.cache pacing; and
-// a balance to sync without a jobs client.
-func (s *Server) leftToRails(changes accountChanges, state store.GetAccountWriteStateRow) error {
-	if state.OwnerID == nil || state.Balance == "" || state.Currency == nil {
-		return errLeaveToRails
-	}
-	if domain, ok := changes.textValue("institution_domain"); ok {
-		if !sameString(normalizeInstitutionDomain(domain), state.InstitutionDomain) {
-			return errLeaveToRails
-		}
-	}
-	if changes.balance != nil && s.jobs == nil {
-		return errLeaveToRails
-	}
-	return nil
 }
 
 // applyAccountUpdate is the transaction of AccountsController#update: the
@@ -599,79 +575,6 @@ func (s *Server) writeAccountDetails(w http.ResponseWriter, r *http.Request, cur
 		return
 	}
 	writeJSON(w, http.StatusOK, body)
-}
-
-// destroyAccount is AccountsController#destroy: Account#destroy_later
-// marks it pending_deletion and enqueues DestroyJob once that commits.
-func (s *Server) destroyAccount(w http.ResponseWriter, r *http.Request, req *writeRequest) {
-	ctx := r.Context()
-	row, ok := s.writableAccountRow(w, r, req)
-	if !ok {
-		return
-	}
-	if deref(row.OwnerID) != req.current.User.ID {
-		writeError(w, http.StatusForbidden, msgNotAuthorized)
-		return
-	}
-	if row.Linked {
-		writeError(w, http.StatusUnprocessableEntity, msgUnlinkFirst)
-		return
-	}
-	if s.jobs == nil {
-		s.handWriteToRails(w, r)
-		return
-	}
-	var previous string
-	err := s.inTx(ctx, func(q *store.Queries) error {
-		var err error
-		previous, err = markForDeletion(ctx, q, row.ID, time.Now())
-		return err
-	})
-	if err != nil {
-		internalError(w, r, err)
-		return
-	}
-	if err := s.enqueueJob(ctx, req.current, "DestroyJob", railsjobs.Record("Account", row.ID)); err != nil {
-		s.restoreAfterFailedEnqueue(w, r, row.ID, previous, err)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
-}
-
-// markForDeletion is the mark_for_deletion! event under the row lock. It
-// returns the status the account had.
-func markForDeletion(ctx context.Context, q *store.Queries, id string, now time.Time) (string, error) {
-	account, err := q.LockAccountForWrite(ctx, id)
-	if err != nil {
-		return "", fmt.Errorf("lock account: %w", err)
-	}
-	status := deref(account.Status)
-	disabledAt := account.DisabledAt
-	switch status {
-	case "draft", "active":
-		disabledAt = pgtype.Timestamp{}
-	case "disabled":
-	default:
-		return status, fmt.Errorf("account %s cannot be marked for deletion from %q", id, status)
-	}
-	err = q.UpdateAccountStatus(ctx, store.UpdateAccountStatusParams{
-		ID: id, Status: ptr("pending_deletion"), DisabledAt: disabledAt, UpdatedAt: pgTimestamp(now),
-	})
-	if err != nil {
-		return status, fmt.Errorf("mark account for deletion: %w", err)
-	}
-	return status, nil
-}
-
-// restoreAfterFailedEnqueue is Account#restore_status_after_failed_enqueue;
-// Rails then raises the enqueue error.
-func (s *Server) restoreAfterFailedEnqueue(w http.ResponseWriter, r *http.Request, id, previous string, cause error) {
-	err := s.queries.RestoreAccountStatus(r.Context(), store.RestoreAccountStatusParams{ID: id, Status: &previous})
-	if err != nil {
-		internalError(w, r, fmt.Errorf("%w; restore account status: %w", cause, err))
-		return
-	}
-	internalError(w, r, fmt.Errorf("enqueue DestroyJob: %w", cause))
 }
 
 func ptr[T any](value T) *T { return &value }

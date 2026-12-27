@@ -8,7 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/guusli/visst/server/internal/railsjobs"
+	"github.com/guusli/visst/server/internal/jobs"
 )
 
 // autoCategorizeIDsSQL is the query Family#auto_categorize_entries_later
@@ -82,11 +82,8 @@ func (s *Server) autoCategorizeEntriesLater(ctx context.Context, current *Curren
 	if len(ids) == 0 {
 		return 0, nil
 	}
-	args := make([]any, len(ids))
-	for i, id := range ids {
-		args[i] = id
-	}
-	if err := s.enqueueJob(ctx, current, "AutoCategorizeJob", railsjobs.Record("Family", current.Family.ID), args); err != nil {
+	job := jobs.Job{Class: jobs.AutoCategorize, Args: jobs.AutoCategorizeArgs{FamilyID: current.Family.ID, TransactionIDs: ids}}
+	if err := s.enqueue(ctx, current, job); err != nil {
 		return 0, err
 	}
 	return len(ids), nil

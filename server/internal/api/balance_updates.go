@@ -40,10 +40,7 @@ func (s *Server) accessibleAccountOwner(ctx context.Context, current *Current, i
 }
 
 func (s *Server) listBalanceUpdates(w http.ResponseWriter, r *http.Request) {
-	id, ok := accountID(r, "account_id")
-	if !ok && s.passToRails(w, r) {
-		return
-	}
+	id := r.PathValue("account_id")
 	current := currentFrom(r.Context())
 	ctx := r.Context()
 	account, found, err := s.accessibleAccountOwner(ctx, current, id)

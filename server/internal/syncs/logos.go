@@ -26,31 +26,6 @@ const missingLogoMerchantsSQL = `SELECT merchants.id, merchants.website_url FROM
 // optional http(s) scheme, a plain host name, optional port and a plain path.
 var safeWebsite = regexp.MustCompile(`^(https?://)?([A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*)(:[0-9]+)?(/[A-Za-z0-9._~/-]*)?$`)
 
-// unreadableLogoWebsites is true when Brandfetch is set up and the family's
-// post-sync would generate a logo from a website outside safeWebsite.
-func (l *lifecycle) unreadableLogoWebsites(ctx context.Context, familyID string) (bool, error) {
-	if l.config.BrandFetch == nil {
-		return false, nil
-	}
-	clientID, _, err := l.config.BrandFetch(ctx)
-	if err != nil {
-		return false, err
-	}
-	if rubyBlank(clientID) {
-		return false, nil
-	}
-	merchants, err := l.missingLogoMerchants(ctx, familyID)
-	if err != nil {
-		return false, err
-	}
-	for _, merchant := range merchants {
-		if !safeWebsite.MatchString(merchant.website) {
-			return true, nil
-		}
-	}
-	return false, nil
-}
-
 type logoMerchant struct {
 	id      string
 	website string
@@ -96,6 +71,9 @@ func (l *lifecycle) backfillLogos(ctx context.Context, familyID string) error {
 		return err
 	}
 	for _, merchant := range merchants {
+		if !safeWebsite.MatchString(merchant.website) {
+			continue
+		}
 		if err := l.s.transaction(ctx, func() error { return l.backfillLogo(ctx, merchant.id, clientID, size) }); err != nil {
 			return err
 		}

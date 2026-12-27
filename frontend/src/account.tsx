@@ -1,6 +1,6 @@
 import { ChevronDown } from "lucide-react";
 import { type FormEvent, useState } from "react";
-import { Link, useLocation } from "wouter";
+import { Link } from "wouter";
 import {
   type AccountDetails,
   type BalanceUpdate,
@@ -8,7 +8,6 @@ import {
   useAccount,
   useBalanceUpdates,
   useBalances,
-  useDeleteAccount,
   useDeleteBalanceUpdate,
   useSaveBalanceUpdate,
   useShareAccount,
@@ -228,11 +227,9 @@ function BalanceUpdateDrawer({
 }
 
 function EditDrawer({ account, details, onClose }: AccountDetails & { onClose: () => void }) {
-  const [, navigate] = useLocation();
   const { mutate: save, error } = useUpdateAccount(account.id);
-  const remove = useDeleteAccount(account.id);
   const unlink = useUnlinkAccount(account.id);
-  const failed = error ?? remove.error ?? unlink.error;
+  const failed = error ?? unlink.error;
   const locked = !details.can_edit;
 
   return (
@@ -303,36 +300,18 @@ function EditDrawer({ account, details, onClose }: AccountDetails & { onClose: (
           </Toggle>
         </>
       )}
-      <div className="flex items-center justify-between gap-4 border-secondary border-t pt-4 text-sm">
-        <a href={`/accounts/${account.id}`} className="text-secondary underline">
-          Logo and more in the full app
-        </a>
-        {details.can_edit && account.linked && (
-          <button
-            type="button"
-            className="control shrink-0 disabled:opacity-50"
-            disabled={unlink.isPending}
-            onClick={() =>
-              window.confirm(`Unlink "${account.name}" from its bank? Its transactions stay, but it no longer syncs.`) && unlink.mutate()
-            }
-          >
-            Unlink from bank
-          </button>
-        )}
-        {details.owned && !account.linked && (
-          <button
-            type="button"
-            className="control shrink-0 text-destructive disabled:opacity-50"
-            disabled={remove.isPending}
-            onClick={() =>
-              window.confirm(`Delete "${account.name}" and all its transactions? This can't be undone.`) &&
-              remove.mutate(undefined, { onSuccess: () => navigate("/accounts") })
-            }
-          >
-            Delete
-          </button>
-        )}
-      </div>
+      {details.can_edit && account.linked && (
+        <button
+          type="button"
+          className="control text-sm disabled:opacity-50"
+          disabled={unlink.isPending}
+          onClick={() =>
+            window.confirm(`Unlink "${account.name}" from its bank? Its transactions stay, but it no longer syncs.`) && unlink.mutate()
+          }
+        >
+          Unlink from bank
+        </button>
+      )}
     </Drawer>
   );
 }

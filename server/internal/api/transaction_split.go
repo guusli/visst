@@ -122,10 +122,7 @@ func (s *Server) splitOriginal(ctx context.Context, current *Current, entry stor
 	if err != nil {
 		return original, err
 	}
-	if written.validate(current.Location) != nil {
-		return original, errLeaveToRails
-	}
-	return original, nil
+	return original, written.validate(current.Location)
 }
 
 // requestedParts is TransactionsController#requested_parts.
@@ -394,7 +391,7 @@ func (sw *splitWrite) createdAt() time.Time {
 
 // partExtra is the new transaction's extra: {} with the original's
 // exchange rate, if it has one, as Transaction#exchange_rate= sets it. A
-// rate that is not a positive number fails validation; Rails answers that.
+// rate that is not a positive number is left out.
 func (sw *splitWrite) partExtra() ([]byte, error) {
 	var rate any
 	decoder := json.NewDecoder(strings.NewReader(sw.transaction.ExchangeRate))
@@ -407,11 +404,11 @@ func (sw *splitWrite) partExtra() ([]byte, error) {
 	}
 	number, ok := rate.(json.Number)
 	if !ok {
-		return nil, errLeaveToRails
+		return []byte("{}"), nil
 	}
 	value, err := strconv.ParseFloat(number.String(), 64)
 	if err != nil || math.IsInf(value, 0) || value <= 0 {
-		return nil, errLeaveToRails
+		return []byte("{}"), nil
 	}
 	return []byte(`{"exchange_rate": ` + rubyFloatToS(value) + `, "exchange_rate_invalid": false}`), nil
 }

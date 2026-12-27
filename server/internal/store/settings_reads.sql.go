@@ -125,7 +125,7 @@ func (q *Queries) FamilySyncState(ctx context.Context, arg FamilySyncStateParams
 
 const getFamilySettings = `-- name: GetFamilySettings :one
 SELECT id, name, currency, country, timezone, month_start_day, default_account_sharing,
-  auto_generate_transaction_names, categories_locked, auto_sync_on_login
+  auto_generate_transaction_names, auto_sync_on_login
 FROM families
 WHERE id = $1
 `
@@ -139,7 +139,6 @@ type GetFamilySettingsRow struct {
 	MonthStartDay                int32
 	DefaultAccountSharing        string
 	AutoGenerateTransactionNames bool
-	CategoriesLocked             bool
 	AutoSyncOnLogin              bool
 }
 
@@ -155,30 +154,24 @@ func (q *Queries) GetFamilySettings(ctx context.Context, id string) (GetFamilySe
 		&i.MonthStartDay,
 		&i.DefaultAccountSharing,
 		&i.AutoGenerateTransactionNames,
-		&i.CategoriesLocked,
 		&i.AutoSyncOnLogin,
 	)
 	return i, err
 }
 
 const listActiveMembers = `-- name: ListActiveMembers :many
-SELECT u.id, u.first_name, u.last_name, u.email, u.role,
-  EXISTS (
-    SELECT 1 FROM active_storage_attachments asa
-    WHERE asa.record_type = 'User' AND asa.record_id = u.id AND asa.name = 'profile_image'
-  )::boolean AS has_picture
+SELECT u.id, u.first_name, u.last_name, u.email, u.role
 FROM users u
 WHERE u.family_id = $1 AND u.active = TRUE
 ORDER BY u.created_at
 `
 
 type ListActiveMembersRow struct {
-	ID         string
-	FirstName  *string
-	LastName   *string
-	Email      *string
-	Role       string
-	HasPicture bool
+	ID        string
+	FirstName *string
+	LastName  *string
+	Email     *string
+	Role      string
 }
 
 func (q *Queries) ListActiveMembers(ctx context.Context, familyID string) ([]ListActiveMembersRow, error) {
@@ -196,7 +189,6 @@ func (q *Queries) ListActiveMembers(ctx context.Context, familyID string) ([]Lis
 			&i.LastName,
 			&i.Email,
 			&i.Role,
-			&i.HasPicture,
 		); err != nil {
 			return nil, err
 		}
@@ -252,24 +244,19 @@ func (q *Queries) ListCategoriesByHierarchy(ctx context.Context, familyID string
 }
 
 const listMerchantsByID = `-- name: ListMerchantsByID :many
-SELECT m.id, m.name, m.logo_url, m.type, m.color, m.website_url,
-  EXISTS (
-    SELECT 1 FROM active_storage_attachments asa
-    WHERE asa.record_type = 'Merchant' AND asa.record_id = m.id AND asa.name = 'logo'
-  )::boolean AS uploaded_logo
+SELECT m.id, m.name, m.logo_url, m.type, m.color, m.website_url
 FROM merchants m
 WHERE m.id = ANY($1::uuid[])
 ORDER BY m.name
 `
 
 type ListMerchantsByIDRow struct {
-	ID           string
-	Name         string
-	LogoUrl      *string
-	Type         string
-	Color        *string
-	WebsiteUrl   *string
-	UploadedLogo bool
+	ID         string
+	Name       string
+	LogoUrl    *string
+	Type       string
+	Color      *string
+	WebsiteUrl *string
 }
 
 // Merchant.alphabetically, as Rails asks for it: ties on name keep the order
@@ -290,7 +277,6 @@ func (q *Queries) ListMerchantsByID(ctx context.Context, ids []string) ([]ListMe
 			&i.Type,
 			&i.Color,
 			&i.WebsiteUrl,
-			&i.UploadedLogo,
 		); err != nil {
 			return nil, err
 		}

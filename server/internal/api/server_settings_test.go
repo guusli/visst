@@ -62,31 +62,29 @@ func TestServerSettingsDefaults(t *testing.T) {
 		"auto_sync_timezone":"UTC","market_data_sync_timezone":"UTC","auto_sync_enabled":true,"market_data_sync_enabled":true,
 		"openai_access_token_set":false,"openai_uri_base":null,"openai_model":null,"openai_json_mode":null,
 		"llm_max_items_per_call":null,"openai_request_timeout":null,"brand_fetch_client_id":null,
-		"brand_fetch_high_res_logos":false,"onboarding_state":"open","require_email_confirmation":true}`)
+		"brand_fetch_high_res_logos":false}`)
 }
 
 func TestServerSettingsFromEnvironmentAndSavedValues(t *testing.T) {
 	unsetSettingsEnvironment(t)
 	for name, value := range map[string]string{"LLM_JSON_MODE": "bogus", "BRAND_FETCH_HIGH_RES_LOGOS": "true", "OPENAI_MODEL": "gpt-x",
-		"LLM_MAX_ITEMS_PER_CALL": " 12abc", "AUTO_SYNC_TIME": "", "ONBOARDING_STATE": "closed"} {
+		"LLM_MAX_ITEMS_PER_CALL": " 12abc", "AUTO_SYNC_TIME": ""} {
 		t.Setenv(name, value)
 	}
 	settings := settingsFromYAML(t, map[string]string{
-		"openai_json_mode":          "--- strict\n",
-		"onboarding_state":          "--- ''\n",
-		"require_invite_for_signup": "--- true\n",
-		"openai_request_timeout":    "--- 30\n",
-		"auto_sync_enabled":         "--- '0'\n",
-		"openai_access_token":       "--- ciphertext\n",
-		"openai_uri_base":           "--- \"  \"\n",
-		"market_data_sync_time":     "--- '05:00'\n",
-		"brand_fetch_client_id":     "--- abc\n",
+		"openai_json_mode":       "--- strict\n",
+		"openai_request_timeout": "--- 30\n",
+		"auto_sync_enabled":      "--- '0'\n",
+		"openai_access_token":    "--- ciphertext\n",
+		"openai_uri_base":        "--- \"  \"\n",
+		"market_data_sync_time":  "--- '05:00'\n",
+		"brand_fetch_client_id":  "--- abc\n",
 	})
 	assertJSON(t, newServerSettingsJSON(settings), `{"locked":["openai_model","openai_json_mode","llm_max_items_per_call","brand_fetch_high_res_logos"],
 		"auto_sync_time":"","market_data_sync_time":"05:00","auto_sync_timezone":"UTC","market_data_sync_timezone":"UTC",
 		"auto_sync_enabled":false,"market_data_sync_enabled":true,"openai_access_token_set":true,"openai_uri_base":null,
 		"openai_model":"gpt-x","openai_json_mode":"strict","llm_max_items_per_call":12,"openai_request_timeout":30,
-		"brand_fetch_client_id":"abc","brand_fetch_high_res_logos":true,"onboarding_state":"invite_only","require_email_confirmation":true}`)
+		"brand_fetch_client_id":"abc","brand_fetch_high_res_logos":true}`)
 }
 
 func TestSavedNilFallsBackToDefault(t *testing.T) {

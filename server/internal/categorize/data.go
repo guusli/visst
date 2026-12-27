@@ -6,7 +6,6 @@ package categorize
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -86,16 +85,10 @@ func loadFamily(ctx context.Context, db DB, familyID string) (*family, error) {
 	}
 	settings, err := ParseBayesSettings(raw)
 	if err != nil {
-		return nil, HandOff{Reason: err.Error()}
+		return nil, fmt.Errorf("bayes settings of family %s: %w", familyID, err)
 	}
 	return &family{id: familyID, settings: settings}, nil
 }
-
-// HandOff is a job Go leaves to Rails: it is enqueued to Sidekiq as it is,
-// before Go has written anything.
-type HandOff struct{ Reason string }
-
-func (h HandOff) Error() string { return "handed to Rails: " + h.Reason }
 
 // The joins of family.transactions.visible.with_entry merged with
 // Entry.excluding_split_parents (Family::Categorizable#categorizable_transactions).
@@ -196,12 +189,4 @@ func parseLocked(text *string) (orderedObject, error) {
 // binds it as.
 func graceCutoff(now time.Time, location *time.Location, days int64) time.Time {
 	return now.In(location).AddDate(0, 0, -int(days)).UTC()
-}
-
-func jsonText(value any) string {
-	data, err := json.Marshal(value)
-	if err != nil {
-		return ""
-	}
-	return string(data)
 }

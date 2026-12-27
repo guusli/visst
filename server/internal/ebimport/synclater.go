@@ -7,7 +7,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/guusli/visst/server/internal/railsjobs"
+	"github.com/guusli/visst/server/internal/jobs"
 )
 
 const (
@@ -246,7 +246,7 @@ func (r *run) scheduleAccountSyncs(ctx context.Context) error {
 // performPostSync is EnableBankingItem::Syncer#perform_post_sync.
 func (r *run) performPostSync(ctx context.Context) error {
 	if r.sync.ParentID == nil {
-		err := r.enqueue(ctx, railsjobs.Job{Class: "CategorizeTransactionsJob", Args: []any{railsjobs.Record("Family", r.family.ID)}})
+		err := r.opts.Jobs.Enqueue(ctx, jobs.Job{Class: jobs.CategorizeNew, Args: jobs.FamilyArgs{FamilyID: r.family.ID}, Timezone: r.tzName})
 		if err != nil {
 			return err
 		}

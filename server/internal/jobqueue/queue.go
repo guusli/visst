@@ -1,12 +1,9 @@
-// Package jobqueue is the Go server's own job queue (GO_JOBS=1): the sync
-// jobs Go's write handlers create run here instead of in Rails' Sidekiq.
+// Package jobqueue runs the server's background jobs.
 //
-// Jobs are rows of go_jobs.jobs in the app's Postgres database: they survive
-// restarts with the database's own durability, a job is claimed with FOR
-// UPDATE SKIP LOCKED and held by a lease that a live worker renews (a crashed
-// worker's job is taken again once its lease ends), and delays are a run_at
-// column. The table lives in its own schema, outside Rails' public schema,
-// so Rails' schema dumps and the writecompare snapshots never see it.
+// Jobs are rows of go_jobs.jobs in the app's database: they survive restarts
+// with the database's own durability, a job is claimed with FOR UPDATE SKIP
+// LOCKED and held by a lease that a live worker renews (a crashed worker's
+// job is taken again once its lease ends), and delays are a run_at column.
 package jobqueue
 
 import (
@@ -19,12 +16,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
-)
 
-// Job classes the queue runs.
-const (
-	SyncJobClass               = "SyncJob"
-	EntryScheduledSyncJobClass = "EntryScheduledSyncJob"
+	"github.com/guusli/visst/server/internal/jobs"
 )
 
 const schemaSQL = `
@@ -88,30 +81,13 @@ type Job struct {
 	CreatedAt           time.Time
 }
 
-// SyncJobArgs are SyncJob's arguments: the sync.
-type SyncJobArgs struct {
-	SyncID string `json:"sync_id"`
-}
-
-// EntryScheduledSyncJobArgs are EntryScheduledSyncJob's arguments.
-type EntryScheduledSyncJobArgs struct {
-	EntryID   string  `json:"entry_id"`
-	AccountID *string `json:"account_id"`
-}
-
-// NewJob is perform_later of a job: Queue is the class's queue_as,
-// Timezone the zone it is enqueued in; a zero RunAt runs it now.
-type NewJob struct {
-	Class    string
-	Queue    string
-	Args     any
-	Timezone string
-	RunAt    time.Time
-}
-
-// Enqueue inserts a job.
-func Enqueue(ctx context.Context, db DB, job NewJob) (int64, error) {
-	args, err := json.Marshal(job.Args)
+// insert adds a job, to run now without a RunAt.
+func insert(ctx context.Context, db DB, job jobs.Job) (int64, error) {
+	arguments := job.Args
+	if arguments == nil {
+		arguments = struct{}{}
+	}
+	args, err := json.Marshal(arguments)
 	if err != nil {
 		return 0, fmt.Errorf("encode %s arguments: %w", job.Class, err)
 	}
@@ -119,14 +95,14 @@ func Enqueue(ctx context.Context, db DB, job NewJob) (int64, error) {
 	if timezone == "" {
 		timezone = "UTC"
 	}
-	var scheduledAt, runAt any
+	var scheduledAt any
 	if !job.RunAt.IsZero() {
 		scheduledAt = job.RunAt
-		runAt = job.RunAt
 	}
 	var id int64
 	err = db.QueryRow(ctx, `INSERT INTO go_jobs.jobs (class, queue, args, timezone, run_at, scheduled_at)
-		VALUES ($1, $2, $3, $4, COALESCE($5::timestamptz, now()), $6) RETURNING id`, job.Class, job.Queue, args, timezone, runAt, scheduledAt).Scan(&id)
+		VALUES ($1, $2, $3, $4, COALESCE($5::timestamptz, now()), $5) RETURNING id`,
+		job.Class, jobs.QueueFor(job.Class), args, timezone, scheduledAt).Scan(&id)
 	if err != nil {
 		return 0, fmt.Errorf("enqueue %s: %w", job.Class, err)
 	}
@@ -152,24 +128,6 @@ func scanJob(row pgx.Row) (*Job, error) {
 		return nil, fmt.Errorf("job %d exception_executions: %w", job.ID, err)
 	}
 	return &job, nil
-}
-
-// List is every job in the queue, dead ones included, oldest first.
-func List(ctx context.Context, db DB) ([]*Job, error) {
-	rows, err := db.Query(ctx, `SELECT `+jobColumns+` FROM go_jobs.jobs ORDER BY id`)
-	if err != nil {
-		return nil, fmt.Errorf("list jobs: %w", err)
-	}
-	defer rows.Close()
-	var jobs []*Job
-	for rows.Next() {
-		job, err := scanJob(rows)
-		if err != nil {
-			return nil, err
-		}
-		jobs = append(jobs, job)
-	}
-	return jobs, rows.Err()
 }
 
 // claim takes the next due job (higher priority queues first) under a lease.
@@ -201,11 +159,8 @@ func renewLease(ctx context.Context, db DB, id int64, worker string, lease time.
 	return nil
 }
 
-// finish removes a job that ran, was discarded or was handed to Rails.
+// finish removes a job that ran or was discarded.
 func finish(ctx context.Context, db DB, id int64) error {
-	if id == 0 {
-		return nil
-	}
 	if _, err := db.Exec(ctx, `DELETE FROM go_jobs.jobs WHERE id = $1`, id); err != nil {
 		return fmt.Errorf("finish job %d: %w", id, err)
 	}
@@ -218,16 +173,6 @@ func retry(ctx context.Context, db DB, job *Job, runAt time.Time, failure error)
 	if err != nil {
 		return err
 	}
-	if job.ID == 0 {
-		_, err = db.Exec(ctx, `INSERT INTO go_jobs.jobs (class, queue, args, timezone, locale, run_at, scheduled_at, executions,
-			exception_executions, retry_count, error_class, error_message)
-			VALUES ($1, $2, $3, $4, $5, $6, $6, $7, $8, $9, $10, $11)`, job.Class, job.Queue, job.Args, job.Timezone, job.Locale,
-			runAt, job.Executions, exceptions, job.RetryCount, errorClass(failure), failure.Error())
-		if err != nil {
-			return fmt.Errorf("enqueue retry of %s: %w", job.Class, err)
-		}
-		return nil
-	}
 	_, err = db.Exec(ctx, `UPDATE go_jobs.jobs SET status = 'queued', locked_by = NULL, locked_until = NULL, run_at = $2, scheduled_at = $2,
 		executions = $3, exception_executions = $4, retry_count = $5, error_class = $6, error_message = $7, updated_at = now()
 		WHERE id = $1`, job.ID, runAt, job.Executions, exceptions, job.RetryCount, errorClass(failure), failure.Error())
@@ -237,8 +182,7 @@ func retry(ctx context.Context, db DB, job *Job, runAt time.Time, failure error)
 	return nil
 }
 
-// kill moves a job that used up its retries to the dead jobs, as Sidekiq's
-// dead set keeps them.
+// kill keeps a job that used up its retries, for a look at why.
 func kill(ctx context.Context, db DB, job *Job, failure error) error {
 	_, err := db.Exec(ctx, `UPDATE go_jobs.jobs SET status = 'dead', locked_by = NULL, locked_until = NULL,
 		retry_count = $2, error_class = $3, error_message = $4, updated_at = now() WHERE id = $1`,

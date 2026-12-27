@@ -12,7 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/guusli/visst/server/internal/debuglog"
-	"github.com/guusli/visst/server/internal/railsjobs"
+	"github.com/guusli/visst/server/internal/jobs"
 )
 
 const (
@@ -75,11 +75,9 @@ func (l *lifecycle) requireFamily(ctx context.Context, familyID string) error {
 	return nil
 }
 
-// ClearDataCache is DataCacheClearJob#perform: wait for a running sync,
-// refresh market data, then under the family and account locks delete the
-// family's balances and sync it. Refreshing market data calls the exchange
-// rate provider, which Go does not: a family whose accounts need rates is
-// handed to Rails (*HandOff) before anything is written.
+// ClearDataCache deletes the family's balances under the family and account
+// locks and syncs it, which works them out again. While a sync runs it tries
+// again later.
 func (r *Runner) ClearDataCache(ctx context.Context, conn DB, familyID, timezone string) error {
 	l := r.lifecycleIn(conn, timezone)
 	if err := l.requireFamily(ctx, familyID); err != nil {
@@ -88,9 +86,6 @@ func (r *Runner) ClearDataCache(ctx context.Context, conn DB, familyID, timezone
 	running, err := l.familySyncRunning(ctx, familyID)
 	if err != nil || running {
 		return errors.Join(err, l.retryDataCacheClear(ctx, familyID))
-	}
-	if reason, err := l.familyNeedsExchangeRates(ctx, familyID); err != nil || reason != "" {
-		return errors.Join(err, handOffIf(reason))
 	}
 	return l.s.transaction(ctx, func() error {
 		if err := l.lockFamilyAndAccounts(ctx, familyID); err != nil {
@@ -106,13 +101,6 @@ func (r *Runner) ClearDataCache(ctx context.Context, conn DB, familyID, timezone
 		_, err = l.syncLater(ctx, target{Type: TypeFamily, ID: familyID}, syncRequest{})
 		return err
 	})
-}
-
-func handOffIf(reason string) error {
-	if reason == "" {
-		return nil
-	}
-	return &HandOff{Reason: reason}
 }
 
 // familySyncRunning is DataCacheClearJob#sync_running?: a visible sync of
@@ -131,23 +119,6 @@ func (l *lifecycle) familySyncRunning(ctx context.Context, familyID string) (boo
 	return running, nil
 }
 
-// familyNeedsExchangeRates says why Family::MarketDataRefresher would ask
-// the provider: an account with entries in another currency, or in a
-// currency other than the family's.
-func (l *lifecycle) familyNeedsExchangeRates(ctx context.Context, familyID string) (string, error) {
-	accounts, err := l.ids(ctx, `SELECT id FROM accounts WHERE family_id = $1 ORDER BY id`, familyID)
-	if err != nil {
-		return "", fmt.Errorf("accounts of family %s: %w", familyID, err)
-	}
-	for _, id := range accounts {
-		reason, err := l.accountHandOffReason(ctx, id)
-		if err != nil || reason != "" {
-			return reason, err
-		}
-	}
-	return "", nil
-}
-
 func (l *lifecycle) lockFamilyAndAccounts(ctx context.Context, familyID string) error {
 	if _, err := l.s.db().Exec(ctx, `SELECT id FROM families WHERE id = $1 LIMIT 1 FOR UPDATE`, familyID); err != nil {
 		return fmt.Errorf("lock family %s: %w", familyID, err)
@@ -160,7 +131,7 @@ func (l *lifecycle) lockFamilyAndAccounts(ctx context.Context, familyID string) 
 
 // retryDataCacheClear is DataCacheClearJob.set(wait: 1.minute).perform_later(family).
 func (l *lifecycle) retryDataCacheClear(ctx context.Context, familyID string) error {
-	return l.enqueueRailsJob(ctx, "DataCacheClearJob", l.s.clock().Add(dataCacheClearRetryWait), railsjobs.Record("Family", familyID))
+	return l.enqueueFamilyJob(ctx, jobs.ClearDataCache, l.s.clock().Add(dataCacheClearRetryWait), familyID)
 }
 
 // CleanSyncs is SyncCleanerJob#perform (Sync.clean): the hung execution

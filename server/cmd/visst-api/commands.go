@@ -18,7 +18,7 @@ func runCommand(ctx context.Context, args []string, pool *pgxpool.Pool, cookies 
 	if len(args) != 2 {
 		return fmt.Errorf("%s", usage)
 	}
-	server := api.NewServer(pool, cookies, decryptor, nil, api.Config{})
+	server := api.NewServer(pool, cookies, decryptor, api.Config{})
 	var password string
 	var err error
 	switch args[0] {

@@ -10,7 +10,6 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
-	"unicode/utf8"
 )
 
 // The importer works on Enable Banking's JSON the way Rails does on the
@@ -503,13 +502,6 @@ func presence(v any) any {
 	return v
 }
 
-// str is a value used as a string where Ruby code would take it as one; a
-// non-string is nil for the checks that only accept strings.
-func str(v any) (string, bool) {
-	s, ok := v.(string)
-	return s, ok
-}
-
 // dig is Hash#dig with indifferent access; a non-hash in the way gives nil.
 func dig(v any, keys ...string) any {
 	for _, key := range keys {
@@ -592,14 +584,6 @@ func rubyEqual(a, b any) bool {
 		return a.float() == other.float()
 	}
 	return a == b
-}
-
-// validUTF8 replaces what is not UTF-8, which Postgres would refuse.
-func validUTF8(s string) string {
-	if utf8.ValidString(s) {
-		return s
-	}
-	return strings.ToValidUTF8(s, "\uFFFD")
 }
 
 func sortedMapKeys(m map[string]any) []string {

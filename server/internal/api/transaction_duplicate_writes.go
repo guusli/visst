@@ -18,9 +18,6 @@ import (
 const (
 	msgMergeNotPossible  = "These can't be merged. Only a pending transaction can be merged into a booked one on the same account."
 	msgMergeNoSuggestion = "There's no suggested duplicate to dismiss."
-	msgMergeFailed       = "The two couldn't be merged. Together they may have too many attachments."
-
-	maxAttachmentsPerTransaction = 10
 )
 
 var notesParagraphBreak = regexp.MustCompile(`\n{2,}`)
@@ -101,21 +98,15 @@ func (s *Server) mergeTarget(ctx context.Context, entry store.TransactionEntryRo
 }
 
 // mergeWithDuplicate is Transaction#merge_with_duplicate! for a posted
-// entry the user picked. Moving attachments is left to Rails.
+// entry the user picked.
 func (s *Server) mergeWithDuplicate(ctx context.Context, queries *store.Queries, current *Current, pending store.TransactionEntryRow, postedID string) (*entryEdit, error) {
 	posted, err := s.lockMergePair(ctx, queries, pending, postedID)
 	if err != nil {
 		return nil, err
 	}
-	facts, err := queries.PendingMergeFacts(ctx, store.PendingMergeFactsParams{ID: pending.ID, PostedTransactionID: posted.transactionID})
+	facts, err := queries.PendingMergeFacts(ctx, pending.ID)
 	if err != nil {
 		return nil, fmt.Errorf("pending entry %s: %w", pending.ID, err)
-	}
-	if facts.HasAttachments {
-		return nil, errLeaveToRails
-	}
-	if facts.PostedAttachments > maxAttachmentsPerTransaction {
-		return nil, unprocessableError(msgMergeFailed)
 	}
 	now := time.Now()
 	if err := mergeIntoPostedTransaction(ctx, queries, current, facts, posted, now); err != nil {
@@ -314,7 +305,7 @@ func dismissDuplicateSuggestion(ctx context.Context, queries *store.Queries, tra
 		return unprocessableError(msgMergeNoSuggestion)
 	}
 	if _, ok := suggestion.(map[string]any); !ok {
-		return errLeaveToRails
+		return unprocessableError(msgMergeNoSuggestion)
 	}
 	now := pgTimestamp(time.Now())
 	dismissed, err := queries.DismissPotentialPostedMatch(ctx, store.DismissPotentialPostedMatchParams{ID: transactionID, Now: now})

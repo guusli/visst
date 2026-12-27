@@ -6,8 +6,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math"
-	"mime"
 	"net/http"
 	"slices"
 	"strconv"
@@ -17,7 +17,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"github.com/guusli/visst/server/internal/railsjobs"
+	"github.com/guusli/visst/server/internal/jobs"
 	"github.com/guusli/visst/server/internal/store"
 )
 
@@ -25,6 +25,7 @@ const (
 	msgCannotRemoveSelf      = "You cannot remove yourself from the account."
 	msgMemberOwnsOtherFamily = "This member still owns accounts in another household and cannot be removed. Transfer or remove those accounts first."
 	msgLastSuperAdmin        = "Cannot remove the last active super admin. Promote another user to super admin first."
+	msgMemberInUse           = "This member cannot be removed: something still belongs to them."
 	msgInvitationNotSent     = "Could not send invitation"
 	invitationLifetimeInDays = 3
 	pgForeignKeyViolation    = "23503"
@@ -48,9 +49,7 @@ type familyChanges struct {
 	country                      *string
 }
 
-// updateFamily is FamilyController#update. Rails answers when the result
-// needs it: a time zone outside the usual list, a currency Family would
-// normalize, members with profile pictures.
+// updateFamily changes the household settings.
 func (s *Server) updateFamily(w http.ResponseWriter, r *http.Request, req *writeRequest) {
 	params := req.params
 	current := currentFrom(r.Context())
@@ -73,17 +72,8 @@ func (s *Server) updateFamily(w http.ResponseWriter, r *http.Request, req *write
 		internalError(w, r, fmt.Errorf("load family: %w", err))
 		return
 	}
-	timezone := family.Timezone
-	if changes.timezone != nil {
-		timezone = changes.timezone.value
-	}
-	leave, err := s.familyWriteNeedsRails(ctx, family, timezone)
-	if err != nil {
-		internalError(w, r, err)
-		return
-	}
-	if leave {
-		s.handWriteToRails(w, r)
+	if changes.timezone != nil && !equalText(changes.timezone.value, family.Timezone) && !timezoneListed(changes.timezone.value) {
+		writeInvalidParam(w, "timezone")
 		return
 	}
 	if messages := familyValidationErrors(family, changes); len(messages) > 0 {
@@ -164,25 +154,6 @@ func normalizedTimezone(value string) *string {
 		return nil
 	}
 	return &stripped
-}
-
-// familyWriteNeedsRails says whether Rails has to answer: Go knows only the
-// listed zones to be valid, does not normalize currencies, and the response
-// is Rails' for members with pictures or when SMTP decides on emails.
-func (s *Server) familyWriteNeedsRails(ctx context.Context, family store.GetFamilyForUpdateRow, timezone *string) (bool, error) {
-	if !timezoneListed(timezone) || s.smtpNeedsChecking() || family.EnabledCurrencies != nil {
-		return true, nil
-	}
-	if family.Currency != nil {
-		if _, known := currencySymbols[*family.Currency]; !known {
-			return true, nil
-		}
-	}
-	rows, err := s.queries.ListActiveMembers(ctx, family.ID)
-	if err != nil {
-		return false, fmt.Errorf("load members: %w", err)
-	}
-	return slices.ContainsFunc(rows, func(row store.ListActiveMembersRow) bool { return row.HasPicture }), nil
 }
 
 // familyValidationErrors are Family's validations that the change can fail,
@@ -287,13 +258,9 @@ func (s *Server) destroyMember(w http.ResponseWriter, r *http.Request, _ *writeR
 		writeError(w, http.StatusUnprocessableEntity, msgMemberOwnsOtherFamily)
 		return
 	}
-	emails, ok, err := s.memberInvitationEmails(member)
+	emails, err := s.memberInvitationEmails(member)
 	if err != nil {
 		internalError(w, r, err)
-		return
-	}
-	if member.HasPicture || !ok {
-		s.handWriteToRails(w, r)
 		return
 	}
 	err = s.purgeMember(ctx, current.Family.ID, member)
@@ -302,7 +269,8 @@ func (s *Server) destroyMember(w http.ResponseWriter, r *http.Request, _ *writeR
 		return
 	}
 	if isPgError(err, pgForeignKeyViolation) {
-		s.handWriteToRails(w, r)
+		slog.Error("member not removed", "member_id", member.ID, "err", err)
+		writeError(w, http.StatusUnprocessableEntity, msgMemberInUse)
 		return
 	}
 	if err != nil {
@@ -316,29 +284,26 @@ func (s *Server) destroyMember(w http.ResponseWriter, r *http.Request, _ *writeR
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// memberInvitationEmails are the values find_by(email:) looks for: the
-// member's email, downcased, encrypted and plain. Not ok when Go cannot
-// downcase or encrypt it as Rails does.
-func (s *Server) memberInvitationEmails(member store.FindFamilyUserRow) ([]string, bool, error) {
+// memberInvitationEmails are the stored forms an invitation to the member can
+// have; none without an email.
+func (s *Server) memberInvitationEmails(member store.FindFamilyUserRow) ([]string, error) {
 	if err := s.decryptInPlace(&member.Email); err != nil {
-		return nil, false, fmt.Errorf("decrypt member email: %w", err)
+		return nil, fmt.Errorf("decrypt member email: %w", err)
 	}
 	if member.Email == nil {
-		return nil, true, nil
+		return nil, nil
 	}
 	return s.invitationEmailValues(*member.Email)
 }
 
-func (s *Server) invitationEmailValues(email string) ([]string, bool, error) {
-	if !isASCII(email) {
-		return nil, false, nil
-	}
+// invitationEmailValues are the email downcased, encrypted and plain.
+func (s *Server) invitationEmailValues(email string) ([]string, error) {
 	email = strings.ToLower(email)
 	encrypted, err := s.decryptor.Encrypt(email, true)
 	if err != nil {
-		return nil, false, fmt.Errorf("encrypt email: %w", err)
+		return nil, fmt.Errorf("encrypt email: %w", err)
 	}
-	return []string{encrypted, email}, true, nil
+	return []string{encrypted, email}, nil
 }
 
 var errLastSuperAdmin = errors.New("last super admin")
@@ -437,15 +402,10 @@ type newInvitation struct {
 	emailValues []string
 }
 
-// createInvitation is FamilyController#create_invitation. When invitations
-// are emailed, Rails sends it.
+// createInvitation invites someone by a link the inviter passes on.
 func (s *Server) createInvitation(w http.ResponseWriter, r *http.Request, req *writeRequest) {
 	params := req.params
 	if !requireAdmin(w, r) {
-		return
-	}
-	if !s.config.SelfHosted || s.smtpNeedsChecking() {
-		s.handWriteToRails(w, r)
 		return
 	}
 	email, ok := params.stringValue("email")
@@ -458,23 +418,11 @@ func (s *Server) createInvitation(w http.ResponseWriter, r *http.Request, req *w
 		writeInvalidParam(w, "role")
 		return
 	}
-	if !rubyBlank(email) {
-		email = rubyStrip(email)
-		if !isASCII(email) {
-			s.handWriteToRails(w, r)
-			return
-		}
-		email = strings.ToLower(email)
-	}
-	invitation := newInvitation{email: email, role: role}
-	if !rubyBlank(email) {
-		values, ok, err := s.invitationEmailValues(email)
+	invitation := newInvitation{email: strings.ToLower(rubyStrip(email)), role: role}
+	if invitation.email != "" {
+		values, err := s.invitationEmailValues(invitation.email)
 		if err != nil {
 			internalError(w, r, err)
-			return
-		}
-		if !ok {
-			s.handWriteToRails(w, r)
 			return
 		}
 		invitation.emailValues = values
@@ -646,25 +594,11 @@ func (s *Server) clearCache(w http.ResponseWriter, r *http.Request, _ *writeRequ
 	if !requireAdmin(w, r) {
 		return
 	}
-	if s.jobs == nil || !acceptsJSONFirst(r) {
-		s.handWriteToRails(w, r)
-		return
-	}
-	familyID := currentFrom(r.Context()).Family.ID
-	job := railsjobs.Job{Class: "DataCacheClearJob", Queue: "low_priority", Args: []any{railsjobs.Record("Family", familyID)}}
-	if _, err := s.enqueueJobAnywhere(r.Context(), job); err != nil {
-		internalError(w, r, fmt.Errorf("enqueue DataCacheClearJob: %w", err))
+	current := currentFrom(r.Context())
+	if err := s.enqueue(r.Context(), current, jobs.Job{Class: jobs.ClearDataCache, Args: jobs.FamilyArgs{FamilyID: current.Family.ID}}); err != nil {
+		internalError(w, r, err)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusAccepted)
-}
-
-// acceptsJSONFirst says whether `head` would answer as JSON: Rails gives a
-// bodiless response the content type of the request's first format, which
-// Go only works out for an Accept header that starts with JSON.
-func acceptsJSONFirst(r *http.Request) bool {
-	first, _, _ := strings.Cut(r.Header.Get("Accept"), ",")
-	mediaType, _, err := mime.ParseMediaType(strings.TrimSpace(first))
-	return err == nil && mediaType == "application/json"
 }

@@ -5,9 +5,11 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/pbkdf2"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -201,7 +203,7 @@ func loadSettings(ctx context.Context, db DB) (map[string]settingValue, error) {
 		}
 		var value any
 		if err := yaml.Unmarshal([]byte(*payload), &value); err != nil {
-			return nil, HandOff{Reason: "setting " + name + " is YAML Go does not read"}
+			return nil, fmt.Errorf("setting %s: %w", name, err)
 		}
 		if value != nil {
 			settings[name] = settingValue{value: value, present: true}
@@ -219,7 +221,7 @@ func stringSetting(settings map[string]settingValue, name, fallback string) (str
 	}
 	text, isString := stored.value.(string)
 	if !isString {
-		return "", HandOff{Reason: "setting " + name + " is not a string"}
+		return "", fmt.Errorf("setting %s is not a string", name)
 	}
 	return text, nil
 }
@@ -351,7 +353,7 @@ func decryptSetting(value, secretKeyBase string) (string, error) {
 		decoded[i] = data
 	}
 	if secretKeyBase == "" {
-		return "", HandOff{Reason: "the stored OpenAI token is encrypted and SECRET_KEY_BASE is not set"}
+		return "", errors.New("the stored OpenAI token is encrypted and SECRET_KEY_BASE is not set")
 	}
 	key, err := settingKey(secretKeyBase)
 	if err != nil {
@@ -374,9 +376,43 @@ func decryptSetting(value, secretKeyBase string) (string, error) {
 	}
 	var text string
 	if err := json.Unmarshal(plain, &text); err != nil {
-		return "", HandOff{Reason: "the stored OpenAI token's payload is not a JSON string"}
+		return "", errors.New("the stored OpenAI token's payload is not a JSON string")
 	}
 	return text, nil
+}
+
+// EncryptSetting encrypts a setting the way decryptSetting reads it.
+func EncryptSetting(value, secretKeyBase string) (string, error) {
+	if secretKeyBase == "" {
+		return "", errors.New("SECRET_KEY_BASE is not set")
+	}
+	key, err := settingKey(secretKeyBase)
+	if err != nil {
+		return "", err
+	}
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return "", err
+	}
+	gcm, err := cipher.NewGCM(block)
+	if err != nil {
+		return "", err
+	}
+	nonce := make([]byte, gcm.NonceSize())
+	if _, err := rand.Read(nonce); err != nil {
+		return "", err
+	}
+	plain, err := json.Marshal(value)
+	if err != nil {
+		return "", err
+	}
+	sealed := gcm.Seal(nil, nonce, plain, nil)
+	split := len(sealed) - gcm.Overhead()
+	parts := []string{}
+	for _, part := range [][]byte{sealed[:split], nonce, sealed[split:]} {
+		parts = append(parts, base64.StdEncoding.EncodeToString(part))
+	}
+	return strings.Join(parts, "--"), nil
 }
 
 // settingKey is ActiveSupport::KeyGenerator.new(secret_key_base)
