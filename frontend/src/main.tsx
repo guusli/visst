@@ -8,6 +8,7 @@ import { AccountPage } from "./account";
 import { AccountsPage } from "./accounts";
 import { CategorizePage } from "./categorize";
 import { DashboardPage } from "./dashboard";
+import { isPrivacyMode, setPrivacyMode } from "./privacy-mode";
 import { SettingsPage } from "./settings";
 import { JoinPage, SignInPage } from "./sign-in";
 import { TransactionsPage } from "./transactions";
@@ -16,9 +17,9 @@ import "./style.css";
 const root = document.documentElement;
 const systemDark = window.matchMedia("(prefers-color-scheme: dark)");
 
-// The Rails pages store both, so the first paint already looks right.
+// Before the first paint, which the settings from the server would come too late for.
 root.dataset.theme = localStorage.theme ?? (systemDark.matches ? "dark" : "light");
-root.classList.toggle("privacy-mode", localStorage.privacyMode === "true");
+setPrivacyMode(isPrivacyMode());
 
 function useTheme(theme?: "light" | "dark" | "system") {
   useEffect(() => {

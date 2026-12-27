@@ -1,5 +1,5 @@
-// The colors to choose from, in rainbow order. Each comes with the ones from the
-// Rails app it's shown instead of, so saved colors stay as they are.
+// The colors to choose from, in rainbow order. Each comes with the older
+// ones it's shown instead of, so saved colors stay as they are.
 const RAINBOW: Record<string, string[]> = {
   "#ee6055": ["#dc2626", "#db5a54", "var(--color-destructive)"], // Coral
   "#ff9b85": ["#b45309", "#eb5429"], // Salmon

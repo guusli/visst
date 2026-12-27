@@ -1,7 +1,5 @@
 /*
- * Sure design system entry.
- * Tokens (theme, dark overrides, utilities) are generated from design/tokens/sure.tokens.json: see _generated.css.
- * Element resets, components, and prose overrides remain hand-written.
+ * The design system, from Sure: tokens, element resets, components and prose.
  */
 
 /*
@@ -11,7 +9,7 @@
  */
 @custom-variant theme-dark (&:where([data-theme=dark], [data-theme=dark] *));
 
-@import './sure-design-system/_generated.css';
+@import './sure-design-system/tokens.css';
 @import './sure-design-system/base.css';
 @import './sure-design-system/components.css';
 @import './sure-design-system/prose.css';

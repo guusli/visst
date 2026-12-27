@@ -2,12 +2,8 @@ package api
 
 import (
 	"net/http"
-	"os"
-	"os/exec"
 	"strings"
 	"testing"
-
-	"golang.org/x/crypto/bcrypt"
 )
 
 func TestPasswordErrorsInRailsOrder(t *testing.T) {
@@ -60,29 +56,6 @@ func TestRubyDigestsCheckInGo(t *testing.T) {
 		}
 		if challengeMatches(password[1:], &digest) {
 			t.Errorf("Ruby's digest of %q matches another password", password)
-		}
-	}
-}
-
-// TestGoDigestsCheckInRuby has bcrypt-ruby in the Rails image check digests
-// Go writes. Set VISST_RAILS_CONTAINER to a running Rails container to run it.
-func TestGoDigestsCheckInRuby(t *testing.T) {
-	container := os.Getenv("VISST_RAILS_CONTAINER")
-	if container == "" {
-		t.Skip("VISST_RAILS_CONTAINER is not set")
-	}
-	for _, password := range []string{"NewPassw0rd!", strings.Repeat("Åb1!", 14), "Aa1!😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"} {
-		digest, err := bcrypt.GenerateFromPassword([]byte(password), bcryptCost)
-		if err != nil {
-			t.Fatal(err)
-		}
-		script := `p = BCrypt::Password.new(ARGV[0]); puts(p.cost == 12 && p.version == "2a" && p.is_password?(ARGV[1]) && !p.is_password?("x" + ARGV[1]) ? "ok" : "mismatch")`
-		out, err := exec.Command("docker", "exec", "-w", "/rails", container, "bundle", "exec", "ruby", "-rbcrypt", "-e", script, string(digest), password).CombinedOutput()
-		if err != nil {
-			t.Fatalf("ruby: %v: %s", err, out)
-		}
-		if strings.TrimSpace(string(out)) != "ok" {
-			t.Errorf("bcrypt-ruby does not accept Go's digest of %q: %s", password, out)
 		}
 	}
 }

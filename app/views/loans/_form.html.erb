@@ -1,7 +1,0 @@
-<%# locals: (account:, url:) %>
-
-<%= render "accounts/form", account: account, url: url do |form| %>
-  <%= form.select :subtype,
-                 Loan.subtype_options_for_select,
-                 { label: Loan.human_attribute_name(:subtype), prompt: t("loans.form.subtype_prompt"), include_blank: t("loans.form.subtype_none") } %>
-<% end %>

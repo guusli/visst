@@ -1,9 +1,0 @@
-<div class="px-3 space-y-2" data-testid="account-health-status">
-  <% issues.each do |issue| %>
-    <%= render DS::Alert.new(title: issue.message, variant: issue.severity) do %>
-      <% if issue.hint %>
-        <p class="text-secondary"><%= issue.hint %></p>
-      <% end %>
-    <% end %>
-  <% end %>
-</div>

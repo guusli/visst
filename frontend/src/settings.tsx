@@ -11,6 +11,7 @@ import {
   useSignOut,
 } from "./api";
 import { LabelSettings } from "./labels";
+import { isPrivacyMode, setPrivacyMode } from "./privacy-mode";
 import { BankSettings } from "./settings-banks";
 import { HouseholdSettings } from "./settings-household";
 import { ServerSettingsPage } from "./settings-server";
@@ -75,6 +76,24 @@ export function SettingsPage({ section }: { section?: string }) {
   );
 }
 
+function BlurAmounts() {
+  const [checked, setChecked] = useState(isPrivacyMode);
+
+  return (
+    <Toggle
+      label="Blur amounts"
+      checked={checked}
+      disabled={false}
+      onChange={(on) => {
+        setPrivacyMode(on);
+        setChecked(on);
+      }}
+    >
+      For when others can see your screen. Only in this browser.
+    </Toggle>
+  );
+}
+
 function ProfileSettings() {
   const me = useMe().data;
   const save = useSaveMe();
@@ -127,6 +146,7 @@ function ProfileSettings() {
           <Toggle label="Use AI" checked={me.ai_enabled} disabled={save.isPending} onChange={(ai_enabled) => save.mutate({ ai_enabled })}>
             Lets you categorize with AI, which sends transactions to the AI provider set up for this server.
           </Toggle>
+          <BlurAmounts />
         </div>
       </Card>
 

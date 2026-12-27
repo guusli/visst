@@ -1,7 +1,0 @@
-<%= render UI::AccountPage.new(
-      account: @account,
-      chart_period: @period,
-      reconciliation_indicator: @reconciliation_indicator
-    ) do |account_page| %>
-  <%= account_page.with_activity_feed(feed_data: @activity_feed_data, pagy: @pagy, search: @q[:search], q: @q) %>
-<% end %>

@@ -3,8 +3,7 @@ info:
   title: Visst API
   version: "1"
   description: |
-    JSON API for a separate frontend. It is the contract a later backend has to
-    meet, so it describes the data and not how Rails produces it.
+    JSON API between the server and the app.
 
     - Money is a decimal string with four decimals and a separate currency code.
       A transaction amount is positive when money leaves the account and
