@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"os"
@@ -99,12 +100,18 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	frontend, err := frontendFiles(os.Getenv("FRONTEND_DIR"))
+	if err != nil {
+		return err
+	}
 	server = api.NewServer(pool, cookies, decryptor, jobs, api.Config{
+		Frontend:                 frontend,
 		SelfHosted:               os.Getenv("SELF_HOSTED") == "true" || os.Getenv("SELF_HOSTING_ENABLED") == "true",
 		SecureCookies:            os.Getenv("RAILS_ASSUME_SSL") != "false" && os.Getenv("RAILS_FORCE_SSL") != "false",
 		AssumeSSL:                railsBoolEnv("RAILS_ASSUME_SSL", true),
 		WebAuthn:                 webauthn.RelyingPartyFromEnv(os.Getenv),
 		EnableBanking:            banking,
+		BankAuthorizer:           itemImporter,
 		EnableBankingConsentDays: consentDays(os.Getenv("ENABLE_BANKING_CONSENT_DAYS")),
 		SyncJobs:                 syncJobs(goJobs),
 	})
@@ -277,6 +284,18 @@ func serve(ctx context.Context, addr string, handler http.Handler) error {
 		}
 		return nil
 	}
+}
+
+// frontendFiles is the folder of the built frontend.
+func frontendFiles(dir string) (fs.FS, error) {
+	if dir == "" {
+		return nil, nil
+	}
+	files := os.DirFS(dir)
+	if _, err := fs.Stat(files, "index.html"); err != nil {
+		return nil, fmt.Errorf("FRONTEND_DIR: %w", err)
+	}
+	return files, nil
 }
 
 func requiredEnv(name string) (string, error) {

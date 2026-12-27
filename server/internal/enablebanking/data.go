@@ -2,6 +2,7 @@ package enablebanking
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -18,6 +19,20 @@ type PSUHeader = [2]string
 // Session is get_session: GET /sessions/{id}, the id as it is.
 func (p *Provider) Session(ctx context.Context, sessionID string) (string, error) {
 	return p.fetch(ctx, "/sessions/"+sessionID, "", nil)
+}
+
+// CreateSession exchanges the code of a finished authorization for a
+// session, with its accounts.
+func (p *Provider) CreateSession(ctx context.Context, code string) (string, error) {
+	body, err := json.Marshal(map[string]string{"code": code})
+	if err != nil {
+		return "", fmt.Errorf("encode code: %w", err)
+	}
+	response, answer, err := p.send(ctx, http.MethodPost, "/sessions", "", body, nil)
+	if err != nil {
+		return "", err
+	}
+	return answerText("/sessions", response, answer)
 }
 
 // AccountDetails is get_account_details: GET /accounts/{id}/details.
@@ -146,6 +161,10 @@ func (p *Provider) fetch(ctx context.Context, path, rawQuery string, headers []P
 	if err != nil {
 		return "", err
 	}
+	return answerText(path, response, body)
+}
+
+func answerText(path string, response *http.Response, body string) (string, error) {
 	switch response.StatusCode {
 	case 200, 201:
 		if strings.TrimSpace(body) == "" {
@@ -158,7 +177,7 @@ func (p *Provider) fetch(ctx context.Context, path, rawQuery string, headers []P
 	case 204:
 		return "{}", nil
 	}
-	_, err = handleResponse(response, body)
+	_, err := handleResponse(response, body)
 	if err == nil {
 		return "", fmt.Errorf("enable banking %s: status %d not handled", path, response.StatusCode)
 	}

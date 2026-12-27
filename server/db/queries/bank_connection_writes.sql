@@ -12,7 +12,7 @@ WHERE id = @id AND family_id = @family_id AND scheduled_for_deletion = false;
 
 -- name: SaveBankConnection :exec
 UPDATE enable_banking_items SET
-  country_code = @country_code, application_id = @application_id, session_id = @session_id,
+  country_code = @country_code, client_certificate = @client_certificate, application_id = @application_id, session_id = @session_id,
   session_expires_at = @session_expires_at, aspsp_name = @aspsp_name, psu_type = @psu_type,
   aspsp_psu_types = @aspsp_psu_types, aspsp_maximum_consent_validity = @aspsp_maximum_consent_validity,
   aspsp_required_psu_headers = @aspsp_required_psu_headers, aspsp_auth_approach = @aspsp_auth_approach,

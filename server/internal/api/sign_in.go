@@ -15,7 +15,6 @@ import (
 	"github.com/jackc/pgx/v5"
 	"golang.org/x/crypto/bcrypt"
 
-	"github.com/guusli/visst/server/internal/railscompat"
 	"github.com/guusli/visst/server/internal/store"
 	"github.com/guusli/visst/server/internal/webauthn"
 )
@@ -85,9 +84,6 @@ func (s *Server) findUserByEmail(ctx context.Context, email string) (store.FindU
 		return store.FindUserForSignInRow{}, false, nil
 	}
 	encrypted, err := s.decryptor.Encrypt(email, true)
-	if errors.Is(err, railscompat.ErrCompressedDeterministic) {
-		return store.FindUserForSignInRow{}, false, nil
-	}
 	if err != nil {
 		return store.FindUserForSignInRow{}, false, fmt.Errorf("encrypt email: %w", err)
 	}

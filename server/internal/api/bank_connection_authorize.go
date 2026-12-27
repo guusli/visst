@@ -334,11 +334,9 @@ func (s *Server) bankCredentials(c bankConnection) (*enablebanking.Provider, str
 	return provider, plain, nil
 }
 
-// copiedCertificate is the client_certificate Rails writes for a key
-// copied to a new connection: the deterministic encryption of the key,
-// which is the stored value when Rails wrote it so. A key stored otherwise
-// (in plain text, or under random encryption) and long enough to be
-// compressed is left to Rails.
+// copiedCertificate is the client_certificate of a new connection with the
+// same key: the stored value when it is encrypted deterministically, so the
+// two stay equal for lookups.
 func (s *Server) copiedCertificate(c bankConnection, plain string) (*string, error) {
 	_, deterministic, err := s.decryptor.DecryptMode(*c.ClientCertificate)
 	if err != nil {
@@ -349,7 +347,7 @@ func (s *Server) copiedCertificate(c bankConnection, plain string) (*string, err
 	}
 	encrypted, err := s.decryptor.Encrypt(plain, true)
 	if err != nil {
-		return nil, fmt.Errorf("copy key: %w: %w", errLeaveToRails, err)
+		return nil, fmt.Errorf("copy key: %w", err)
 	}
 	return &encrypted, nil
 }

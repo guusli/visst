@@ -521,18 +521,19 @@ func (q *Queries) PendingBankConnection(ctx context.Context, arg PendingBankConn
 
 const saveBankConnection = `-- name: SaveBankConnection :exec
 UPDATE enable_banking_items SET
-  country_code = $1, application_id = $2, session_id = $3,
-  session_expires_at = $4, aspsp_name = $5, psu_type = $6,
-  aspsp_psu_types = $7, aspsp_maximum_consent_validity = $8,
-  aspsp_required_psu_headers = $9, aspsp_auth_approach = $10,
-  authorization_id = $11, requested_consent_valid_until = $12,
-  sync_start_date = $13, pending_account_setup = $14,
-  last_psu_ip = $15, updated_at = $16
-WHERE id = $17
+  country_code = $1, client_certificate = $2, application_id = $3, session_id = $4,
+  session_expires_at = $5, aspsp_name = $6, psu_type = $7,
+  aspsp_psu_types = $8, aspsp_maximum_consent_validity = $9,
+  aspsp_required_psu_headers = $10, aspsp_auth_approach = $11,
+  authorization_id = $12, requested_consent_valid_until = $13,
+  sync_start_date = $14, pending_account_setup = $15,
+  last_psu_ip = $16, updated_at = $17
+WHERE id = $18
 `
 
 type SaveBankConnectionParams struct {
 	CountryCode                 *string
+	ClientCertificate           *string
 	ApplicationID               *string
 	SessionID                   *string
 	SessionExpiresAt            pgtype.Timestamp
@@ -554,6 +555,7 @@ type SaveBankConnectionParams struct {
 func (q *Queries) SaveBankConnection(ctx context.Context, arg SaveBankConnectionParams) error {
 	_, err := q.db.Exec(ctx, saveBankConnection,
 		arg.CountryCode,
+		arg.ClientCertificate,
 		arg.ApplicationID,
 		arg.SessionID,
 		arg.SessionExpiresAt,

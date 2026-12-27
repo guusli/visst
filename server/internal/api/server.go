@@ -3,6 +3,7 @@ package api
 
 import (
 	"encoding/json"
+	"io/fs"
 	"log/slog"
 	"net/http"
 
@@ -16,6 +17,8 @@ import (
 )
 
 type Config struct {
+	// Frontend is the built frontend.
+	Frontend   fs.FS
 	SelfHosted bool
 	// The session cookie is only marked Secure when Rails would, behind SSL.
 	SecureCookies bool
@@ -26,6 +29,8 @@ type Config struct {
 	// EnableBanking calls the Enable Banking API (ENABLE_BANKING_BASE_URL);
 	// without it the writes that call it go to Rails.
 	EnableBanking *enablebanking.Client
+	// BankAuthorizer stores the session of a bank that was just connected.
+	BankAuthorizer BankAuthorizer
 	// EnableBankingConsentDays is config.x.enable_banking.consent_days.
 	EnableBankingConsentDays int64
 	// SyncJobs, when set (GO_JOBS=1), takes the jobs the writes enqueue:
@@ -55,10 +60,14 @@ func NewServer(pool *pgxpool.Pool, cookies *railscompat.Cookies, decryptor *rail
 func (s *Server) Handler(rails http.Handler) http.Handler {
 	s.rails = rails
 	mux := http.NewServeMux()
-	if rails != nil {
+	switch {
+	case s.config.Frontend != nil:
+		mux.Handle("/", frontendHandler(s.config.Frontend))
+	case rails != nil:
 		mux.Handle("/", rails)
 	}
 	mux.HandleFunc("GET /up", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
+	mux.HandleFunc("GET "+enableBankingCallbackURL, s.returnFromBank)
 	mux.Handle("GET /api/v1/me", s.authenticated(s.getMe))
 	mux.Handle("GET /api/v1/accounts", s.authenticated(s.listAccounts))
 	mux.Handle("GET /api/v1/dashboard", s.authenticated(s.getDashboard))
@@ -155,7 +164,7 @@ func (s *Server) Handler(rails http.Handler) http.Handler {
 	mux.Handle("POST /api/v1/bank_connections/{bank_connection_id}/sync", s.jobsWriteRoute(s.createBankConnectionSync))
 	mux.Handle("DELETE /api/v1/bank_connections/{bank_connection_id}/sync", s.writeRoute(s.destroyBankConnectionSync))
 	mux.Handle("DELETE /api/v1/accounts/{id}/bank_link", s.writeRoute(s.unlinkAccount))
-	return mux
+	return secured(mux)
 }
 
 const (

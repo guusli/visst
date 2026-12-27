@@ -131,7 +131,7 @@ func (s *Server) setUpBankAccounts(w http.ResponseWriter, r *http.Request, req *
 			return
 		}
 	}
-	s.renderBankConnection(w, r, req.current, id)
+	s.renderBankConnection(w, r, req.current, id, http.StatusOK)
 }
 
 func (s *Server) setUpBankAccountsIn(ctx context.Context, q *store.Queries, req *writeRequest, id string, choices []bankChoice) (string, error) {

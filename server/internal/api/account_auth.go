@@ -16,7 +16,6 @@ import (
 
 	"golang.org/x/crypto/bcrypt"
 
-	"github.com/guusli/visst/server/internal/railscompat"
 	"github.com/guusli/visst/server/internal/railsjobs"
 	"github.com/guusli/visst/server/internal/store"
 )
@@ -333,9 +332,6 @@ func (s *Server) deactivatedEmail(email string) (string, error) {
 	}
 	deactivated := strings.ToLower(rubyStrip(strings.ReplaceAll(email, "@", "-deactivated-"+id+"@")))
 	encrypted, err := s.decryptor.Encrypt(deactivated, true)
-	if errors.Is(err, railscompat.ErrCompressedDeterministic) {
-		return "", errLeaveToRails
-	}
 	if err != nil {
 		return "", fmt.Errorf("encrypt email: %w", err)
 	}

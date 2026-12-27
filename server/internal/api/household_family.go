@@ -17,7 +17,6 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"github.com/guusli/visst/server/internal/railscompat"
 	"github.com/guusli/visst/server/internal/railsjobs"
 	"github.com/guusli/visst/server/internal/store"
 )
@@ -336,9 +335,6 @@ func (s *Server) invitationEmailValues(email string) ([]string, bool, error) {
 	}
 	email = strings.ToLower(email)
 	encrypted, err := s.decryptor.Encrypt(email, true)
-	if errors.Is(err, railscompat.ErrCompressedDeterministic) {
-		return nil, false, nil
-	}
 	if err != nil {
 		return nil, false, fmt.Errorf("encrypt email: %w", err)
 	}

@@ -1,7 +1,6 @@
 package railscompat
 
 import (
-	"errors"
 	"strings"
 	"testing"
 )
@@ -50,10 +49,23 @@ func TestEncryptRandomReadsBack(t *testing.T) {
 	}
 }
 
-func TestEncryptRefusesLongDeterministic(t *testing.T) {
-	_, err := testDecryptor(t).Encrypt(strings.Repeat("x", 150)+"@example.com", true)
-	if !errors.Is(err, ErrCompressedDeterministic) {
-		t.Fatalf("got %v", err)
+func TestEncryptLongDeterministicIsStable(t *testing.T) {
+	decryptor := testDecryptor(t)
+	plain := strings.Repeat("a private key ", 100)
+	first, err := decryptor.Encrypt(plain, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := decryptor.Encrypt(plain, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first != second {
+		t.Error("equal values gave different ciphertexts")
+	}
+	got, deterministic, err := decryptor.DecryptMode(first)
+	if err != nil || got != plain || !deterministic {
+		t.Errorf("round trip failed: deterministic %v, err %v", deterministic, err)
 	}
 }
 

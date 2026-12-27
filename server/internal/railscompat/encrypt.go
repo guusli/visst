@@ -8,7 +8,6 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"fmt"
 )
 
@@ -17,15 +16,11 @@ const compressionThreshold = 140
 
 const encryptionIVLength = 12
 
-// ErrCompressedDeterministic is returned for a deterministic value long
-// enough for Rails to compress: zlib in Go does not compress byte for byte as
-// Ruby's does, so the ciphertext, which must be the same for lookups, would
-// differ.
-var ErrCompressedDeterministic = errors.New("a deterministic value this long is compressed by Rails, which Go cannot reproduce")
-
 // Encrypt writes a value the way a column declared `encrypts` stores it. A
 // deterministic column derives the IV from the value, so equal values give
-// equal ciphertexts; any other column gets a random IV.
+// equal ciphertexts; any other column gets a random IV. A value long enough
+// to be compressed gives another ciphertext than one Rails wrote, as Go's
+// zlib does not compress byte for byte as Ruby's does.
 func (d *Decryptor) Encrypt(plain string, deterministic bool) (string, error) {
 	return d.encrypt(plain, deterministic, "")
 }
@@ -46,7 +41,7 @@ func (d *Decryptor) encrypt(plain string, deterministic bool, encoding string) (
 	if deterministic {
 		key = d.keys[1]
 	}
-	clear, compressed, err := compressIfWorthIt(plain, deterministic)
+	clear, compressed, err := compressIfWorthIt(plain)
 	if err != nil {
 		return "", err
 	}
@@ -63,12 +58,9 @@ func (d *Decryptor) encrypt(plain string, deterministic bool, encoding string) (
 	return encodeEncryptedPayload(body, iv, tag, encoding, compressed)
 }
 
-func compressIfWorthIt(plain string, deterministic bool) ([]byte, bool, error) {
+func compressIfWorthIt(plain string) ([]byte, bool, error) {
 	if len(plain) <= compressionThreshold {
 		return []byte(plain), false, nil
-	}
-	if deterministic {
-		return nil, false, ErrCompressedDeterministic
 	}
 	var buf bytes.Buffer
 	writer := zlib.NewWriter(&buf)

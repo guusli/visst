@@ -22,6 +22,7 @@ import (
 )
 
 const (
+	msgInvalidBankKey   = "That isn't a valid private key. Paste the whole file, including the BEGIN and END lines."
 	msgCredentialsInUse = "Remove this connection before changing its application or country."
 	msgPsuTypeInvalid   = "Psu type must be one of the ASPSP supported types"
 )
@@ -128,7 +129,7 @@ func saveBankConnection(ctx context.Context, q *store.Queries, before, after ban
 		return nil
 	}
 	err := q.SaveBankConnection(ctx, store.SaveBankConnectionParams{
-		ID: after.ID, CountryCode: after.CountryCode, ApplicationID: after.ApplicationID, SessionID: after.SessionID,
+		ID: after.ID, CountryCode: after.CountryCode, ClientCertificate: after.ClientCertificate, ApplicationID: after.ApplicationID, SessionID: after.SessionID,
 		SessionExpiresAt: after.SessionExpiresAt, AspspName: after.AspspName, PsuType: after.PsuType,
 		AspspPsuTypes: after.AspspPsuTypes, AspspMaximumConsentValidity: after.AspspMaximumConsentValidity,
 		AspspRequiredPsuHeaders: after.AspspRequiredPsuHeaders, AspspAuthApproach: after.AspspAuthApproach,
@@ -146,6 +147,7 @@ func saveBankConnection(ctx context.Context, q *store.Queries, before, after ban
 // values, so an encrypted column whose plaintext stays is unchanged.
 func sameBankConnection(a, b bankConnection) bool {
 	return equalText(a.CountryCode, b.CountryCode) && equalText(a.ApplicationID, b.ApplicationID) &&
+		equalText(a.ClientCertificate, b.ClientCertificate) &&
 		equalText(a.session, b.session) && a.SessionExpiresAt == b.SessionExpiresAt &&
 		equalText(a.AspspName, b.AspspName) && equalText(a.PsuType, b.PsuType) &&
 		sameJSON(a.AspspPsuTypes, b.AspspPsuTypes) && sameJSON(a.AspspRequiredPsuHeaders, b.AspspRequiredPsuHeaders) &&
@@ -228,36 +230,60 @@ func requiredText(params writeParams, name string) (string, error) {
 	return stripped, nil
 }
 
-// createBankConnection is BankConnectionsController#create. Go checks the
-// params; the connection itself is made by Rails, which encrypts the key
-// deterministically after compressing it with zlib, which Go cannot do
-// byte for byte (and the ciphertext must be Rails' for lookups).
+// createBankConnection is BankConnectionsController#create.
 func (s *Server) createBankConnection(w http.ResponseWriter, r *http.Request, req *writeRequest) {
 	if !requireAdmin(w, r) {
 		return
 	}
-	_, err := countryParam(req.params["country"])
-	if err == nil {
-		_, err = requiredText(req.params, "application_id")
-	}
-	if err == nil {
-		_, err = requiredText(req.params, "private_key")
-	}
+	id, err := s.insertBankConnection(r.Context(), req)
 	if s.writeFailed(w, r, err) {
 		return
 	}
-	s.handWriteToRails(w, r)
+	s.renderBankConnection(w, r, req.current, id, http.StatusCreated)
 }
 
-// updateBankConnection is BankConnectionsController#update. A new private
-// key goes to Rails (see createBankConnection).
+func (s *Server) insertBankConnection(ctx context.Context, req *writeRequest) (string, error) {
+	country, err := countryParam(req.params["country"])
+	if err != nil {
+		return "", err
+	}
+	applicationID, err := requiredText(req.params, "application_id")
+	if err != nil {
+		return "", err
+	}
+	certificate, err := s.privateKeyParam(req.params)
+	if err != nil {
+		return "", err
+	}
+	id, err := s.queries.InsertBankConnection(ctx, store.InsertBankConnectionParams{
+		FamilyID: req.current.Family.ID, CountryCode: &country, ApplicationID: &applicationID,
+		ClientCertificate: certificate, Now: pgTimestamp(railsNow()),
+	})
+	if err != nil {
+		return "", fmt.Errorf("create bank connection: %w", err)
+	}
+	return id, nil
+}
+
+// privateKeyParam is the key as client_certificate stores it.
+func (s *Server) privateKeyParam(params writeParams) (*string, error) {
+	key, err := requiredText(params, "private_key")
+	if err != nil {
+		return nil, err
+	}
+	if _, err := enablebanking.ParsePrivateKey(key); err != nil {
+		return nil, unprocessableError(msgInvalidBankKey)
+	}
+	encrypted, err := s.decryptor.Encrypt(key, true)
+	if err != nil {
+		return nil, fmt.Errorf("encrypt private key: %w", err)
+	}
+	return &encrypted, nil
+}
+
+// updateBankConnection is BankConnectionsController#update.
 func (s *Server) updateBankConnection(w http.ResponseWriter, r *http.Request, req *writeRequest) {
 	if !requireAdmin(w, r) {
-		return
-	}
-	params := req.params
-	if params.has("private_key") {
-		s.handWriteToRails(w, r)
 		return
 	}
 	ctx := r.Context()
@@ -270,12 +296,12 @@ func (s *Server) updateBankConnection(w http.ResponseWriter, r *http.Request, re
 	if s.writeFailed(w, r, err) {
 		return
 	}
-	s.renderBankConnection(w, r, req.current, id)
+	s.renderBankConnection(w, r, req.current, id, http.StatusOK)
 }
 
 func (s *Server) updateBankConnectionIn(ctx context.Context, q *store.Queries, req *writeRequest, id string) (bankConnection, error) {
 	params := req.params
-	var country, applicationID *string
+	var country, applicationID, certificate *string
 	if params.has("country") {
 		value, err := countryParam(params["country"])
 		if err != nil {
@@ -290,7 +316,14 @@ func (s *Server) updateBankConnectionIn(ctx context.Context, q *store.Queries, r
 		}
 		applicationID = &value
 	}
-	credentials := country != nil || applicationID != nil
+	if params.has("private_key") {
+		value, err := s.privateKeyParam(params)
+		if err != nil {
+			return bankConnection{}, err
+		}
+		certificate = value
+	}
+	credentials := country != nil || applicationID != nil || certificate != nil
 	if !credentials && !params.has("sync_interval_minutes") {
 		return bankConnection{}, invalidParam("body")
 	}
@@ -307,6 +340,9 @@ func (s *Server) updateBankConnectionIn(ctx context.Context, q *store.Queries, r
 	}
 	if applicationID != nil {
 		changed.ApplicationID = applicationID
+	}
+	if certificate != nil {
+		changed.ClientCertificate = certificate
 	}
 	now := railsNow()
 	if err := saveBankConnection(ctx, q, connection, changed, now); err != nil {
@@ -385,7 +421,7 @@ func nextScheduleBoundary(now time.Time, minutes int32) time.Time {
 }
 
 // renderBankConnection is connection_json of a family's active connection.
-func (s *Server) renderBankConnection(w http.ResponseWriter, r *http.Request, current *Current, id string) {
+func (s *Server) renderBankConnection(w http.ResponseWriter, r *http.Request, current *Current, id string, status int) {
 	connections, err := s.bankConnections(r, current)
 	if err != nil {
 		internalError(w, r, err)
@@ -393,7 +429,7 @@ func (s *Server) renderBankConnection(w http.ResponseWriter, r *http.Request, cu
 	}
 	for _, connection := range connections {
 		if connection.ID == id {
-			writeJSON(w, http.StatusOK, connection)
+			writeJSON(w, status, connection)
 			return
 		}
 	}
